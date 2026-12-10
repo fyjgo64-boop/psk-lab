@@ -1,0 +1,473 @@
+#include "window.hpp"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDialog>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QHeaderView>
+#include <QImageReader>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMetaObject>
+#include <QMimeDatabase>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QStackedWidget>
+#include <QTableWidget>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <QtConcurrentRun>
+
+#ifdef PSKLAB_QT_MULTIMEDIA
+#include <QAudioOutput>
+#include <QCamera>
+#include <QMediaCaptureSession>
+#include <QMediaDevices>
+#include <QMediaFormat>
+#include <QMediaPlayer>
+#include <QMediaRecorder>
+#include <QVideoWidget>
+#endif
+
+namespace {
+
+QPushButton* action(const QString& caption)
+{
+    auto* control = new QPushButton(caption);
+    control->setCursor(Qt::PointingHandCursor);
+    return control;
+}
+
+QLabel* mediaLabel(const QString& content, const char* style)
+{
+    auto* item = new QLabel(content);
+    item->setObjectName(QString::fromLatin1(style));
+    return item;
+}
+
+QDoubleSpinBox* measurement(double from, double to, double value, double step, const QString& suffix = {})
+{
+    auto* field = new QDoubleSpinBox;
+    field->setRange(from, to);
+    field->setValue(value);
+    field->setSingleStep(step);
+    field->setSuffix(suffix);
+    return field;
+}
+
+} // namespace
+
+QWidget* Window::buildMedia()
+{
+    auto* page = new QWidget;
+    auto* stack = new QVBoxLayout(page);
+    stack->setContentsMargins(0, 0, 0, 0);
+    stack->setSpacing(10);
+    auto* header = new QHBoxLayout;
+    header->addWidget(mediaLabel(QStringLiteral("文件传输"), "title"), 1);
+    auto* exportButton = action(QStringLiteral("导出测量 JSON"));
+    header->addWidget(exportButton);
+    stack->addLayout(header);
+
+    auto* card = new QFrame;
+    card->setObjectName(QStringLiteral("panel"));
+    auto* controls = new QVBoxLayout(card);
+    controls->setContentsMargins(13, 11, 13, 11);
+    controls->setSpacing(8);
+    auto* paths = new QFormLayout;
+    paths->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    inputFile_ = new QLineEdit;
+    inputFile_->setPlaceholderText(QStringLiteral("文本、图片、音频或视频"));
+    outputFile_ = new QLineEdit;
+    outputFile_->setPlaceholderText(QStringLiteral("接收文件路径"));
+    auto* browseInput = action(QStringLiteral("选择文件"));
+    auto* browseOutput = action(QStringLiteral("另存为"));
+    auto* inputLine = new QHBoxLayout;
+    inputLine->addWidget(inputFile_, 1);
+    inputLine->addWidget(browseInput);
+#ifdef PSKLAB_QT_MULTIMEDIA
+    auto* capture = action(QStringLiteral("摄像头采集"));
+    inputLine->addWidget(capture);
+    connect(capture, &QPushButton::clicked, this, &Window::captureVideo);
+#endif
+    paths->addRow(QStringLiteral("发送文件"), inputLine);
+    auto* outputLine = new QHBoxLayout;
+    outputLine->addWidget(outputFile_, 1);
+    outputLine->addWidget(browseOutput);
+    paths->addRow(QStringLiteral("接收文件"), outputLine);
+    controls->addLayout(paths);
+    auto* fields = new QGridLayout;
+    fields->setHorizontalSpacing(10);
+    fields->setVerticalSpacing(7);
+    physicalLink_ = new QComboBox;
+    physicalLink_->addItems({QStringLiteral("单载波 PSK"), QStringLiteral("固定 PSK-OFDM"), QStringLiteral("自适应 PSK/QAM-OFDM")});
+    physicalLink_->setCurrentIndex(1);
+    codec_ = new QComboBox;
+    codec_->addItems({QStringLiteral("原文件"), QStringLiteral("HEVC / NVENC"), QStringLiteral("AV1 / NVENC")});
+    packetSnr_ = measurement(-30, 60, 23, 1, QStringLiteral(" dB"));
+    packetEcho_ = measurement(0, 0.95, 0, 0.05);
+    fec_ = new QCheckBox(QStringLiteral("Hamming 纠错"));
+    fec_->setChecked(true);
+    videoHeight_ = new QComboBox;
+    videoHeight_->addItem(QStringLiteral("源分辨率"), 0);
+    for (const int height : {360, 720, 1080, 2160}) videoHeight_->addItem(QStringLiteral("%1p").arg(height), height);
+    videoFps_ = new QComboBox;
+    videoFps_->addItem(QStringLiteral("源帧率"), 0);
+    for (const int fps : {30, 60, 120}) videoFps_->addItem(QStringLiteral("%1 fps").arg(fps), fps);
+    videoSeconds_ = measurement(0, 3600, 0, 1, QStringLiteral(" s"));
+    videoSeconds_->setSpecialValueText(QStringLiteral("完整视频"));
+    fields->addWidget(mediaLabel(QStringLiteral("链路"), "muted"), 0, 0);
+    fields->addWidget(physicalLink_, 0, 1);
+    fields->addWidget(mediaLabel(QStringLiteral("采样 SNR"), "muted"), 0, 2);
+    fields->addWidget(packetSnr_, 0, 3);
+    fields->addWidget(mediaLabel(QStringLiteral("回波增益"), "muted"), 0, 4);
+    fields->addWidget(packetEcho_, 0, 5);
+    fields->addWidget(fec_, 0, 6);
+    fields->addWidget(mediaLabel(QStringLiteral("编码"), "muted"), 1, 0);
+    fields->addWidget(codec_, 1, 1);
+    fields->addWidget(videoHeight_, 1, 2, 1, 2);
+    fields->addWidget(videoFps_, 1, 4, 1, 2);
+    fields->addWidget(videoSeconds_, 1, 6);
+    fields->setColumnStretch(1, 2);
+    fields->setColumnStretch(3, 1);
+    fields->setColumnStretch(5, 1);
+    controls->addLayout(fields);
+    const auto suggestedOutput = [this] {
+        const QFileInfo input(inputFile_->text());
+        if (input.fileName().isEmpty()) return;
+        const auto file = codec_->currentIndex() == 0 ? input.fileName() : input.completeBaseName() + QStringLiteral(".mp4");
+        outputFile_->setText(QDir(outputRoot_).filePath(QStringLiteral("接收-%1").arg(file)));
+    };
+    const auto videoSettings = [this, suggestedOutput](int index) {
+        videoHeight_->setEnabled(index != 0);
+        videoFps_->setEnabled(index != 0);
+        videoSeconds_->setEnabled(index != 0);
+        suggestedOutput();
+    };
+    connect(codec_, &QComboBox::currentIndexChanged, this, videoSettings);
+    videoSettings(0);
+    connect(browseInput, &QPushButton::clicked, this, [this, suggestedOutput] {
+        const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("选择发送文件"), outputRoot_,
+            QStringLiteral("所有文件 (*)"), nullptr, QFileDialog::DontUseNativeDialog);
+        if (!path.isEmpty()) {
+            inputFile_->setText(path);
+            suggestedOutput();
+        }
+    });
+    connect(inputFile_, &QLineEdit::editingFinished, this, [this, suggestedOutput] {
+        if (outputFile_->text().isEmpty()) suggestedOutput();
+    });
+    connect(browseOutput, &QPushButton::clicked, this, [this] {
+        const auto location = outputFile_->text().isEmpty() ? outputRoot_ : outputFile_->text();
+        const auto path = QFileDialog::getSaveFileName(this, QStringLiteral("选择接收文件路径"), location,
+            QStringLiteral("所有文件 (*)"), nullptr, QFileDialog::DontUseNativeDialog);
+        if (!path.isEmpty()) outputFile_->setText(path);
+    });
+    stack->addWidget(card);
+
+    auto* work = new QHBoxLayout;
+    progress_ = new QProgressBar;
+    progress_->setRange(0, 100);
+    progress_->setValue(0);
+    work->addWidget(progress_, 1);
+    transferButton_ = action(QStringLiteral("发送并恢复文件"));
+    transferButton_->setProperty("primary", true);
+    work->addWidget(transferButton_);
+    cancelButton_ = action(QStringLiteral("取消"));
+    cancelButton_->setEnabled(false);
+    work->addWidget(cancelButton_);
+    stack->addLayout(work);
+    connect(transferButton_, &QPushButton::clicked, this, &Window::startMedia);
+    connect(cancelButton_, &QPushButton::clicked, this, [this] {
+        cancelMedia_ = true;
+        cancelButton_->setEnabled(false);
+        transferStatus_->setText(QStringLiteral("正在取消…"));
+    });
+    transferStatus_ = mediaLabel(QStringLiteral("2 MS/s 复基带 · 1 KiB 分帧 · CRC32 · 接收后验证 SHA-256"), "muted");
+    transferStatus_->setWordWrap(true);
+    stack->addWidget(transferStatus_);
+
+    auto* details = new QHBoxLayout;
+    report_ = new QTableWidget;
+    report_->setColumnCount(2);
+    report_->setHorizontalHeaderLabels({QStringLiteral("测量项"), QStringLiteral("结果")});
+    report_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    report_->verticalHeader()->hide();
+    report_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    report_->setAlternatingRowColors(true);
+    report_->setShowGrid(false);
+    report_->setMinimumWidth(330);
+    details->addWidget(report_, 1);
+
+    auto* receiver = new QFrame;
+    receiver->setObjectName(QStringLiteral("panel"));
+    auto* receiverLayout = new QVBoxLayout(receiver);
+    receiverLayout->setContentsMargins(11, 10, 11, 11);
+    auto* controlsLine = new QHBoxLayout;
+    controlsLine->addWidget(mediaLabel(QStringLiteral("接收端预览"), "section"), 1);
+    play_ = action(QStringLiteral("播放"));
+    play_->hide();
+    controlsLine->addWidget(play_);
+    receiverLayout->addLayout(controlsLine);
+    previews_ = new QStackedWidget;
+    preview_ = mediaLabel(QStringLiteral("等待接收文件"), "muted");
+    preview_->setWordWrap(true);
+    preview_->setAlignment(Qt::AlignCenter);
+    preview_->setTextFormat(Qt::PlainText);
+    preview_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    previews_->addWidget(preview_);
+    receiverLayout->addWidget(previews_, 1);
+    details->addWidget(receiver, 1);
+    stack->addLayout(details, 1);
+
+    connect(exportButton, &QPushButton::clicked, this, [this] {
+        if (media_.frames == 0) { setStatus(QStringLiteral("运行文件传输后可导出测量数据。")); return; }
+        const auto path = QFileDialog::getSaveFileName(this, QStringLiteral("导出文件链路测量"),
+            QDir(outputRoot_).filePath(QStringLiteral("transfer.json")), QStringLiteral("JSON 文件 (*.json)"),
+            nullptr, QFileDialog::DontUseNativeDialog);
+        if (!path.isEmpty()) {
+            setStatus(writeMediaReport(path, mediaRequest_, media_) ? QStringLiteral("测量已导出  %1").arg(path)
+                                                                 : QStringLiteral("导出失败"));
+        }
+    });
+
+#ifdef PSKLAB_QT_MULTIMEDIA
+    connect(play_, &QPushButton::clicked, this, [this] {
+        if (player_ == nullptr) {
+            player_ = new QMediaPlayer(this);
+            auto* audio = new QAudioOutput(player_);
+            audio->setVolume(0.55f);
+            player_->setAudioOutput(audio);
+            auto* screen = new QVideoWidget;
+            previews_->addWidget(screen);
+            player_->setVideoOutput(screen);
+            connect(player_, &QMediaPlayer::errorOccurred, this, [this](auto, const QString& error) {
+                previews_->setCurrentIndex(0);
+                preview_->setText(QStringLiteral("系统播放器无法解码\n%1").arg(error));
+            });
+            connect(player_, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
+                play_->setText(state == QMediaPlayer::PlayingState ? QStringLiteral("暂停") : QStringLiteral("播放"));
+            });
+        }
+        const auto url = QUrl::fromLocalFile(media_.output);
+        if (player_->source() != url) player_->setSource(url);
+        if (player_->playbackState() == QMediaPlayer::PlayingState) {
+            player_->pause();
+        } else {
+            const auto mime = QMimeDatabase().mimeTypeForFile(media_.output).name();
+            if (!mime.startsWith(QStringLiteral("audio/"))) previews_->setCurrentIndex(1);
+            player_->play();
+        }
+    });
+#endif
+    return page;
+}
+
+void Window::startMedia()
+{
+    if (mediaWatcher_.isRunning()) return;
+    MediaRequest request;
+    request.input = inputFile_->text().trimmed();
+    request.output = outputFile_->text().trimmed();
+    if (request.input.isEmpty() || request.output.isEmpty()) {
+        transferStatus_->setText(QStringLiteral("请选择发送文件与接收文件路径。"));
+        return;
+    }
+    if (QFileInfo::exists(request.output)) {
+        const auto confirmed = QFileDialog::getSaveFileName(this, QStringLiteral("确认接收文件路径"), request.output,
+            QStringLiteral("所有文件 (*)"), nullptr, QFileDialog::DontUseNativeDialog);
+        if (confirmed.isEmpty()) return;
+        request.output = confirmed;
+        outputFile_->setText(confirmed);
+    }
+    const auto config = configuration();
+    request.codec = static_cast<VideoCodec>(codec_->currentIndex());
+    request.videoHeight = videoHeight_->currentData().toInt();
+    request.videoFps = videoFps_->currentData().toInt();
+    request.videoSeconds = videoSeconds_->value();
+    request.link.mode = static_cast<psk::PhysicalLink>(physicalLink_->currentIndex());
+    request.link.modulation = config.modulation;
+    request.link.backend = config.backend;
+    request.link.seed = config.channel.seed;
+    request.link.sampleSnrDb = packetSnr_->value();
+    request.link.echoGain = packetEcho_->value();
+    request.link.echoSamples = config.channel.echoSamples;
+    request.link.fadeDepth = config.channel.fadeDepth;
+    request.link.fec = fec_->isChecked();
+    mediaRequest_ = request;
+    media_ = {};
+    cancelMedia_ = false;
+    transferButton_->setEnabled(false);
+    cancelButton_->setEnabled(true);
+    play_->hide();
+    previews_->setCurrentIndex(0);
+    preview_->setText(QStringLiteral("等待接收文件"));
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (player_ != nullptr) {
+        player_->stop();
+        player_->setSource({});
+    }
+#endif
+    progress_->setValue(0);
+    report_->setRowCount(0);
+    transferStatus_->setText(QStringLiteral("正在打开文件…"));
+    setStatus(QStringLiteral("正在运行复基带链路"));
+    mediaWatcher_.setFuture(QtConcurrent::run([this, request] {
+        return transferFile(request, [this](int percent, const QString& phase) {
+            QMetaObject::invokeMethod(this, [this, percent, phase] {
+                progress_->setValue(percent);
+                if (!cancelMedia_) transferStatus_->setText(phase);
+            }, Qt::QueuedConnection);
+        }, [this] { return cancelMedia_.load(); });
+    }));
+}
+
+void Window::showMedia()
+{
+    media_ = mediaWatcher_.result();
+    transferButton_->setEnabled(true);
+    cancelButton_->setEnabled(false);
+    if (closeWhenIdle_) {
+        close();
+        return;
+    }
+    transferStatus_->setText(media_.message);
+    setStatus(media_.written ? QStringLiteral("已恢复接收文件  %1").arg(media_.output)
+                             : media_.cancelled ? QStringLiteral("文件传输已取消") : QStringLiteral("文件传输未通过校验"));
+    if (media_.written) progress_->setValue(100);
+
+    report_->setRowCount(0);
+    const auto show = [this](const QString& key, const QString& value) {
+        const int row = report_->rowCount();
+        report_->insertRow(row);
+        report_->setItem(row, 0, new QTableWidgetItem(key));
+        auto* item = new QTableWidgetItem(value);
+        item->setToolTip(value);
+        report_->setItem(row, 1, item);
+    };
+    const double time = media_.samples / mediaRequest_.link.sampleRate;
+    const double kbps = time > 0 && media_.written ? media_.recoveredBytes * 8 / time / 1000 : 0;
+    const double effectiveWidth = mediaRequest_.link.sampleRate * 0.625;
+    show(QStringLiteral("通过校验 / 总帧"), QStringLiteral("%1 / %2").arg(media_.frames - media_.dropped).arg(media_.frames));
+    show(QStringLiteral("未通过 CRC 的帧"), QString::number(media_.dropped));
+    show(QStringLiteral("纠错前 BER"), media_.bits ? QStringLiteral("%1  (%2/%3)")
+        .arg(static_cast<double>(media_.errors) / media_.bits, 0, 'g', 4).arg(media_.errors).arg(media_.bits) : QStringLiteral("—"));
+    show(QStringLiteral("Hamming 修正字数"), QString::number(media_.corrections));
+    show(QStringLiteral("恢复负载"), QStringLiteral("%1 / %2 B").arg(media_.recoveredBytes).arg(media_.sourceBytes));
+    show(QStringLiteral("仿真空口时间"), QStringLiteral("%1 ms").arg(time * 1000, 0, 'f', 2));
+    show(QStringLiteral("仿真净吞吐"), QStringLiteral("%1 kbit/s").arg(kbps, 0, 'f', 2));
+    show(QStringLiteral("净频谱效率"), QStringLiteral("%1 bit/s/Hz").arg(kbps * 1000 / effectiveWidth, 0, 'f', 3));
+    show(QStringLiteral("链路实际耗时"), QStringLiteral("%1 ms").arg(media_.linkMs, 0, 'f', 2));
+    if (media_.gpuBytes != 0) show(QStringLiteral("CUDA 设备缓冲峰值"), QStringLiteral("%1 KiB").arg(media_.gpuBytes / 1024.0, 0, 'f', 1));
+    if (media_.encodedFrames > 0) {
+        show(QStringLiteral("NVENC 编码"), QStringLiteral("%1 帧 / %2 ms").arg(media_.encodedFrames).arg(media_.encodeMs, 0, 'f', 2));
+        show(QStringLiteral("NVDEC 解码"), QStringLiteral("%1 帧 / %2 ms").arg(media_.decodedFrames).arg(media_.decodeMs, 0, 'f', 2));
+        const double total = media_.encodeMs + media_.linkMs + media_.decodeMs;
+        if (total > 0) show(QStringLiteral("离线全链路帧率"), QStringLiteral("%1 fps").arg(1000 * media_.decodedFrames / total, 0, 'f', 2));
+    }
+    if (mediaRequest_.link.mode == psk::PhysicalLink::adaptiveOfdm) {
+        const QStringList modes{QStringLiteral("BPSK"), QStringLiteral("QPSK"), QStringLiteral("8PSK"),
+                                QStringLiteral("16QAM"), QStringLiteral("64QAM"), QStringLiteral("256QAM")};
+        for (int i = 0; i < modes.size(); ++i) {
+            show(QStringLiteral("%1 子载波累计").arg(modes.at(i)), QString::number(media_.tones[i]));
+        }
+    }
+    if (!media_.written) {
+        preview_->setText(QStringLiteral("没有通过完整性校验的接收文件"));
+        return;
+    }
+    show(QStringLiteral("接收 SHA-256"), QString::fromLatin1(media_.sha256));
+    const auto mime = QMimeDatabase().mimeTypeForFile(media_.output).name();
+    if (mime.startsWith(QStringLiteral("image/"))) {
+        QImageReader reader(media_.output);
+        const auto dimensions = reader.size();
+        if (dimensions.isValid()) reader.setScaledSize(dimensions.scaled(440, 320, Qt::KeepAspectRatio));
+        const auto image = reader.read();
+        if (!image.isNull()) preview_->setPixmap(QPixmap::fromImage(image));
+        else preview_->setText(reader.errorString());
+    } else if (mime.startsWith(QStringLiteral("text/"))) {
+        QFile decodedText(media_.output);
+        if (decodedText.open(QIODevice::ReadOnly)) preview_->setText(QString::fromUtf8(decodedText.read(1500)));
+    } else {
+        preview_->setText(QFileInfo(media_.output).fileName());
+    }
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (mime.startsWith(QStringLiteral("audio/")) || mime.startsWith(QStringLiteral("video/")) || media_.decoded) {
+        previews_->setCurrentIndex(0);
+        play_->show();
+    }
+#endif
+}
+
+void Window::captureVideo()
+{
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (mediaWatcher_.isRunning()) {
+        setStatus(QStringLiteral("请等待当前文件传输完成。"));
+        return;
+    }
+    const auto device = QMediaDevices::defaultVideoInput();
+    if (device.isNull()) {
+        setStatus(QStringLiteral("本机未发现可用摄像头。"));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("摄像头采集"));
+    dialog.resize(570, 420);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* picture = new QVideoWidget;
+    layout->addWidget(picture, 1);
+    auto* controls = new QHBoxLayout;
+    auto* status = mediaLabel(device.description(), "muted");
+    auto* record = action(QStringLiteral("开始录制"));
+    auto* use = action(QStringLiteral("作为发送文件"));
+    use->setEnabled(false);
+    controls->addWidget(status, 1);
+    controls->addWidget(record);
+    controls->addWidget(use);
+    layout->addLayout(controls);
+
+    QCamera camera(device);
+    QMediaRecorder recorder;
+    QMediaCaptureSession capture;
+    capture.setCamera(&camera);
+    capture.setVideoOutput(picture);
+    capture.setRecorder(&recorder);
+    recorder.setMediaFormat(QMediaFormat(QMediaFormat::MPEG4));
+    const auto target = QDir(outputRoot_).filePath(QStringLiteral("采集-%1.mp4").arg(
+        QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss-zzz"))));
+    recorder.setOutputLocation(QUrl::fromLocalFile(target));
+    connect(record, &QPushButton::clicked, &dialog, [&] {
+        use->setEnabled(false);
+        if (recorder.recorderState() == QMediaRecorder::RecordingState) recorder.stop();
+        else recorder.record();
+    });
+    connect(use, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(&recorder, &QMediaRecorder::recorderStateChanged, &dialog, [&](QMediaRecorder::RecorderState state) {
+        const bool recording = state == QMediaRecorder::RecordingState;
+        record->setText(recording ? QStringLiteral("结束录制") : QStringLiteral("重新录制"));
+        use->setEnabled(!recording && recorder.error() == QMediaRecorder::NoError && recorder.duration() > 0);
+    });
+    connect(&recorder, &QMediaRecorder::durationChanged, &dialog, [&](qint64 milliseconds) {
+        status->setText(QStringLiteral("%1 s").arg(milliseconds / 1000.0, 0, 'f', 1));
+    });
+    connect(&recorder, &QMediaRecorder::errorOccurred, &dialog, [&](auto, const QString& reason) { status->setText(reason); });
+    connect(&camera, &QCamera::errorOccurred, &dialog, [&](auto, const QString& reason) { status->setText(reason); });
+    camera.start();
+    const int result = dialog.exec();
+    const QString actual = recorder.actualLocation().toLocalFile();
+    recorder.stop();
+    camera.stop();
+    if (result == QDialog::Accepted && QFileInfo(actual).isFile()) {
+        inputFile_->setText(actual);
+        outputFile_->setText(QDir(outputRoot_).filePath(QStringLiteral("接收-%1").arg(QFileInfo(actual).fileName())));
+        transferStatus_->setText(QStringLiteral("摄像头片段已录制，可通过选定链路发送。"));
+    }
+#endif
+}

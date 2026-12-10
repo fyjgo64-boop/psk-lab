@@ -1,0 +1,362 @@
+#include "psklab/simulation.hpp"
+#include "psklab/link.hpp"
+#include "psklab/resources.hpp"
+
+#include <algorithm>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+
+using namespace psk;
+
+void require(bool condition, const char* message)
+{
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+double distance(const Signal& a, const Signal& b)
+{
+    require(a.size() == b.size(), "signal size mismatch");
+    double maximum = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        maximum = std::max(maximum, std::abs(a[i] - b[i]));
+    }
+    return maximum;
+}
+
+void filters()
+{
+    double maximum = 0;
+    for (const auto rate : sampleRates) {
+        for (const auto order : filterOrders) {
+            for (const auto kind : {FilterKind::lowPass, FilterKind::bandPass}) {
+                Filter spec{kind, FilterMethod::frequencySampling, order, static_cast<double>(rate)};
+                const auto samples = frequencySamples(spec);
+                const auto taps = designFir(spec);
+                require(taps.size() == static_cast<std::size_t>(order + 1), "FIR length");
+                for (std::size_t k = 0; k < samples.size(); ++k) {
+                    maximum = std::max(maximum, std::abs(response(taps, 2 * pi * k / taps.size()) - samples[k]));
+                    require(std::abs(taps[k] - taps[taps.size() - 1 - k]) < 1e-13, "FIR symmetry");
+                }
+                if (order % 2) {
+                    require(std::abs(response(taps, pi)) < 1e-12, "Type II Nyquist zero");
+                }
+                for (const auto method : {FilterMethod::hann, FilterMethod::hamming, FilterMethod::blackman}) {
+                    spec.method = method;
+                    const auto windowed = designFir(spec);
+                    require(windowed.size() == taps.size(), "window FIR length");
+                    for (std::size_t n = 0; n < windowed.size(); ++n) {
+                        require(std::abs(windowed[n] - windowed[windowed.size() - 1 - n]) < 1e-12,
+                                "window FIR symmetry");
+                    }
+                }
+            }
+        }
+    }
+    require(maximum < 1e-9, "frequency sampling complex response");
+    std::cout << "FIR max design-bin complex error: " << maximum << '\n';
+    const Signal impulse{0, 1, 0};
+    require(distance(convolve(impulse, {1, 1}, Backend::cpu), Signal{0, 1, 1, 0}) < 1e-13,
+            "linear convolution length/indices");
+    require(distance(alignedFir(impulse, {1, 1}, Backend::cpu), Signal{0.5, 1, 0.5}) < 1e-13,
+            "half sample alignment");
+    const Signal time{{1, -3}, {1, 1}, {2, 4}, {-5, 2}, {0, 1}, {-1, 4}, {1, 0}, {0, 0}};
+    auto bins = time;
+    fft(bins);
+    require(distance(dft(time), bins) < 1e-11, "DFT versus FFT");
+    fft(bins, true);
+    require(distance(time, bins) < 1e-11, "FFT round trip");
+}
+
+void baseLink()
+{
+    require(decodeBcd(encodeBcd("0039")) == "0039", "BCD preservation of leading zeros");
+    Configuration config;
+    config.channel.noise = false;
+    for (const auto modulation : {Psk::bpsk, Psk::qpsk, Psk::psk8}) {
+        config.modulation = modulation;
+        const auto run = simulate(config);
+        require(run.recoveredId == "3199" && run.bitErrors == 0, "noiseless standard PSK round trip");
+        std::cout << static_cast<int>(modulation) << "-PSK recovery: " << run.recoveredId
+                  << ", " << run.nodes[0].size() << " samples\n";
+    }
+    config.modulation = Psk::bpsk;
+    for (const int fs : {8000, 6400, 4000}) {
+        config.sampleRate = fs;
+        for (const int order : filterOrders) {
+            config.filterOrder = order;
+            require(simulate(config).recoveredId == "3199", "standard BPSK sample-rate/order grid");
+        }
+    }
+    config.studentId = "0039";
+    config.sampleRate = 8000;
+    require(simulate(config).recoveredId == "0039", "leading-zero link round trip");
+
+    config.modulation = Psk::qpsk;
+    config.channel.phaseDegrees = 55;
+    config.channel.frequencyHz = 7;
+    config.channel.delaySymbols = 0.25;
+    const auto unsynchronized = simulate(config);
+    config.recoverSync = true;
+    const auto synchronized = simulate(config);
+    require(synchronized.sync.locked && synchronized.recoveredId == "0039" && synchronized.bitErrors == 0,
+            "QPSK carrier/timing acquisition and decision");
+    require(std::abs(synchronized.sync.frequencyHz - 7) < 0.5, "frequency estimate");
+    std::cout << "QPSK offset test BER errors " << unsynchronized.bitErrors << " -> " << synchronized.bitErrors
+              << ", frequency estimate " << synchronized.sync.frequencyHz << " Hz, delay "
+              << synchronized.sync.delaySymbols << " T, correlation " << synchronized.sync.pilotCorrelation << '\n';
+    config.channel.frameDelaySymbols = 6;
+    config.channel.clockPpm = 240;
+    const auto delayed = simulate(config, randomBits(2048, 311));
+    require(delayed.sync.locked && delayed.sync.frameStartSymbols == 6 && delayed.bitErrors < 4,
+            "delayed QPSK frame acquisition and clock tracking");
+    std::cout << "Delayed frame: start " << delayed.sync.frameStartSymbols << " T, lock estimate "
+              << delayed.sync.acquisitionMs << " ms, errors " << delayed.bitErrors << "/2048\n";
+}
+
+void cudaParity()
+{
+    const auto device = cudaDevice();
+    if (device.empty()) {
+        std::cout << "CUDA unavailable in this build/session.\n";
+        return;
+    }
+    Configuration config;
+    config.channel.ebN0Db = 1;
+    const auto bits = randomBits(7001, 516);
+    // The waveform crosses a CUDA tile boundary in every FIR stage.
+    const auto cpu = simulate(config, bits);
+    config.backend = Backend::cuda;
+    const auto gpu = simulate(config, bits);
+    double maximum = 0;
+    for (std::size_t i = 0; i < cpu.nodes.size(); ++i) {
+        maximum = std::max(maximum, distance(cpu.nodes[i], gpu.nodes[i]));
+    }
+    require(maximum < 1e-9, "CPU/CUDA waveform parity");
+    require(cpu.received == gpu.received && cpu.bitErrors == gpu.bitErrors, "CPU/CUDA decision parity");
+    auto cpuFft = Signal(cpu.nodes[3].begin(), cpu.nodes[3].begin() + 1024);
+    auto gpuFft = cpuFft;
+    fft(cpuFft);
+    fft(gpuFft, false, Backend::cuda);
+    require(distance(cpuFft, gpuFft) < 1e-8, "CPU/CUDA FFT parity");
+    std::cout << device << ": max waveform error " << maximum << ", errors " << gpu.bitErrors << '\n';
+    std::cout << "7001 bit CPU " << cpu.milliseconds << " ms, CUDA " << gpu.milliseconds
+              << " ms, CUDA buffers " << gpu.gpuBytes << " bytes\n";
+}
+
+void csvSweep()
+{
+    Configuration config;
+    std::cout << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms\n";
+    for (const auto& point : sweep(config, {8000, 6400, 4000, 2000}, {-8, -4, 0, 4, 8, 12, 16}, 8192)) {
+        std::cout << point.sampleRate << ',' << point.ebN0Db << ',' << point.bits << ',' << point.errors << ','
+                  << point.ber << ',' << point.zeroErrorUpper95 << ',' << point.idealBpsk << ','
+                  << point.milliseconds << '\n';
+    }
+}
+
+void packetLink()
+{
+    const std::vector<std::uint8_t> bytes{0, 255, 1, 19, 32, 0, 8, 251};
+    LinkConfig config;
+    config.sampleSnrDb = 43;
+    config.echoGain = 0.23;
+    for (const auto mode : {PhysicalLink::singleCarrier, PhysicalLink::fixedOfdm, PhysicalLink::adaptiveOfdm}) {
+        config.mode = mode;
+        const auto decoded = transmit(config, bytes, 73, true);
+        require(decoded.valid && decoded.finalFrame && decoded.payload == bytes, "packet decoding and CRC");
+        if (mode == PhysicalLink::adaptiveOfdm) {
+            require(decoded.tones.back() == 36, "256-QAM allocation and decision");
+        }
+    }
+    config.mode = PhysicalLink::fixedOfdm;
+    const auto empty = transmit(config, {}, 0, true);
+    require(empty.valid && empty.finalFrame && empty.payload.empty(), "empty file frame");
+    config.sampleSnrDb = -24;
+    const auto failed = transmit(config, bytes, 73, false);
+    require(!failed.valid && failed.payload.empty() && failed.bitErrors > 0, "reject corrupted frame");
+    std::cout << "PSK / fixed OFDM / adaptive OFDM packet paths and CRC rejection passed.\n";
+}
+
+void csvCompare()
+{
+    std::vector<std::uint8_t> bytes(payloadBytes);
+    const auto bits = randomBits(payloadBytes * 8, 3199);
+    for (std::size_t i = 0; i < bits.size(); ++i) bytes[i / 8] |= bits[i] << (i % 8);
+    std::cout << "mode,snr_db,echo_gain,frames,valid,wire_bits,wire_errors,sim_samples,net_kbps,link_ms,"
+        "sample_rate_hz,nominal_bandwidth_hz,net_bits_per_second_hz,fec,seed,frame_compute_p95_ms,"
+        "bpsk_tones,qpsk_tones,psk8_tones,qam16_tones,qam64_tones,qam256_tones\n";
+    for (const double snrDb : {18, 25, 36}) {
+        for (const double echo : {0.0, 0.45}) {
+            for (const auto mode : {PhysicalLink::singleCarrier, PhysicalLink::fixedOfdm, PhysicalLink::adaptiveOfdm}) {
+                LinkConfig config;
+                config.mode = mode;
+                config.sampleSnrDb = snrDb;
+                config.echoGain = echo;
+                constexpr std::uint32_t frames = 12;
+                std::size_t valid = 0, errors = 0, bitsSent = 0, samples = 0;
+                std::array<double, frames> times{};
+                std::array<std::size_t, 6> tones{};
+                for (std::uint32_t sequence = 0; sequence < frames; ++sequence) {
+                    const auto result = transmit(config, bytes, sequence, sequence + 1 == frames);
+                    valid += result.valid;
+                    errors += result.bitErrors;
+                    bitsSent += result.wireBits;
+                    samples += result.samples;
+                    times[sequence] = result.milliseconds;
+                    for (std::size_t i = 0; i < tones.size(); ++i) tones[i] += result.tones[i];
+                }
+                const double net = valid * bytes.size() * 8 * config.sampleRate / samples / 1000;
+                const double bandwidth = nominalLinkBandwidthFraction * config.sampleRate;
+                const double ms = std::accumulate(times.begin(), times.end(), 0.0);
+                std::sort(times.begin(), times.end());
+                std::cout << static_cast<int>(mode) << ',' << snrDb << ',' << echo << ',' << frames << ',' << valid
+                    << ',' << bitsSent << ',' << errors << ',' << samples << ',' << net << ',' << ms
+                    << ',' << config.sampleRate << ',' << bandwidth << ',' << net * 1000 / bandwidth
+                    << ',' << config.fec << ',' << config.seed << ',' << times[(95 * frames + 99) / 100 - 1];
+                for (const auto count : tones) std::cout << ',' << count;
+                std::cout << '\n';
+            }
+        }
+    }
+}
+
+void csvBenchmark(const std::vector<Backend>& backends)
+{
+    if (std::find(backends.begin(), backends.end(), Backend::cuda) != backends.end() && cudaDevice().empty()) {
+        throw std::runtime_error("CUDA device unavailable");
+    }
+    Configuration config;
+    config.channel.ebN0Db = 4;
+    std::cout << "backend,bits,median_ms,kbit_per_wall_second,device_buffer_bytes,host_peak_working_set_bytes\n";
+    for (const auto count : {16, 8192, 32768}) {
+        const auto bits = randomBits(count, 3199);
+        for (const auto backend : backends) {
+            config.backend = backend;
+            simulate(config, bits);
+            std::vector<double> times;
+            std::size_t memory = 0;
+            for (int trial = 0; trial < 5; ++trial) {
+                const auto run = simulate(config, bits);
+                times.push_back(run.milliseconds);
+                memory = std::max(memory, run.gpuBytes);
+            }
+            std::sort(times.begin(), times.end());
+            const double median = times[times.size() / 2];
+            std::cout << (backend == Backend::cpu ? "CPU" : "CUDA") << ',' << count << ',' << median << ','
+                      << count / median << ',' << memory << ',' << workingSet().peak << '\n';
+        }
+    }
+}
+
+void csvFilters()
+{
+    Configuration config;
+    config.channel.noise = false;
+    const auto bits = randomBits(1024, 3199);
+    std::cout << "method,order,bandwidth,filter,pass_ripple_db,stop_rejection_db,lower_90_10_hz,upper_90_10_hz,eye_opening,evm_percent,bit_errors\n";
+    for (const auto method : {FilterMethod::frequencySampling, FilterMethod::hann, FilterMethod::hamming, FilterMethod::blackman}) {
+        config.filterMethod = method;
+        config.courseWindowTarget = false;
+        for (int order : {32, 64, 128}) {
+            config.filterOrder = order;
+            for (double bandwidth : {0.6, 1.0, 1.5}) {
+                config.bandwidth = bandwidth;
+                const auto run = simulate(config, bits);
+                const auto emit = [&](const Filter& spec, const std::vector<double>& taps, const char* name) {
+                    const auto values = measureFilter(spec, spectrum(Signal(taps.begin(), taps.end()), config.sampleRate, false, Backend::cpu, true));
+                    std::cout << static_cast<int>(method) << ',' << order << ',' << bandwidth << ',' << name << ','
+                              << values.passRippleDb << ',' << values.stopRejectionDb << ',' << values.lowerTransitionHz
+                              << ',' << values.upperTransitionHz << ',' << run.eyeOpening << ',' << run.evmPercent << ',' << run.bitErrors << '\n';
+                };
+                emit(run.lpfSpec, run.lpf, "LPF");
+                emit(run.bpfSpec, run.bpf, "BPF");
+            }
+        }
+    }
+}
+
+void csvSync()
+{
+    const auto payload = randomBits(2048, 311);
+    std::cout << "modulation,enabled,eb_n0_db,noise,phase_deg,cfo_hz,frame_offset,timing_t,clock_ppm,locked,est_start_t,est_cfo_hz,est_timing_t,pilot_corr,threshold_ms,errors,bits,evm_percent\n";
+    for (const auto modulation : {Psk::qpsk, Psk::psk8}) {
+        for (const double eb : {60.0, 12.0, -14.0}) {
+            for (bool recovery : {false, true}) {
+                Configuration config;
+                config.modulation = modulation;
+                config.recoverSync = recovery;
+                config.channel = {eb < 60.0, eb, 3199, 55, 7, 0.25, 6, 240, 0, 3, 0};
+                const auto run = simulate(config, payload);
+                const auto& lock = run.sync;
+                std::cout << static_cast<int>(modulation) << ',' << recovery << ',' << eb << ',' << config.channel.noise
+                          << ",55,7,6,0.25,240," << lock.locked << ',' << lock.frameStartSymbols << ',' << lock.frequencyHz
+                          << ',' << lock.delaySymbols << ',' << lock.pilotCorrelation << ',' << lock.acquisitionMs << ','
+                          << run.bitErrors << ',' << run.sent.size() << ',' << run.evmPercent << '\n';
+            }
+        }
+    }
+}
+
+void csvNyquist()
+{
+    std::cout << "sample_rate_hz,order,phase_deg,receiver_rms,errors,expected,recovered\n";
+    for (int fs : {8000, 2000}) {
+        for (int order : {127, 128}) {
+            for (double phase : {0., 45., 90.}) {
+                Configuration config;
+                config.sampleRate = fs;
+                config.filterOrder = order;
+                config.channel.noise = false;
+                config.channel.phaseDegrees = phase;
+                const auto run = simulate(config);
+                double energy = 0;
+                for (const auto sample : run.constellation) energy += sample.real() * sample.real();
+                std::cout << fs << ',' << order << ',' << phase << ',' << std::sqrt(energy / run.constellation.size())
+                          << ',' << run.bitErrors << ',' << run.sent.size() << ',' << run.recoveredId << '\n';
+            }
+        }
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    std::cout << std::setprecision(9);
+    try {
+        const auto command = argc == 2 ? std::string_view(argv[1]) : std::string_view{};
+        if (command == "--sweep") {
+            csvSweep();
+        } else if (command == "--compare") {
+            csvCompare();
+        } else if (command == "--benchmark") {
+            csvBenchmark({Backend::cpu, Backend::cuda});
+        } else if (command == "--benchmark-cpu") {
+            csvBenchmark({Backend::cpu});
+        } else if (command == "--benchmark-cuda") {
+            csvBenchmark({Backend::cuda});
+        } else if (command == "--filters") {
+            csvFilters();
+        } else if (command == "--sync") {
+            csvSync();
+        } else if (command == "--nyquist") {
+            csvNyquist();
+        } else {
+            filters();
+            baseLink();
+            packetLink();
+            cudaParity();
+            std::cout << "All checks passed.\n";
+        }
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

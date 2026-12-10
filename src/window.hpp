@@ -1,0 +1,158 @@
+#pragma once
+
+#include "media.hpp"
+#include "plot.hpp"
+#include "psklab/simulation.hpp"
+
+#include <QFutureWatcher>
+#include <QMainWindow>
+
+#include <atomic>
+
+class QButtonGroup;
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
+class QLabel;
+class QLineEdit;
+class QMediaPlayer;
+class QProgressBar;
+class QPushButton;
+class QSpinBox;
+class QStackedWidget;
+class QTableWidget;
+class LivePage;
+
+class Window final : public QMainWindow {
+public:
+    explicit Window(QWidget* parent = nullptr);
+    bool hasRun() const;
+    void selectPage(int page);
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    struct Observations {
+        psk::Run run;
+        std::array<psk::Spectrum, 7> spectrum;
+        std::array<psk::Spectrum, 2> filters;
+        QString error;
+    };
+
+    struct SweepResult {
+        psk::Configuration config;
+        std::vector<psk::ErrorPoint> points;
+        QString error;
+    };
+
+    QWidget* buildParameters();
+    QWidget* buildLab();
+    QWidget* buildBer();
+    QWidget* buildMedia();
+    void editChannel();
+    psk::Configuration configuration() const;
+    void markChanged();
+    void startRun();
+    void showRun();
+    void updateWave();
+    void updateFilter();
+    void updateSync();
+    void startSweep();
+    void showSweep();
+    void showSurface();
+    void startMedia();
+    void showMedia();
+    void captureVideo();
+    void exportCsv();
+    void saveCharts();
+    void setStatus(const QString& message);
+
+    QString gpuName_;
+    QString outputRoot_;
+    psk::Channel channel_;
+    bool recoverSync_ = false;
+    int selectedNode_ = 2;
+    int selectedFilter_ = 0;
+    bool phaseView_ = false;
+    bool dirty_ = false;
+    bool closeWhenIdle_ = false;
+    int page_ = 0;
+
+    Observations observations_;
+    SweepResult sweep_;
+    MediaResult media_;
+    MediaRequest mediaRequest_;
+    QFutureWatcher<Observations> runWatcher_;
+    QFutureWatcher<SweepResult> sweepWatcher_;
+    QFutureWatcher<MediaResult> mediaWatcher_;
+    std::atomic_bool cancelMedia_{false};
+
+    QButtonGroup* pages_ = nullptr;
+    QStackedWidget* workspaces_ = nullptr;
+    QWidget* labCharts_ = nullptr;
+    QStackedWidget* labViews_ = nullptr;
+    QLabel* engine_ = nullptr;
+    QLabel* status_ = nullptr;
+    QLineEdit* id_ = nullptr;
+    QComboBox* modulation_ = nullptr;
+    QComboBox* rate_ = nullptr;
+    QComboBox* order_ = nullptr;
+    QComboBox* method_ = nullptr;
+    QComboBox* backend_ = nullptr;
+    QDoubleSpinBox* bandwidth_ = nullptr;
+    QDoubleSpinBox* ebN0_ = nullptr;
+    QSpinBox* seed_ = nullptr;
+    QCheckBox* noise_ = nullptr;
+    QCheckBox* windowTarget_ = nullptr;
+    QPushButton* channelButton_ = nullptr;
+    QPushButton* runButton_ = nullptr;
+    QLabel* note_ = nullptr;
+    QLabel* subtitle_ = nullptr;
+    QLabel* txMetric_ = nullptr;
+    QLabel* rxMetric_ = nullptr;
+    QLabel* errorMetric_ = nullptr;
+    QLabel* lengthMetric_ = nullptr;
+    QLabel* txBits_ = nullptr;
+    QLabel* rxBits_ = nullptr;
+    Plot* wave_ = nullptr;
+    Plot* spectrum_ = nullptr;
+    Plot* impulse_ = nullptr;
+    Plot* response_ = nullptr;
+    Plot* constellation_ = nullptr;
+    Plot* eye_ = nullptr;
+    Plot* tracking_ = nullptr;
+    QCheckBox* acquisitionView_ = nullptr;
+    QLabel* syncStatus_ = nullptr;
+
+    QComboBox* sweepBits_ = nullptr;
+    QCheckBox* allRates_ = nullptr;
+    QPushButton* sweepButton_ = nullptr;
+    QPushButton* surfaceButton_ = nullptr;
+    QLabel* sweepNote_ = nullptr;
+    Plot* berPlot_ = nullptr;
+    QTableWidget* berTable_ = nullptr;
+
+    QLineEdit* inputFile_ = nullptr;
+    QLineEdit* outputFile_ = nullptr;
+    QComboBox* physicalLink_ = nullptr;
+    QComboBox* codec_ = nullptr;
+    QComboBox* videoHeight_ = nullptr;
+    QComboBox* videoFps_ = nullptr;
+    QDoubleSpinBox* videoSeconds_ = nullptr;
+    QDoubleSpinBox* packetSnr_ = nullptr;
+    QDoubleSpinBox* packetEcho_ = nullptr;
+    QCheckBox* fec_ = nullptr;
+    QPushButton* transferButton_ = nullptr;
+    QPushButton* cancelButton_ = nullptr;
+    QProgressBar* progress_ = nullptr;
+    QLabel* transferStatus_ = nullptr;
+    QTableWidget* report_ = nullptr;
+    QStackedWidget* previews_ = nullptr;
+    QLabel* preview_ = nullptr;
+    QPushButton* play_ = nullptr;
+    QMediaPlayer* player_ = nullptr;
+    LivePage* livePage_ = nullptr;
+};
+
+QString labStyle();

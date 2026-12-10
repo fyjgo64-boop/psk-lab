@@ -1,0 +1,27 @@
+FFmpeg DirectShow device list, names only
+[in#0 @ 00000298c8557980] "Integrated Camera" (none)
+[in#0 @ 00000298c8557980] "OBS Virtual Camera" (video)
+[in#0 @ 00000298c8557980] Could not enumerate audio only devices (or none found).
+
+FFmpeg DirectShow Integrated Camera format probe
+[in#0 @ 00000162dfe97b80] Unable to BindToObject for Integrated Camera
+[in#0 @ 00000162dfe97b80] Could not find video device with name [Integrated Camera] among source devices of type video.
+[in#0 @ 00000162dff1b1c0] Error opening input: I/O error
+Error opening input file video=Integrated Camera.
+Error opening input files: I/O error
+Format probe exit: -5
+
+Windows PnP camera enumeration from the managed session
+Microsoft PnP Utility
+
+Device Description:         Integrated Camera
+Class Name:                 Camera
+Class GUID:                 {ca3e7ab9-b4c3-4ae6-8251-579ef933890f}
+Manufacturer Name:          Realtek
+Status:                     Started
+Driver Name:                oem109.inf
+
+PnP enumeration exit: 0
+
+Retry outside the managed sandbox (Qt camera test and DirectShow format probe):
+CreateProcess rejected before execution: approval request failed.

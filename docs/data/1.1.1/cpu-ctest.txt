@@ -1,0 +1,24 @@
+-- The CXX compiler identification is MSVC 19.44.35222.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: D:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Configuring done (2.3s)
+-- Generating done (0.2s)
+-- Build files have been written to: D:/.psklab-4D1D9B7BC9/build/m0-m7-cpu-core
+[1/7] Building CXX object CMakeFiles\psk_core.dir\src\dsp.cpp.obj
+[2/7] Building CXX object CMakeFiles\psk_core.dir\src\resources.cpp.obj
+[3/7] Building CXX object CMakeFiles\psklab_check.dir\src\check.cpp.obj
+[4/7] Building CXX object CMakeFiles\psk_core.dir\src\link.cpp.obj
+[5/7] Building CXX object CMakeFiles\psk_core.dir\src\simulation.cpp.obj
+[6/7] Linking CXX static library psk_core.lib
+[7/7] Linking CXX executable psklab_check.exe
+Internal ctest changing into directory: D:/.psklab-4D1D9B7BC9/build/m0-m7-cpu-core
+Test project D:/.psklab-4D1D9B7BC9/build/m0-m7-cpu-core
+    Start 1: dsp_and_link
+1/1 Test #1: dsp_and_link .....................   Passed    0.31 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.33 sec

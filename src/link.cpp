@@ -1,0 +1,435 @@
+#include "psklab/link.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <numeric>
+#include <stdexcept>
+
+namespace psk {
+namespace {
+
+using Bytes = std::vector<std::uint8_t>;
+constexpr std::size_t headerBytes = 12;
+constexpr int fftSize = 64;
+constexpr int prefix = 16;
+constexpr int usedTones = 40;
+constexpr int rate = 2;
+constexpr int pulseSpan = 10;
+constexpr double rolloff = 0.25;
+static_assert(nominalLinkBandwidthFraction == (1 + rolloff) / rate);
+static_assert(nominalLinkBandwidthFraction == static_cast<double>(usedTones) / fftSize);
+
+struct Burst {
+    Bits decoded;
+    std::size_t samples;
+    std::array<std::size_t, 6> tones{};
+};
+
+void appendBits(Bits& bits, unsigned word, int width)
+{
+    for (int b = width - 1; b >= 0; --b) {
+        bits.push_back(static_cast<std::uint8_t>((word >> b) & 1));
+    }
+}
+
+unsigned readBits(const Bits& bits, std::size_t pos, int width)
+{
+    unsigned word = 0;
+    for (int b = 0; b < width; ++b, ++pos) {
+        word = (word << 1) | (pos < bits.size() ? bits[pos] : 0);
+    }
+    return word;
+}
+
+void appendWord(Bytes& bytes, std::uint32_t word)
+{
+    for (int shift = 0; shift < 32; shift += 8) {
+        bytes.push_back(static_cast<std::uint8_t>(word >> shift));
+    }
+}
+
+std::uint32_t readWord(const Bytes& bytes, std::size_t index)
+{
+    std::uint32_t word = 0;
+    for (int shift = 0; shift < 32; shift += 8, ++index) {
+        word |= static_cast<std::uint32_t>(bytes[index]) << shift;
+    }
+    return word;
+}
+
+std::uint32_t crc32(const Bytes& bytes, std::size_t length)
+{
+    std::uint32_t crc = 0xffffffff;
+    for (std::size_t i = 0; i < length; ++i) {
+        crc ^= bytes[i];
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320U : 0);
+        }
+    }
+    return ~crc;
+}
+
+Bits frameBits(const Bytes& payload, std::uint32_t sequence, bool last, bool fec)
+{
+    Bytes frame{'P', 'S', 'K', '1'};
+    appendWord(frame, sequence);
+    frame.push_back(static_cast<std::uint8_t>(payload.size() & 0xff));
+    frame.push_back(static_cast<std::uint8_t>(payload.size() >> 8));
+    frame.push_back(last ? 1 : 0);
+    frame.push_back(0);
+    frame.insert(frame.end(), payload.begin(), payload.end());
+    frame.resize(headerBytes + payloadBytes);
+    appendWord(frame, crc32(frame, frame.size()));
+    Bits bits;
+    bits.reserve(frame.size() * 8);
+    for (const auto byte : frame) {
+        appendBits(bits, byte, 8);
+    }
+    if (!fec) {
+        return bits;
+    }
+
+    // Hamming(7,4), interleaved by codeword column to spread short bursts.
+    const std::size_t words = bits.size() / 4;
+    Bits encoded(words * 7);
+    for (std::size_t i = 0; i < words; ++i) {
+        const auto a = bits[4 * i];
+        const auto b = bits[4 * i + 1];
+        const auto c = bits[4 * i + 2];
+        const auto d = bits[4 * i + 3];
+        encoded[i] = a ^ b ^ d;
+        encoded[words + i] = a ^ c ^ d;
+        encoded[2 * words + i] = a;
+        encoded[3 * words + i] = b ^ c ^ d;
+        encoded[4 * words + i] = b;
+        encoded[5 * words + i] = c;
+        encoded[6 * words + i] = d;
+    }
+    return encoded;
+}
+
+void parseFrame(Delivery& delivery, const Bits& decoded, std::uint32_t expectedSequence, bool fec)
+{
+    Bits bits;
+    const Bits* source = &decoded;
+    if (fec) {
+        const std::size_t words = decoded.size() / 7;
+        bits.reserve(words * 4);
+        for (std::size_t i = 0; i < words; ++i) {
+            std::array<std::uint8_t, 8> word{};
+            int syndrome = 0;
+            for (int b = 1; b <= 7; ++b) {
+                word[b] = decoded[(b - 1) * words + i];
+                if (word[b]) {
+                    syndrome ^= b;
+                }
+            }
+            if (syndrome) {
+                ++delivery.correctedWords;
+                word[syndrome] ^= 1;
+            }
+            bits.insert(bits.end(), {word[3], word[5], word[6], word[7]});
+        }
+        source = &bits;
+    }
+    Bytes frame;
+    for (std::size_t i = 0; i < source->size(); i += 8) {
+        frame.push_back(static_cast<std::uint8_t>(readBits(*source, i, 8)));
+    }
+    constexpr auto protectedBytes = headerBytes + payloadBytes;
+    if (frame.size() != protectedBytes + 4 || frame[0] != 'P' || frame[1] != 'S'
+        || frame[2] != 'K' || frame[3] != '1' || readWord(frame, 4) != expectedSequence
+        || frame[10] > 1 || frame[11] != 0 || readWord(frame, protectedBytes) != crc32(frame, protectedBytes)) {
+        return;
+    }
+    const auto length = static_cast<std::size_t>(frame[8]) + (static_cast<std::size_t>(frame[9]) << 8);
+    if (length > payloadBytes) {
+        return;
+    }
+    delivery.finalFrame = frame[10] != 0;
+    delivery.payload.assign(frame.begin() + headerBytes,
+                            frame.begin() + static_cast<std::ptrdiff_t>(headerBytes + length));
+    delivery.valid = true;
+}
+
+Signal channel(Signal signal, const LinkConfig& config, std::uint64_t seed, double fading)
+{
+    const double energy = std::accumulate(signal.begin(), signal.end(), 0.0,
+        [](double sum, Complex sample) { return sum + std::norm(sample); });
+    if (energy > 0) {
+        const double scale = fading * std::sqrt(signal.size() / energy);
+        for (auto& sample : signal) sample *= scale;
+    }
+    const auto delay = static_cast<std::size_t>(config.echoSamples);
+    if (config.echoGain != 0) {
+        const Complex echo = std::polar(config.echoGain, 0.4);
+        for (std::size_t i = signal.size(); i > delay;) {
+            --i;
+            signal[i] += echo * signal[i - delay];
+        }
+    }
+    addNoise(signal, std::sqrt(0.5 / std::pow(10, config.sampleSnrDb / 10)), seed, true, config.backend);
+    return signal;
+}
+
+std::vector<double> rootRaisedCosine()
+{
+    std::vector<double> pulse(pulseSpan * rate + 1);
+    double energy = 0;
+    for (int i = 0; i <= pulseSpan * rate; ++i) {
+        const double t = i / static_cast<double>(rate) - pulseSpan / 2.0;
+        if (t == 0) {
+            pulse[i] = 1 + rolloff * (4 / pi - 1);
+        } else if (std::abs(4 * rolloff * t) == 1) {
+            const double angle = pi / (4 * rolloff);
+            pulse[i] = rolloff / std::sqrt(2.0)
+                * ((1 + 2 / pi) * std::sin(angle) + (1 - 2 / pi) * std::cos(angle));
+        } else {
+            pulse[i] = (std::sin(pi * t * (1 - rolloff)) + 4 * rolloff * t * std::cos(pi * t * (1 + rolloff)))
+                / (pi * t * (1 - std::pow(4 * rolloff * t, 2)));
+        }
+        energy += pulse[i] * pulse[i];
+    }
+    const double scale = std::sqrt(rate / energy);
+    for (auto& sample : pulse) {
+        sample *= scale;
+    }
+    return pulse;
+}
+
+Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t seed, double fading)
+{
+    constexpr int training = 48;
+    constexpr int guard = pulseSpan;
+    const int width = bitsPerSymbol(config.modulation);
+    const auto symbols = (bits.size() + width - 1) / width;
+    Signal time((symbols + training + 2 * guard) * rate);
+    const auto pilots = randomBits(training * width, 0xb932);
+    for (int k = 0; k < training; ++k) {
+        time[(guard + k) * rate] = pskSymbol(readBits(pilots, k * width, width), config.modulation);
+    }
+    for (std::size_t k = 0; k < symbols; ++k) {
+        time[(guard + training + k) * rate] = pskSymbol(readBits(bits, k * width, width), config.modulation);
+    }
+    static const auto pulse = rootRaisedCosine();
+    const auto shaped = alignedFir(time, pulse, config.backend);
+    auto received = alignedFir(channel(shaped, config, seed, fading), pulse, config.backend);
+    Complex gain{};
+    for (int k = 0; k < training; ++k) {
+        gain += received[(guard + k) * rate] * std::conj(time[(guard + k) * rate]);
+    }
+    gain /= training;
+    if (std::abs(gain) < 1e-8) {
+        gain = 1;
+    }
+    Burst burst{{}, time.size()};
+    burst.decoded.reserve(bits.size() + width);
+    for (std::size_t k = 0; k < symbols; ++k) {
+        const auto symbol = received[(guard + training + k) * rate] / gain;
+        appendBits(burst.decoded, pskDecision(symbol, config.modulation), width);
+    }
+    burst.decoded.resize(bits.size());
+    return burst;
+}
+
+int toBin(int tone) { return (tone + fftSize) % fftSize; }
+bool pilot(int tone) { return std::abs(tone) == 7 || std::abs(tone) == 17; }
+
+template<class Function> void forTones(Function operation)
+{
+    for (int tone = -usedTones / 2; tone <= usedTones / 2; ++tone) {
+        if (tone != 0) {
+            operation(tone, toBin(tone));
+        }
+    }
+}
+
+unsigned gray(unsigned value) { return value ^ (value >> 1); }
+
+unsigned inverseGray(unsigned value)
+{
+    unsigned result = value;
+    while ((value >>= 1) != 0) {
+        result ^= value;
+    }
+    return result;
+}
+
+Complex mapSymbol(unsigned word, int width)
+{
+    if (width <= 3) {
+        return pskSymbol(word, static_cast<Psk>(1 << width));
+    }
+    const auto span = static_cast<unsigned>(1 << (width / 2));
+    const double x = 2.0 * inverseGray(word / span) - span + 1;
+    const double y = 2.0 * inverseGray(word % span) - span + 1;
+    return Complex{x, y} / std::sqrt((2.0 / 3) * (span * span - 1));
+}
+
+unsigned unmapSymbol(Complex sample, int width)
+{
+    if (width <= 3) {
+        return pskDecision(sample, static_cast<Psk>(1 << width));
+    }
+    const int span = 1 << (width / 2);
+    const double scale = std::sqrt((2.0 / 3) * (span * span - 1));
+    const auto nearest = [&](double coordinate) {
+        const double position = std::clamp((coordinate * scale + span - 1) * 0.5, 0.0, span - 1.0);
+        return gray(static_cast<unsigned>(std::lround(position)));
+    };
+    return nearest(sample.real()) * span + nearest(sample.imag());
+}
+
+Signal toTime(Signal bins)
+{
+    fft(bins, true);
+    for (auto& sample : bins) {
+        sample *= fftSize / std::sqrt(static_cast<double>(usedTones));
+    }
+    return bins;
+}
+
+void appendSymbol(Signal& burst, const Signal& bins)
+{
+    const auto time = toTime(bins);
+    burst.insert(burst.end(), time.end() - prefix, time.end());
+    burst.insert(burst.end(), time.begin(), time.end());
+}
+
+Signal toFrequency(const Signal& burst, std::size_t offset)
+{
+    const auto first = burst.begin() + static_cast<std::ptrdiff_t>(offset + prefix);
+    Signal bins(first, first + fftSize);
+    fft(bins);
+    for (auto& sample : bins) {
+        sample *= std::sqrt(static_cast<double>(usedTones)) / fftSize;
+    }
+    return bins;
+}
+
+int chooseWidth(double snrDb)
+{
+    if (snrDb >= 36) return 8;
+    if (snrDb >= 29) return 6;
+    if (snrDb >= 22) return 4;
+    if (snrDb >= 17) return 3;
+    if (snrDb >= 12) return 2;
+    return 1;
+}
+
+Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, double fading)
+{
+    constexpr std::size_t symbolSamples = fftSize + prefix;
+    constexpr std::array<int, 6> widths{1, 2, 3, 4, 6, 8};
+    const bool adaptive = config.mode == PhysicalLink::adaptiveOfdm;
+    const auto pilotBits = randomBits(usedTones, 0x655e);
+    Signal trainingBins(fftSize);
+    std::size_t pilotIndex = 0;
+    forTones([&](int, int bin) { trainingBins[bin] = pskSymbol(pilotBits[pilotIndex++], Psk::bpsk); });
+    Signal training;
+    appendSymbol(training, trainingBins);
+    const auto observed = toFrequency(channel(training, config, seed ^ 0xa51d, fading), 0);
+    double idlePower = 0;
+    for (std::size_t bin = 0; bin < trainingBins.size(); ++bin) {
+        if (trainingBins[bin] == Complex{}) idlePower += std::norm(observed[bin]);
+    }
+    const double noisePower = std::max(1e-12, idlePower / (fftSize - usedTones));
+    Signal gains(fftSize);
+    std::array<int, fftSize> allocation{};
+    std::size_t bitsPerBlock = 0;
+    Burst burst{{}, 0};
+    forTones([&](int tone, int bin) {
+        gains[bin] = observed[bin] / trainingBins[bin];
+        if (!pilot(tone)) {
+            const double snr = 10 * std::log10(std::max(1e-10, std::norm(gains[bin]) / noisePower)) - 1;
+            const int width = adaptive ? chooseWidth(snr) : bitsPerSymbol(config.modulation);
+            allocation[bin] = width;
+            bitsPerBlock += width;
+            const auto index = std::find(widths.begin(), widths.end(), width) - widths.begin();
+            ++burst.tones[index];
+        }
+    });
+
+    Signal time;
+    const auto blocks = (bits.size() + bitsPerBlock - 1) / bitsPerBlock;
+    time.reserve(blocks * symbolSamples);
+    std::size_t index = 0;
+    for (std::size_t block = 0; block < blocks; ++block) {
+        Signal bins(fftSize);
+        forTones([&](int tone, int bin) {
+            if (pilot(tone)) {
+                bins[bin] = trainingBins[bin];
+            } else {
+                const int width = allocation[bin];
+                bins[bin] = mapSymbol(readBits(bits, index, width), width);
+                index += width;
+            }
+        });
+        appendSymbol(time, bins);
+    }
+    time = channel(std::move(time), config, seed, fading);
+    burst.decoded.reserve(blocks * bitsPerBlock);
+    for (std::size_t block = 0; block < blocks; ++block) {
+        const Signal bins = toFrequency(time, block * symbolSamples);
+        Complex pilotCorrection{};
+        double pilotEnergy = 0;
+        for (const int tone : {-17, -7, 7, 17}) {
+            const int bin = toBin(tone);
+            const Complex reference = gains[bin] * trainingBins[bin];
+            pilotCorrection += bins[bin] * std::conj(reference);
+            pilotEnergy += std::norm(reference);
+        }
+        if (pilotEnergy > 1e-10 && std::abs(pilotCorrection) > 1e-10) {
+            pilotCorrection /= pilotEnergy;
+        } else {
+            pilotCorrection = 1;
+        }
+        forTones([&](int tone, int bin) {
+            if (!pilot(tone)) {
+                const Complex gain = gains[bin] * pilotCorrection;
+                const Complex sample = std::abs(gain) > 1e-8 ? bins[bin] / gain : Complex{};
+                appendBits(burst.decoded, unmapSymbol(sample, allocation[bin]), allocation[bin]);
+            }
+        });
+    }
+    burst.decoded.resize(bits.size());
+    // The adaptive allocator uses reliable feedback, charged as 3 BPSK bits per data tone.
+    const std::size_t feedback = adaptive ? (usedTones - 4) * 3 * rate : 0;
+    burst.samples = time.size() + training.size() + feedback;
+    return burst;
+}
+
+} // namespace
+
+Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& payload,
+                  std::uint32_t sequence, bool finalFrame)
+{
+    if (payload.size() > payloadBytes || !std::isfinite(config.sampleSnrDb)
+        || config.sampleSnrDb < -30 || config.sampleSnrDb > 60 || !std::isfinite(config.echoGain)
+        || config.echoGain < 0 || config.echoGain > 0.95 || config.echoSamples < 1
+        || config.echoSamples > 80 || !std::isfinite(config.fadeDepth) || config.fadeDepth < 0 || config.fadeDepth > 0.9
+        || !std::isfinite(config.sampleRate) || config.sampleRate <= 0) {
+        throw std::invalid_argument("invalid packet link configuration");
+    }
+    const auto start = std::chrono::steady_clock::now();
+    resetDevicePeak();
+    const auto sent = frameBits(payload, sequence, finalFrame, config.fec);
+    const auto seed = config.seed + 0x9e3779b97f4a7c15ULL * sequence;
+    const double fading = 1 - 0.5 * config.fadeDepth * (1 - std::cos(2 * pi * (sequence % 64) / 64));
+    const auto burst = config.mode == PhysicalLink::singleCarrier
+        ? singleCarrier(config, sent, seed, fading) : ofdm(config, sent, seed, fading);
+    Delivery result;
+    result.wireBits = sent.size();
+    result.bitErrors = countErrors(sent, burst.decoded, config.backend);
+    result.samples = burst.samples;
+    result.tones = burst.tones;
+    parseFrame(result, burst.decoded, sequence, config.fec);
+    result.gpuBytes = devicePeak();
+    result.milliseconds = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+    return result;
+}
+
+} // namespace psk

@@ -1,0 +1,848 @@
+#include "window.hpp"
+#include "live_page.hpp"
+
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QIntValidator>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QRegularExpressionValidator>
+#include <QSaveFile>
+#include <QScrollArea>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QTextStream>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QtConcurrentRun>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+
+const QColor teal("#4addcd");
+const QColor blue("#8aa9ff");
+const QColor amber("#f1b777");
+
+const QStringList nodeNames{QStringLiteral("数字基带"), QStringLiteral("发送低通"), QStringLiteral("PSK 调制"),
+    QStringLiteral("信道输出"), QStringLiteral("接收带通"), QStringLiteral("相干解调"), QStringLiteral("接收低通")};
+const std::array<char, 7> nodeCodes{'s', 'b', 'c', 'd', 'e', 'f', 'g'};
+
+QLabel* label(const QString& name, const char* role = "")
+{
+    auto* item = new QLabel(name);
+    item->setObjectName(QString::fromLatin1(role));
+    return item;
+}
+
+QPushButton* button(const QString& name, const char* role = "")
+{
+    auto* item = new QPushButton(name);
+    item->setObjectName(QString::fromLatin1(role));
+    item->setCursor(Qt::PointingHandCursor);
+    return item;
+}
+
+QWidget* panel(const char* role = "panel")
+{
+    auto* widget = new QFrame;
+    widget->setObjectName(QString::fromLatin1(role));
+    return widget;
+}
+
+QHBoxLayout* row(int gap = 8)
+{
+    auto* layout = new QHBoxLayout;
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(gap);
+    return layout;
+}
+
+QDoubleSpinBox* number(double minimum, double maximum, double step, double value, const QString& suffix = {}, int decimals = 2)
+{
+    auto* spin = new QDoubleSpinBox;
+    spin->setRange(minimum, maximum);
+    spin->setDecimals(decimals);
+    spin->setSingleStep(step);
+    spin->setValue(value);
+    spin->setSuffix(suffix);
+    spin->setKeyboardTracking(false);
+    return spin;
+}
+
+QPushButton* choice(QButtonGroup* group, const QString& title, int index, const char* role = "select")
+{
+    auto* item = button(title, role);
+    item->setCheckable(true);
+    group->addButton(item, index);
+    if (index == 0) item->setChecked(true);
+    return item;
+}
+
+QString modulationName(psk::Psk modulation)
+{
+    switch (modulation) {
+    case psk::Psk::bpsk: return QStringLiteral("BPSK");
+    case psk::Psk::qpsk: return QStringLiteral("QPSK");
+    case psk::Psk::psk8: return QStringLiteral("8PSK");
+    }
+    return {};
+}
+
+QString asBits(const psk::Bits& bits)
+{
+    QString text;
+    for (std::size_t i = 0; i < bits.size(); ++i) {
+        if (i > 0 && i % 4 == 0) text += QStringLiteral("   ");
+        text += bits[i] ? QLatin1Char('1') : QLatin1Char('0');
+    }
+    return text;
+}
+
+QVector<QPointF> xy(const std::vector<double>& x, const std::vector<double>& y)
+{
+    QVector<QPointF> points;
+    points.reserve(static_cast<qsizetype>(y.size()));
+    for (std::size_t i = 0; i < y.size(); ++i) points.emplace_back(x[i], y[i]);
+    return points;
+}
+
+QVector<QPointF> waveform(const psk::Signal& signal, double milliseconds, bool quadrature = false)
+{
+    QVector<QPointF> points;
+    points.reserve(static_cast<qsizetype>(signal.size()));
+    for (std::size_t i = 0; i < signal.size(); ++i) {
+        points.emplace_back(i * milliseconds, quadrature ? signal[i].imag() : signal[i].real());
+    }
+    return points;
+}
+
+bool iqPlot(const psk::Configuration& config, int node)
+{
+    const bool baseband = node == 0 || node == 1;
+    const bool mixed = node >= 5;
+    return (baseband && config.modulation != psk::Psk::bpsk)
+        || (mixed && (config.modulation != psk::Psk::bpsk || config.recoverSync));
+}
+
+QPixmap mark()
+{
+    QPixmap badge(42, 42);
+    badge.fill(Qt::transparent);
+    QPainter p(&badge);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor("#143841"));
+    p.drawRoundedRect(badge.rect(), 10, 10);
+    p.setPen(QPen(teal, 2.25, Qt::SolidLine, Qt::RoundCap));
+    QPainterPath sine;
+    sine.moveTo(7, 21);
+    sine.cubicTo(12, 21, 13, 11, 17, 11);
+    sine.cubicTo(23, 11, 21, 31, 27, 31);
+    sine.cubicTo(31, 31, 31, 21, 35, 21);
+    p.drawPath(sine);
+    return badge;
+}
+
+} // namespace
+
+Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStdString(psk::cudaDevice()))
+{
+    setWindowTitle(QStringLiteral("PSK Lab · 数字通信系统仿真平台"));
+    setWindowIcon(QIcon(mark()));
+    resize(1430, 940);
+    setMinimumSize(1050, 735);
+    outputRoot_ = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath(QStringLiteral("results"));
+    QDir().mkpath(outputRoot_);
+
+    auto* central = new QWidget;
+    central->setObjectName(QStringLiteral("shell"));
+    auto* outer = new QVBoxLayout(central);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    setCentralWidget(central);
+
+    auto* top = panel("top");
+    auto* topLine = new QHBoxLayout(top);
+    topLine->setContentsMargins(21, 13, 24, 13);
+    topLine->setSpacing(12);
+    auto* logo = label({});
+    logo->setPixmap(mark());
+    topLine->addWidget(logo);
+    auto* brand = new QVBoxLayout;
+    brand->setSpacing(1);
+    brand->addWidget(label(QStringLiteral("PSK Lab"), "brand"));
+    brand->addWidget(label(QStringLiteral("数字通信系统仿真平台"), "muted"));
+    topLine->addLayout(brand);
+    topLine->addSpacing(27);
+    pages_ = new QButtonGroup(this);
+    topLine->addWidget(choice(pages_, QStringLiteral("通带链路"), 0, "nav"));
+    topLine->addWidget(choice(pages_, QStringLiteral("误码实验"), 1, "nav"));
+    topLine->addWidget(choice(pages_, QStringLiteral("文件传输"), 2, "nav"));
+    topLine->addWidget(choice(pages_, QStringLiteral("连续视频"), 3, "nav"));
+    topLine->addStretch();
+    engine_ = label(gpuName_.isEmpty() ? QStringLiteral("CPU 后端") : QStringLiteral("CPU / CUDA 可用"), "engine");
+    engine_->setToolTip(gpuName_);
+    topLine->addWidget(engine_);
+    outer->addWidget(top);
+
+    auto* body = row(18);
+    body->setContentsMargins(18, 16, 18, 10);
+    body->addWidget(buildParameters());
+    workspaces_ = new QStackedWidget;
+    workspaces_->addWidget(buildLab());
+    workspaces_->addWidget(buildBer());
+    workspaces_->addWidget(buildMedia());
+    livePage_ = new LivePage(outputRoot_, [this] { return configuration(); }, [this](const QString& message) {
+        setStatus(message);
+        if (closeWhenIdle_) close();
+    });
+    workspaces_->addWidget(livePage_);
+    body->addWidget(workspaces_, 1);
+    outer->addLayout(body, 1);
+
+    auto* bottom = panel("bottom");
+    auto* bottomLine = new QHBoxLayout(bottom);
+    bottomLine->setContentsMargins(19, 5, 19, 5);
+    status_ = label(QStringLiteral("就绪"), "muted");
+    bottomLine->addWidget(status_, 1);
+    bottomLine->addWidget(label(QStringLiteral("Qt %1   /   本机仿真").arg(QString::fromLatin1(qVersion())), "muted"));
+    outer->addWidget(bottom);
+
+    connect(pages_, &QButtonGroup::idClicked, this, &Window::selectPage);
+    connect(&runWatcher_, &QFutureWatcher<Observations>::finished, this, &Window::showRun);
+    connect(&sweepWatcher_, &QFutureWatcher<SweepResult>::finished, this, &Window::showSweep);
+    connect(&mediaWatcher_, &QFutureWatcher<MediaResult>::finished, this, &Window::showMedia);
+    QTimer::singleShot(0, this, &Window::startRun);
+}
+
+QWidget* Window::buildParameters()
+{
+    auto* side = panel("sidebar");
+    side->setFixedWidth(266);
+    auto* sections = new QVBoxLayout(side);
+    sections->setContentsMargins(16, 14, 16, 15);
+    sections->setSpacing(10);
+    sections->addWidget(label(QStringLiteral("实验参数"), "section"));
+
+    auto* scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* scrolled = new QWidget;
+    auto* stack = new QVBoxLayout(scrolled);
+    stack->setContentsMargins(0, 0, 2, 0);
+    stack->setSpacing(9);
+
+    auto* form = new QFormLayout;
+    form->setContentsMargins(0, 0, 0, 0);
+    form->setSpacing(7);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    id_ = new QLineEdit(QStringLiteral("3199"));
+    id_->setObjectName(QStringLiteral("studentId"));
+    id_->setMaxLength(4);
+    id_->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[0-9]{4}")), id_));
+    id_->setAlignment(Qt::AlignLeft);
+    form->addRow(QStringLiteral("学号后四位"), id_);
+    modulation_ = new QComboBox;
+    for (const auto modulation : {psk::Psk::bpsk, psk::Psk::qpsk, psk::Psk::psk8}) {
+        modulation_->addItem(modulationName(modulation), static_cast<int>(modulation));
+    }
+    form->addRow(QStringLiteral("调制方式"), modulation_);
+    rate_ = new QComboBox;
+    for (const int fs : psk::sampleRates) rate_->addItem(QStringLiteral("%1 Hz").arg(fs), fs);
+    form->addRow(QStringLiteral("采样率"), rate_);
+    method_ = new QComboBox;
+    method_->addItems({QStringLiteral("频率采样法"), QStringLiteral("Hann 窗"), QStringLiteral("Hamming 窗"),
+                       QStringLiteral("Blackman 窗")});
+    form->addRow(QStringLiteral("FIR 设计"), method_);
+    order_ = new QComboBox;
+    for (const int order : psk::filterOrders) order_->addItem(QString::number(order), order);
+    order_->setCurrentIndex(order_->count() - 1);
+    form->addRow(QStringLiteral("滤波阶数"), order_);
+    bandwidth_ = number(0.4, 2, 0.1, 1, QStringLiteral(" ×"));
+    form->addRow(QStringLiteral("带宽倍率"), bandwidth_);
+    stack->addLayout(form);
+
+    windowTarget_ = new QCheckBox(QStringLiteral("采用指导书窗函数频响"));
+    windowTarget_->setChecked(true);
+    windowTarget_->hide();
+    stack->addWidget(windowTarget_);
+    auto* divider = panel("rule");
+    divider->setFixedHeight(1);
+    stack->addWidget(divider);
+    noise_ = new QCheckBox(QStringLiteral("高斯白噪声"));
+    noise_->setChecked(true);
+    stack->addWidget(noise_);
+    auto* channelForm = new QFormLayout;
+    channelForm->setContentsMargins(0, 0, 0, 0);
+    channelForm->setSpacing(7);
+    channelForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    ebN0_ = number(-30, 60, 1, 12, QStringLiteral(" dB"), 1);
+    channelForm->addRow(QStringLiteral("Eb/N₀"), ebN0_);
+    seed_ = new QSpinBox;
+    seed_->setRange(0, 2147483647);
+    seed_->setValue(3199);
+    seed_->setKeyboardTracking(false);
+    channelForm->addRow(QStringLiteral("随机种子"), seed_);
+    backend_ = new QComboBox;
+    backend_->addItem(QStringLiteral("CPU"));
+    if (!gpuName_.isEmpty()) backend_->addItem(QStringLiteral("CUDA"));
+    backend_->setToolTip(gpuName_);
+    channelForm->addRow(QStringLiteral("计算后端"), backend_);
+    stack->addLayout(channelForm);
+    channelButton_ = button(QStringLiteral("信道与同步设置"));
+    stack->addWidget(channelButton_);
+    stack->addStretch();
+    scroll->setWidget(scrolled);
+    sections->addWidget(scroll, 1);
+    runButton_ = button(QStringLiteral("运行仿真"), "primary");
+    runButton_->setObjectName(QStringLiteral("run"));
+    runButton_->setProperty("primary", true);
+    runButton_->setMinimumHeight(40);
+    sections->addWidget(runButton_);
+    note_ = label(QStringLiteral("200 Baud / 1000 Hz 载波"), "muted");
+    note_->setWordWrap(true);
+    sections->addWidget(note_);
+
+    connect(id_, &QLineEdit::textChanged, this, &Window::markChanged);
+    connect(id_, &QLineEdit::returnPressed, this, &Window::startRun);
+    for (auto* combo : {modulation_, rate_, order_, method_, backend_}) {
+        connect(combo, &QComboBox::currentIndexChanged, this, &Window::markChanged);
+    }
+    connect(rate_, &QComboBox::currentIndexChanged, this, [this] {
+        note_->setText(rate_->currentData().toInt() == 2000
+            ? QStringLiteral("载波位于奈奎斯特频率，通带发生混叠。") : QStringLiteral("200 Baud / 1000 Hz 载波"));
+    });
+    connect(method_, &QComboBox::currentIndexChanged, this, [this](int index) { windowTarget_->setVisible(index != 0); });
+    connect(bandwidth_, &QDoubleSpinBox::valueChanged, this, &Window::markChanged);
+    connect(ebN0_, &QDoubleSpinBox::valueChanged, this, &Window::markChanged);
+    connect(seed_, &QSpinBox::valueChanged, this, &Window::markChanged);
+    connect(noise_, &QCheckBox::toggled, ebN0_, &QDoubleSpinBox::setEnabled);
+    connect(noise_, &QCheckBox::toggled, this, &Window::markChanged);
+    connect(windowTarget_, &QCheckBox::toggled, this, &Window::markChanged);
+    connect(channelButton_, &QPushButton::clicked, this, &Window::editChannel);
+    connect(runButton_, &QPushButton::clicked, this, &Window::startRun);
+    return side;
+}
+
+QWidget* Window::buildLab()
+{
+    auto* page = new QWidget;
+    auto* column = new QVBoxLayout(page);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(11);
+    auto* header = row();
+    auto* title = new QVBoxLayout;
+    title->setSpacing(2);
+    title->addWidget(label(QStringLiteral("通带链路"), "title"));
+    subtitle_ = label(QStringLiteral("BPSK  /  频率采样 FIR  /  200 Baud"), "muted");
+    title->addWidget(subtitle_);
+    header->addLayout(title, 1);
+    auto* exportButton = button(QStringLiteral("导出 CSV"));
+    auto* snapshot = button(QStringLiteral("保存图表"));
+    header->addWidget(exportButton, 0, Qt::AlignVCenter);
+    header->addWidget(snapshot, 0, Qt::AlignVCenter);
+    column->addLayout(header);
+    connect(exportButton, &QPushButton::clicked, this, &Window::exportCsv);
+    connect(snapshot, &QPushButton::clicked, this, &Window::saveCharts);
+
+    auto* metrics = row(10);
+    const QStringList metricNames{QStringLiteral("发送学号"), QStringLiteral("恢复学号"),
+                                  QStringLiteral("位错误 / 总位数"), QStringLiteral("每码元采样数")};
+    const std::array<QLabel**, 4> values{&txMetric_, &rxMetric_, &errorMetric_, &lengthMetric_};
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        auto* tile = panel();
+        auto* layout = new QVBoxLayout(tile);
+        layout->setContentsMargins(14, 8, 14, 9);
+        layout->setSpacing(3);
+        layout->addWidget(label(metricNames.at(static_cast<qsizetype>(i)), "muted"));
+        auto* value = label(QStringLiteral("—"), i == 1 ? "metricAccent" : "metric");
+        *values[i] = value;
+        layout->addWidget(value);
+        metrics->addWidget(tile, 1);
+    }
+    column->addLayout(metrics);
+
+    auto* selectors = row(6);
+    auto* views = new QButtonGroup(this);
+    selectors->addWidget(choice(views, QStringLiteral("信号节点"), 0));
+    auto* filterView = choice(views, QStringLiteral("滤波器响应"), 1);
+    filterView->setProperty("view", QStringLiteral("filters"));
+    selectors->addWidget(filterView);
+    selectors->addWidget(choice(views, QStringLiteral("星座与同步"), 2));
+    selectors->addStretch();
+    selectors->addWidget(label(QStringLiteral("滚轮缩放 · 双击复位"), "muted"));
+    column->addLayout(selectors);
+
+    labViews_ = new QStackedWidget;
+    labCharts_ = new QWidget;
+    auto* charts = new QVBoxLayout(labCharts_);
+    charts->setContentsMargins(0, 0, 0, 0);
+    charts->setSpacing(8);
+    auto* nodes = row(5);
+    auto* chain = new QButtonGroup(this);
+    for (int i = 0; i < static_cast<int>(nodeCodes.size()); ++i) {
+        const QString code = QString(QLatin1Char(nodeCodes[i]));
+        auto* item = choice(chain, QStringLiteral("%1  %2").arg(code, nodeNames.at(i)), i, "node");
+        item->setAccessibleName(nodeNames.at(i));
+        item->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        nodes->addWidget(item, 1);
+        if (i < 6) nodes->addWidget(label(QStringLiteral("›"), "arrow"));
+    }
+    chain->button(selectedNode_)->setChecked(true);
+    charts->addLayout(nodes);
+    wave_ = new Plot;
+    spectrum_ = new Plot;
+    charts->addWidget(wave_, 1);
+    charts->addWidget(spectrum_, 1);
+    labViews_->addWidget(labCharts_);
+    connect(chain, &QButtonGroup::idClicked, this, [this](int node) { selectedNode_ = node; updateWave(); });
+
+    auto* filters = new QWidget;
+    auto* filterLayout = new QVBoxLayout(filters);
+    filterLayout->setContentsMargins(0, 0, 0, 0);
+    filterLayout->setSpacing(8);
+    auto* filterBar = row();
+    auto* filterGroup = new QButtonGroup(this);
+    filterBar->addWidget(choice(filterGroup, QStringLiteral("LPF 低通"), 0));
+    filterBar->addWidget(choice(filterGroup, QStringLiteral("BPF 带通"), 1));
+    filterBar->addStretch();
+    auto* phase = new QCheckBox(QStringLiteral("显示相频响应"));
+    filterBar->addWidget(phase);
+    filterLayout->addLayout(filterBar);
+    impulse_ = new Plot;
+    response_ = new Plot;
+    filterLayout->addWidget(impulse_, 1);
+    filterLayout->addWidget(response_, 1);
+    labViews_->addWidget(filters);
+    connect(filterGroup, &QButtonGroup::idClicked, this, [this](int filter) { selectedFilter_ = filter; updateFilter(); });
+    connect(phase, &QCheckBox::toggled, this, [this](bool visible) { phaseView_ = visible; updateFilter(); });
+
+    auto* sync = new QWidget;
+    auto* syncLayout = new QVBoxLayout(sync);
+    syncLayout->setContentsMargins(0, 0, 0, 0);
+    syncLayout->setSpacing(8);
+    syncStatus_ = label({}, "muted");
+    syncStatus_->setWordWrap(true);
+    auto* syncControls = row(12);
+    syncControls->addWidget(syncStatus_, 1);
+    acquisitionView_ = new QCheckBox(QStringLiteral("显示前导相关曲线"));
+    syncControls->addWidget(acquisitionView_);
+    syncLayout->addLayout(syncControls);
+    connect(acquisitionView_, &QCheckBox::toggled, this, &Window::updateSync);
+    auto* paired = row();
+    constellation_ = new Plot;
+    eye_ = new Plot;
+    paired->addWidget(constellation_, 1);
+    paired->addWidget(eye_, 1);
+    syncLayout->addLayout(paired, 1);
+    tracking_ = new Plot;
+    syncLayout->addWidget(tracking_, 1);
+    labViews_->addWidget(sync);
+    column->addWidget(labViews_, 1);
+    connect(views, &QButtonGroup::idClicked, labViews_, &QStackedWidget::setCurrentIndex);
+
+    auto* bitBar = panel();
+    auto* bits = new QHBoxLayout(bitBar);
+    bits->setContentsMargins(13, 7, 13, 7);
+    bits->setSpacing(11);
+    bits->addWidget(label(QStringLiteral("发送 BCD"), "muted"));
+    txBits_ = label(QStringLiteral("—"), "bits");
+    bits->addWidget(txBits_, 1);
+    bits->addWidget(label(QStringLiteral("接收 BCD"), "muted"));
+    rxBits_ = label(QStringLiteral("—"), "bits");
+    bits->addWidget(rxBits_, 1);
+    column->addWidget(bitBar);
+    return page;
+}
+
+void Window::editChannel()
+{
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("dialog"));
+    dialog.setWindowTitle(QStringLiteral("信道与同步设置"));
+    dialog.setMinimumWidth(410);
+    auto* content = new QVBoxLayout(&dialog);
+    content->setContentsMargins(17, 17, 17, 17);
+    auto* rows = new QFormLayout;
+    rows->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto* phase = number(-360, 360, 5, channel_.phaseDegrees, QStringLiteral(" °"), 1);
+    auto* offset = number(-40, 40, 1, channel_.frequencyHz, QStringLiteral(" Hz"), 1);
+    auto* delay = number(-0.48, 0.48, 0.05, channel_.delaySymbols, QStringLiteral(" T"));
+    auto* frameDelay = new QSpinBox;
+    frameDelay->setRange(0, psk::maxFrameDelaySymbols);
+    frameDelay->setSuffix(QStringLiteral(" T"));
+    frameDelay->setValue(channel_.frameDelaySymbols);
+    auto* ppm = number(-1000, 1000, 25, channel_.clockPpm, QStringLiteral(" ppm"), 0);
+    auto* echo = number(0, 0.95, 0.05, channel_.echoGain);
+    auto* echoDelay = new QSpinBox;
+    echoDelay->setRange(1, 80);
+    echoDelay->setValue(channel_.echoSamples);
+    echoDelay->setSuffix(QStringLiteral(" 样点"));
+    auto* fade = number(0, 0.9, 0.05, channel_.fadeDepth);
+    rows->addRow(QStringLiteral("载波初相"), phase);
+    rows->addRow(QStringLiteral("载波频偏"), offset);
+    rows->addRow(QStringLiteral("定时偏移"), delay);
+    rows->addRow(QStringLiteral("整帧起点偏移"), frameDelay);
+    rows->addRow(QStringLiteral("接收时钟偏差"), ppm);
+    rows->addRow(QStringLiteral("回波增益"), echo);
+    rows->addRow(QStringLiteral("回波延时"), echoDelay);
+    rows->addRow(QStringLiteral("周期衰落深度"), fade);
+    content->addLayout(rows);
+    auto* enabled = new QCheckBox(QStringLiteral("启用前导捕获、Costas 环和定时跟踪"));
+    enabled->setChecked(recoverSync_);
+    content->addWidget(enabled);
+    auto* confirm = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    confirm->button(QDialogButtonBox::Ok)->setText(QStringLiteral("应用"));
+    confirm->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    content->addWidget(confirm);
+    connect(confirm, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(confirm, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() == QDialog::Accepted) {
+        channel_.phaseDegrees = phase->value();
+        channel_.frequencyHz = offset->value();
+        channel_.delaySymbols = delay->value();
+        channel_.frameDelaySymbols = frameDelay->value();
+        channel_.clockPpm = ppm->value();
+        channel_.echoGain = echo->value();
+        channel_.echoSamples = echoDelay->value();
+        channel_.fadeDepth = fade->value();
+        recoverSync_ = enabled->isChecked();
+        channelButton_->setText(recoverSync_ ? QStringLiteral("信道与同步设置 · 已开启同步") : QStringLiteral("信道与同步设置"));
+        markChanged();
+    }
+}
+
+psk::Configuration Window::configuration() const
+{
+    psk::Configuration config;
+    config.studentId = id_->text().toStdString();
+    config.modulation = static_cast<psk::Psk>(modulation_->currentData().toInt());
+    config.sampleRate = rate_->currentData().toInt();
+    config.filterOrder = order_->currentData().toInt();
+    config.filterMethod = static_cast<psk::FilterMethod>(method_->currentIndex());
+    config.bandwidth = bandwidth_->value();
+    config.backend = backend_->currentIndex() == 0 ? psk::Backend::cpu : psk::Backend::cuda;
+    config.courseWindowTarget = windowTarget_->isChecked();
+    config.recoverSync = recoverSync_;
+    config.channel = channel_;
+    config.channel.noise = noise_->isChecked();
+    config.channel.ebN0Db = ebN0_->value();
+    config.channel.seed = static_cast<std::uint64_t>(seed_->value());
+    return config;
+}
+
+void Window::markChanged()
+{
+    dirty_ = true;
+    setStatus(QStringLiteral("参数已修改，图表仍对应上一轮仿真。"));
+}
+
+void Window::startRun()
+{
+    if (runWatcher_.isRunning()) return;
+    if (!id_->hasAcceptableInput()) {
+        setStatus(QStringLiteral("请输入四位数字作为学号。"));
+        id_->setFocus();
+        return;
+    }
+    selectPage(0);
+    dirty_ = false;
+    runButton_->setEnabled(false);
+    setStatus(QStringLiteral("正在运行通带链路…"));
+    const auto config = configuration();
+    runWatcher_.setFuture(QtConcurrent::run([config] {
+        Observations result;
+        try {
+            result.run = psk::simulate(config);
+            for (int i = 0; i < static_cast<int>(result.spectrum.size()); ++i) {
+                result.spectrum[i] = psk::spectrum(result.run.nodes[i], config.sampleRate, iqPlot(config, i), config.backend);
+            }
+            const auto spectrumOfFilter = [&](const std::vector<double>& taps) {
+                return psk::spectrum(psk::Signal(taps.begin(), taps.end()), config.sampleRate, false, config.backend, true);
+            };
+            result.filters[0] = spectrumOfFilter(result.run.lpf);
+            result.filters[1] = spectrumOfFilter(result.run.bpf);
+        } catch (const std::exception& error) {
+            result.error = QString::fromUtf8(error.what());
+        }
+        return result;
+    }));
+}
+
+void Window::showRun()
+{
+    runButton_->setEnabled(true);
+    auto result = runWatcher_.result();
+    if (!result.error.isEmpty()) {
+        setStatus(QStringLiteral("仿真失败  %1").arg(result.error));
+        return;
+    }
+    observations_ = std::move(result);
+    const auto& run = observations_.run;
+    const auto& config = run.config;
+    txMetric_->setText(QString::fromStdString(config.studentId));
+    rxMetric_->setText(QString::fromStdString(run.recoveredId));
+    errorMetric_->setText(QStringLiteral("%1 / %2").arg(run.bitErrors).arg(run.sent.size()));
+    lengthMetric_->setText(QString::number(run.samplesPerSymbol));
+    txBits_->setText(asBits(run.sent));
+    rxBits_->setText(asBits(run.received));
+    subtitle_->setText(QStringLiteral("%1   /   %2 Hz 采样   /   %3 阶 FIR   /   %4")
+        .arg(modulationName(config.modulation)).arg(config.sampleRate).arg(config.filterOrder)
+        .arg(config.backend == psk::Backend::cuda ? QStringLiteral("CUDA") : QStringLiteral("CPU")));
+    updateWave();
+    updateFilter();
+    updateSync();
+    QString message = QStringLiteral("仿真完成   %1 ms   /   %2 样点   /   种子 %3")
+        .arg(run.milliseconds, 0, 'f', 2).arg(run.nodes[0].size()).arg(config.channel.seed);
+    if (config.backend == psk::Backend::cuda) message += QStringLiteral("   /   设备缓冲 %1 KiB").arg(run.gpuBytes / 1024.0, 0, 'f', 1);
+    if (config.sampleRate == 2000) {
+        message += QStringLiteral("   /   奈奎斯特频率退化");
+        if (config.filterOrder % 2 != 0) message += QStringLiteral("，II 型 FIR 在 Nyquist 为零");
+    }
+    if (dirty_) message += QStringLiteral("   /   参数有待运行的修改");
+    setStatus(message);
+}
+
+void Window::updateWave()
+{
+    if (!hasRun()) return;
+    const auto& run = observations_.run;
+    const auto& signal = run.nodes[selectedNode_];
+    const auto& bins = observations_.spectrum[selectedNode_];
+    const bool iq = iqPlot(run.config, selectedNode_);
+    const auto tag = QStringLiteral("%1[n]  %2").arg(QChar::fromLatin1(nodeCodes[selectedNode_]), nodeNames.at(selectedNode_));
+    const double step = 1000.0 / run.config.sampleRate;
+    QVector<Trace> series{{iq ? QStringLiteral("同相 I") : QStringLiteral("实信号"), teal, waveform(signal, step)}};
+    if (iq) series.push_back({QStringLiteral("正交 Q"), blue, waveform(signal, step, true)});
+    QString sampleDetail = QStringLiteral("%1   ·   %2 样点   ·   %3 ms")
+        .arg(tag).arg(signal.size()).arg(step * signal.size(), 0, 'f', 1);
+    if (selectedNode_ == 3 && run.config.channel.noise) {
+        sampleDetail += QStringLiteral("   ·   Eb/N₀ %1 dB").arg(run.config.channel.ebN0Db, 0, 'f', 1);
+    }
+    wave_->setPlot(QStringLiteral("时域波形"), sampleDetail, QStringLiteral("时间 / ms"), QStringLiteral("幅度"), std::move(series));
+    QVector<QPointF> points = xy(bins.hz, bins.amplitude);
+    const double maximum = *std::max_element(bins.amplitude.begin(), bins.amplitude.end());
+    const QRectF bounds(bins.hz.front(), 0, bins.hz.back() - bins.hz.front(), std::max(1e-5, maximum * 1.2));
+    spectrum_->setPlot(QStringLiteral("幅度频谱"), iq ? QStringLiteral("双边 FFT · 复基带")
+        : QStringLiteral("单边 FFT · 栅格间隔 %1 Hz").arg(bins.hz[1] - bins.hz[0], 0, 'f', 2),
+        QStringLiteral("频率 / Hz"), QStringLiteral("幅度"), {{QStringLiteral("|X(f)|"), blue, std::move(points)}}, bounds);
+}
+
+void Window::updateFilter()
+{
+    if (!hasRun()) return;
+    const auto& run = observations_.run;
+    const bool low = selectedFilter_ == 0;
+    const auto& taps = low ? run.lpf : run.bpf;
+    const auto& filter = low ? run.lpfSpec : run.bpfSpec;
+    const auto& bins = observations_.filters[selectedFilter_];
+    const QString name = low ? QStringLiteral("LPF 低通") : QStringLiteral("BPF 带通");
+    impulse_->setPlot(QStringLiteral("单位冲激响应"), QStringLiteral("%1   ·   %2 个抽头   ·   群延时 %3 样点")
+        .arg(name).arg(taps.size()).arg(filter.order * 0.5, 0, 'f', 1),
+        QStringLiteral("抽头序号 n"), QStringLiteral("h[n]"),
+        {{QStringLiteral("FIR 系数"), teal, waveform(psk::Signal(taps.begin(), taps.end()), 1), Qt::SolidLine, true}});
+    if (phaseView_) {
+        auto phase = bins.phase;
+        for (std::size_t i = 0; i < bins.amplitude.size(); ++i) {
+            if (bins.amplitude[i] < 1e-5) phase[i] = std::numeric_limits<double>::quiet_NaN();
+        }
+        response_->setPlot(QStringLiteral("相频响应"), QStringLiteral("%1   ·   包裹相位").arg(name),
+            QStringLiteral("频率 / Hz"), QStringLiteral("相位 / °"), {{QStringLiteral("∠H(f)"), blue, xy(bins.hz, phase)}},
+            QRectF(0, -180, bins.hz.back(), 360));
+        return;
+    }
+    std::vector<double> target;
+    for (const auto hz : bins.hz) target.push_back(psk::targetAmplitude(filter, hz));
+    const double top = std::max(1.0, *std::max_element(bins.amplitude.begin(), bins.amplitude.end()));
+    const auto measured = psk::measureFilter(filter, bins);
+    const auto value = [](double number) { return std::isfinite(number) ? QString::number(number, 'f', 1) : QStringLiteral("—"); };
+    const QString transitions = low ? value(measured.upperTransitionHz)
+        : value(measured.lowerTransitionHz) + QStringLiteral(" / ") + value(measured.upperTransitionHz);
+    response_->setPlot(QStringLiteral("幅频响应"), QStringLiteral("%1   ·   通带起伏 %2 dB   ·   阻带衰减 %3 dB   ·   90–10%% 过渡 %4 Hz")
+        .arg(name, value(measured.passRippleDb), value(measured.stopRejectionDb), transitions).replace(QStringLiteral("%%"), QStringLiteral("%")),
+        QStringLiteral("频率 / Hz"), QStringLiteral("|H(f)|"), {{QStringLiteral("实际"), teal, xy(bins.hz, bins.amplitude)},
+            {QStringLiteral("目标"), amber, xy(bins.hz, target), Qt::DashLine}}, QRectF(0, 0, bins.hz.back(), 1.15 * top));
+}
+
+void Window::updateSync()
+{
+    if (!hasRun()) return;
+    const auto& run = observations_.run;
+    const auto& samples = run.constellation;
+    QVector<QPointF> ideal;
+    QVector<QPointF> received;
+    double limit = 1.16;
+    for (int k = 0; k < static_cast<int>(run.config.modulation); ++k) {
+        const auto symbol = psk::pskSymbol(static_cast<unsigned>(k), run.config.modulation);
+        ideal.emplace_back(symbol.real(), symbol.imag());
+    }
+    for (const auto sample : samples) {
+        received.emplace_back(sample.real(), sample.imag());
+        limit = std::max(limit, 1.1 * std::max(std::abs(sample.real()), std::abs(sample.imag())));
+    }
+    constellation_->setPlot(QStringLiteral("星座图"), QStringLiteral("%1 个判决样点 · EVM %2%")
+        .arg(samples.size()).arg(run.evmPercent, 0, 'f', 1),
+        QStringLiteral("同相 I"), QStringLiteral("正交 Q"), {{QStringLiteral("理想"), blue, ideal, Qt::DashLine, true, true},
+            {QStringLiteral("接收"), teal, received, Qt::SolidLine, true, true}}, QRectF(-limit, -limit, 2 * limit, 2 * limit));
+    QVector<Trace> eyes;
+    QColor overlay = teal;
+    overlay.setAlpha(87);
+    const auto& base = run.nodes[6];
+    for (const double center : run.decisionSample) {
+        QVector<QPointF> points;
+        const int sps = run.samplesPerSymbol;
+        if (center - sps < 0 || center + sps >= static_cast<double>(base.size() - 1)) continue;
+        for (int n = -sps; n <= sps; ++n) {
+            points.emplace_back(static_cast<double>(n) / sps, psk::interpolate(base, center + n).real());
+        }
+        eyes.push_back({{}, overlay, std::move(points)});
+    }
+    const QString eyeNote = run.eyeAvailable ? QStringLiteral("接收 I · 判决眼高 %1").arg(run.eyeOpening, 0, 'f', 3)
+                                             : QStringLiteral("接收低通 I 分量 · 两倍码元周期");
+    eye_->setPlot(QStringLiteral("眼图"), eyeNote, QStringLiteral("相对判决中心 / T"),
+        QStringLiteral("幅度"), std::move(eyes));
+    const auto& lock = run.sync;
+    if (run.config.recoverSync) {
+        syncStatus_->setText(QStringLiteral("%1   /   相关 %2   /   门限时刻 %3 ms   /   帧偏移 %4 T   /   频偏 %5 Hz   /   定时 %6 T")
+            .arg(lock.locked ? QStringLiteral("已捕获") : QStringLiteral("低相关，判决可能失败"))
+            .arg(lock.pilotCorrelation, 0, 'f', 3).arg(lock.locked ? QString::number(lock.acquisitionMs, 'f', 1) : QStringLiteral("—"))
+            .arg(lock.frameStartSymbols)
+            .arg(lock.frequencyHz, 0, 'f', 2).arg(lock.delaySymbols, 0, 'f', 3));
+        if (acquisitionView_->isChecked()) {
+            QVector<QPointF> points;
+            for (std::size_t i = 0; i < lock.acquisitionCorrelation.size(); ++i) {
+                points.emplace_back(i + 20.0, lock.acquisitionCorrelation[i]);
+            }
+            tracking_->setPlot(QStringLiteral("前导相关度"), QStringLiteral("按捕获位置复算前导累积相关 · 门限 0.68"),
+                QStringLiteral("观测至第几个前导码元"), QStringLiteral("归一化相关"),
+                {{QStringLiteral("相关"), teal, points}, {QStringLiteral("门限"), amber, {{20, 0.68}, {60, 0.68}}, Qt::DashLine}},
+                QRectF(19, 0, 42, 1.05));
+            return;
+        }
+        QVector<QPointF> phase;
+        QVector<QPointF> time;
+        for (std::size_t i = 0; i < lock.phaseErrorDegrees.size(); ++i) {
+            phase.emplace_back(i + 1.0, lock.phaseErrorDegrees[i]);
+            time.emplace_back(i + 1.0, lock.timingOffsetSymbols[i] * 100.0);
+        }
+        tracking_->setPlot(QStringLiteral("同步跟踪"), QStringLiteral("判决导向相位误差与定时环偏移"), QStringLiteral("数据码元"),
+            QStringLiteral("° / %T"), {{QStringLiteral("相位误差 °"), blue, phase}, {QStringLiteral("定时偏移 %T"), teal, time}});
+    } else {
+        syncStatus_->setText(QStringLiteral("理想同步接收机 · 可在信道与同步设置中启用恢复环路"));
+        tracking_->setPlot(QStringLiteral("同步跟踪"), QStringLiteral("启用同步恢复后显示跟踪轨迹"), {}, {}, {});
+    }
+}
+
+bool Window::hasRun() const { return !observations_.run.sent.empty(); }
+
+void Window::selectPage(int page)
+{
+    page_ = page;
+    if (auto* selected = pages_->button(page)) selected->setChecked(true);
+    workspaces_->setCurrentIndex(page);
+}
+
+void Window::setStatus(const QString& message)
+{
+    status_->setText(status_->fontMetrics().elidedText(message, Qt::ElideRight, std::max(350, width() - 230)));
+    status_->setToolTip(message);
+}
+
+void Window::saveCharts()
+{
+    if (!hasRun()) return;
+    const auto filename = QFileDialog::getSaveFileName(this, QStringLiteral("保存当前图表"),
+        QDir(outputRoot_).filePath(QStringLiteral("PSKLab-charts.png")), QStringLiteral("PNG 图像 (*.png)"), nullptr,
+        QFileDialog::DontUseNativeDialog);
+    if (!filename.isEmpty()) {
+        setStatus(labViews_->currentWidget()->grab().save(filename) ? QStringLiteral("图表已保存  %1").arg(filename)
+                                                                   : QStringLiteral("无法保存图表"));
+    }
+}
+
+void Window::closeEvent(QCloseEvent* event)
+{
+    if (livePage_ && livePage_->running()) {
+        closeWhenIdle_ = true;
+        livePage_->requestStop();
+        event->ignore();
+        return;
+    }
+    if (mediaWatcher_.isRunning()) {
+        closeWhenIdle_ = true;
+        cancelMedia_ = true;
+        setStatus(QStringLiteral("正在取消文件传输…"));
+        event->ignore();
+        return;
+    }
+    QMainWindow::closeEvent(event);
+}
+
+QString labStyle()
+{
+    return QStringLiteral(R"QSS(
+        QWidget { color: #e5eefc; font-size: 13px; }
+        QMainWindow, QWidget#shell, QWidget#dialog, QDialog, QScrollArea, QScrollArea > QWidget > QWidget { background: #0b1625; }
+        QFrame#top { background: #101f31; border-bottom: 1px solid #25394f; }
+        QFrame#bottom { background: #101f31; border-top: 1px solid #25394f; }
+        QFrame#panel, QFrame#sidebar { background: #112134; border: 1px solid #263c55; border-radius: 11px; }
+        QFrame#sidebar QScrollArea, QFrame#sidebar QScrollArea > QWidget > QWidget { background: #112134; }
+        QFrame#rule { background: #263c55; }
+        QLabel#brand { font-size: 22px; font-weight: 700; color: #f2f7ff; }
+        QLabel#title { font-size: 24px; font-weight: 700; color: #f2f7ff; }
+        QLabel#section { font-size: 17px; font-weight: 700; color: #f2f7ff; }
+        QLabel#muted { color: #a1b4cb; font-size: 12px; }
+        QLabel#metric, QLabel#metricAccent { font-size: 28px; font-weight: 700; color: #eef5ff; }
+        QLabel#metricAccent { color: #4addcd; }
+        QLabel#arrow { color: #5d7895; font-size: 19px; }
+        QLabel#bits { color: #c9e8f2; font-family: Consolas; font-size: 13px; }
+        QLabel#engine { color: #8ce8dc; background: #163136; border: 1px solid #245256; border-radius: 8px; padding: 6px 10px; }
+        QPushButton { color: #dce8f9; background: #192b42; border: 1px solid #304661; border-radius: 7px; min-height: 28px; padding: 1px 10px; }
+        QPushButton:hover { color: #fff; background: #243b54; border-color: #587394; }
+        QPushButton:pressed { background: #102438; }
+        QPushButton:focus { border-color: #6bbebc; }
+        QPushButton:checked { background: #183b44; border-color: #307c7b; color: #97f3e6; }
+        QPushButton:disabled { color: #6d829a; border-color: #26384d; background: #172539; }
+        QPushButton[primary="true"] { color: #09272a; background: #4addcd; border-color: #4addcd; font-weight: 700; }
+        QPushButton[primary="true"]:hover { background: #77f0e1; }
+        QPushButton[primary="true"]:disabled { background: #254c53; color: #8eb9bc; border-color: #315b61; }
+        QPushButton#nav { background: transparent; border-color: transparent; min-height: 34px; padding: 0 13px; }
+        QPushButton#nav:hover { background: #1a2f47; }
+        QPushButton#nav:checked { background: #1a3a44; color: #9af3e7; border: 1px solid #2d5057; }
+        QPushButton#select { min-height: 27px; }
+        QPushButton#node { min-height: 31px; padding: 1px 5px; }
+        QLineEdit, QComboBox, QAbstractSpinBox { background: #0c1a2b; border: 1px solid #314763; border-radius: 6px; min-height: 28px; padding: 0 7px; selection-background-color: #326970; }
+        QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus { border-color: #4ca79f; }
+        QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled { color: #647c98; }
+        QComboBox QAbstractItemView { background: #112134; border: 1px solid #314763; selection-background-color: #28515d; }
+        QCheckBox { spacing: 7px; }
+        QCheckBox::indicator { width: 14px; height: 14px; }
+        QTableWidget { background: #102033; alternate-background-color: #15283e; border: 1px solid #263c55; border-radius: 6px; gridline-color: #273d54; }
+        QHeaderView::section { background: #1b3047; color: #bcd0e9; border: 0; padding: 6px 8px; }
+        QTableWidget::item:selected { background: #28515d; color: #e5eefc; }
+        QProgressBar { background: #0d1b2b; border: 1px solid #2a405a; border-radius: 6px; min-height: 14px; text-align: center; }
+        QProgressBar::chunk { background: #297a76; border-radius: 5px; }
+        QScrollBar:vertical { background: #112134; width: 8px; }
+        QScrollBar::handle:vertical { background: #38506b; border-radius: 3px; min-height: 22px; }
+        QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+        QToolTip { background: #1b3047; color: #e5eefc; border: 1px solid #395573; }
+    )QSS");
+}

@@ -1,0 +1,4 @@
+backend,bits,median_ms,kbit_per_wall_second,device_buffer_bytes,host_peak_working_set_bytes
+CPU,16,0.46,34.7826087,0,14077952
+CPU,8192,71.1306,115.168437,0,56184832
+CPU,32768,284.463,115.192485,0,182472704

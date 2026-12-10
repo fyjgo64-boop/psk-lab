@@ -1,0 +1,9 @@
+Local time: 2026-12-10T22:14:17.4558452+08:00
+Windows: 10.0.26300.0
+CPU: 13th Gen Intel(R) Core(TM) i7-13700H
+GPU, driver, VRAM: NVIDIA GeForce RTX 4060 Laptop GPU, 591.74, 8188 MiB
+Qt: 6.12.1.0, MSVC x64
+MSVC: 19.44.35222.0
+CMake: cmake version 3.31.3
+CUDA: Cuda compilation tools, release 12.4, V12.4.131
+FFmpeg: ffmpeg version 8.1.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers

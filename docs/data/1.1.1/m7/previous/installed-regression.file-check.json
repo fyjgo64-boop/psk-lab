@@ -1,0 +1,17 @@
+{
+  "SHA256": "1f2263c5a97509a36813a3d45825ac5017b4c96f0caad4ef9e095efcc79d485e",
+  "SHA256Verified": true,
+  "Probe": {
+    "programs": [],
+    "stream_groups": [],
+    "streams": [
+      {
+        "codec_name": "hevc",
+        "width": 640,
+        "height": 360,
+        "r_frame_rate": "30/1",
+        "nb_read_packets": "120"
+      }
+    ]
+  }
+}

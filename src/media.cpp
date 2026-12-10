@@ -1,0 +1,275 @@
+#include "media.hpp"
+
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+
+#include <algorithm>
+#include <optional>
+#include <stdexcept>
+
+namespace {
+
+struct CodecRun {
+    QString error;
+    double milliseconds = 0;
+    int frames = 0;
+    bool cancelled = false;
+};
+
+CodecRun ffmpeg(const QStringList& arguments, const QString& directory, const TransferCancelled& cancelled)
+{
+    const QString executable = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+    if (executable.isEmpty()) {
+        return {QStringLiteral("PATH 中未找到 FFmpeg，硬件编码与解码需要本机 FFmpeg。")};
+    }
+    QProcess process;
+    process.setWorkingDirectory(directory);
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("TEMP"), directory);
+    environment.insert(QStringLiteral("TMP"), directory);
+    environment.insert(QStringLiteral("CUDA_CACHE_DISABLE"), QStringLiteral("1"));
+    process.setProcessEnvironment(environment);
+    const QStringList prefix{QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"),
+        QStringLiteral("-nostdin"), QStringLiteral("-nostats"), QStringLiteral("-progress"), QStringLiteral("pipe:1")};
+    QElapsedTimer timer;
+    timer.start();
+    process.start(executable, prefix + arguments, QIODevice::ReadOnly);
+    if (!process.waitForStarted(5000)) {
+        return {process.errorString()};
+    }
+    CodecRun run;
+    QByteArray pending;
+    QByteArray diagnostic;
+    for (;;) {
+        if (cancelled && cancelled()) {
+            process.kill();
+            process.waitForFinished(3000);
+            run.cancelled = true;
+            run.error = QStringLiteral("已取消");
+            break;
+        }
+        if (process.state() != QProcess::NotRunning) process.waitForReadyRead(1000);
+        pending += process.readAllStandardOutput();
+        diagnostic += process.readAllStandardError();
+        diagnostic = diagnostic.right(4096);
+        qsizetype lineEnd = 0;
+        while ((lineEnd = pending.indexOf('\n')) >= 0) {
+            const auto line = pending.first(lineEnd).trimmed();
+            if (line.startsWith("frame=")) {
+                run.frames = std::max(run.frames, line.sliced(6).trimmed().toInt());
+            }
+            pending.remove(0, lineEnd + 1);
+        }
+        if (process.state() == QProcess::NotRunning) break;
+    }
+    diagnostic += process.readAllStandardError();
+    run.milliseconds = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    if (!run.cancelled && (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)) {
+        run.error = QString::fromLocal8Bit(diagnostic.right(4096)).trimmed();
+        if (run.error.isEmpty()) {
+            run.error = QStringLiteral("FFmpeg 退出码 %1").arg(process.exitCode());
+        }
+    }
+    return run;
+}
+
+} // namespace
+
+MediaResult transferFile(const MediaRequest& request, const TransferProgress& progress,
+                         const TransferCancelled& cancelled)
+{
+    MediaResult result;
+    result.output = request.output;
+    const bool video = request.codec != VideoCodec::passthrough;
+    const QFileInfo source(request.input);
+    const QFileInfo destination(request.output);
+    if (!source.isFile() || !source.isReadable() || request.output.isEmpty() || destination.isDir()) {
+        result.message = QStringLiteral("请选择可读取的发送文件与接收文件路径。");
+        return result;
+    }
+    if (source.canonicalFilePath().compare(destination.canonicalFilePath(), Qt::CaseInsensitive) == 0) {
+        result.message = QStringLiteral("请为接收文件选择另一个路径。");
+        return result;
+    }
+    const QString directory = destination.absolutePath();
+    if (!QDir(directory).exists()) {
+        result.message = QStringLiteral("接收文件所在目录不存在。");
+        return result;
+    }
+
+    QString inputPath = source.absoluteFilePath();
+    std::optional<QTemporaryDir> scratch;
+    if (video) {
+        scratch.emplace(QDir(directory).filePath(QStringLiteral(".psklab-media-XXXXXX")));
+        if (!scratch->isValid()) {
+            result.message = scratch->errorString();
+            return result;
+        }
+        if (progress) progress(0, QStringLiteral("正在使用 NVENC 编码"));
+        inputPath = scratch->filePath(QStringLiteral("encoded.mp4"));
+        const QString codec = request.codec == VideoCodec::hevc ? QStringLiteral("hevc_nvenc") : QStringLiteral("av1_nvenc");
+        QStringList arguments{QStringLiteral("-y"), QStringLiteral("-i"), source.absoluteFilePath(),
+            QStringLiteral("-map"), QStringLiteral("0:v:0"), QStringLiteral("-map"), QStringLiteral("0:a?"),
+            QStringLiteral("-c:v"), codec, QStringLiteral("-preset"), QStringLiteral("p4"),
+            QStringLiteral("-pix_fmt"), QStringLiteral("yuv420p"), QStringLiteral("-c:a"), QStringLiteral("aac")};
+        QStringList filters;
+        if (request.videoHeight > 0) filters << QStringLiteral("scale=-2:%1").arg(request.videoHeight);
+        if (request.videoFps > 0) filters << QStringLiteral("fps=%1").arg(request.videoFps);
+        if (!filters.isEmpty()) arguments << QStringLiteral("-vf") << filters.join(',');
+        if (request.videoSeconds > 0) arguments << QStringLiteral("-t") << QString::number(request.videoSeconds);
+        arguments << inputPath;
+        const auto encode = ffmpeg(arguments, scratch->path(), cancelled);
+        result.encodeMs = encode.milliseconds;
+        result.encodedFrames = encode.frames;
+        if (encode.cancelled) {
+            result.cancelled = true;
+            result.message = QStringLiteral("已取消视频编码。");
+            return result;
+        }
+        if (!encode.error.isEmpty()) {
+            result.message = QStringLiteral("NVENC 编码失败\n%1").arg(encode.error);
+            return result;
+        }
+    }
+
+    QFile input(inputPath);
+    QSaveFile output(destination.absoluteFilePath());
+    if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) {
+        result.message = !input.isOpen() ? input.errorString() : output.errorString();
+        return result;
+    }
+    result.sourceBytes = input.size();
+    QCryptographicHash txHash(QCryptographicHash::Sha256);
+    QCryptographicHash rxHash(QCryptographicHash::Sha256);
+    QElapsedTimer timer;
+    timer.start();
+    int lastProgress = -1;
+    do {
+        if (cancelled && cancelled()) {
+            output.cancelWriting();
+            result.cancelled = true;
+            result.linkMs = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+            result.message = QStringLiteral("已取消文件传输。");
+            return result;
+        }
+        const auto bytes = input.read(static_cast<qint64>(psk::payloadBytes));
+        if (input.error() != QFileDevice::NoError || result.frames > UINT32_MAX) {
+            result.message = QStringLiteral("读取文件或生成帧序号失败。");
+            return result;
+        }
+        const auto raw = reinterpret_cast<const std::uint8_t*>(bytes.constData());
+        const std::vector<std::uint8_t> payload(raw, raw + bytes.size());
+        txHash.addData(bytes);
+        const bool last = input.atEnd();
+        psk::Delivery frame;
+        try {
+            frame = psk::transmit(request.link, payload, static_cast<std::uint32_t>(result.frames), last);
+        } catch (const std::exception& error) {
+            result.message = QString::fromUtf8(error.what());
+            return result;
+        }
+        ++result.frames;
+        result.bits += frame.wireBits;
+        result.errors += frame.bitErrors;
+        result.corrections += frame.correctedWords;
+        result.samples += frame.samples;
+        result.gpuBytes = std::max(result.gpuBytes, frame.gpuBytes);
+        for (std::size_t i = 0; i < result.tones.size(); ++i) result.tones[i] += frame.tones[i];
+        if (frame.valid && frame.finalFrame == last) {
+            const auto length = static_cast<qsizetype>(frame.payload.size());
+            if (length > 0) {
+                const auto* data = reinterpret_cast<const char*>(frame.payload.data());
+                rxHash.addData(QByteArrayView(data, length));
+                if (output.write(data, length) != length) {
+                    result.message = output.errorString();
+                    return result;
+                }
+            }
+            result.recoveredBytes += length;
+        } else {
+            ++result.dropped;
+        }
+        const int percent = result.sourceBytes > 0
+            ? static_cast<int>(100.0 * input.pos() / result.sourceBytes) : 100;
+        if (progress && lastProgress != percent) {
+            lastProgress = percent;
+            progress(percent, QStringLiteral("正在分帧、调制和恢复"));
+        }
+    } while (!input.atEnd());
+    result.linkMs = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+    if (result.dropped || result.recoveredBytes != result.sourceBytes || rxHash.result() != txHash.result()) {
+        output.cancelWriting();
+        result.message = QStringLiteral("收到 %1 / %2 帧，文件完整性校验失败。").arg(result.frames - result.dropped).arg(result.frames);
+        return result;
+    }
+    if (!output.commit()) {
+        result.message = output.errorString();
+        return result;
+    }
+    result.sha256 = rxHash.result().toHex();
+    result.written = true;
+    result.message = QStringLiteral("接收文件已通过 CRC32 和 SHA-256 完整性验证。");
+    if (video) {
+        if (progress) progress(100, QStringLiteral("正在用 NVDEC 校验接收视频"));
+        const auto decode = ffmpeg({QStringLiteral("-hwaccel"), QStringLiteral("cuda"),
+            QStringLiteral("-hwaccel_output_format"), QStringLiteral("cuda"), QStringLiteral("-i"),
+            destination.absoluteFilePath(), QStringLiteral("-map"), QStringLiteral("0:v:0"),
+            QStringLiteral("-an"), QStringLiteral("-f"), QStringLiteral("null"), QStringLiteral("-")}, scratch->path(), cancelled);
+        result.decodeMs = decode.milliseconds;
+        result.decodedFrames = decode.frames;
+        result.decoded = decode.error.isEmpty() && result.decodedFrames > 0;
+        result.cancelled = decode.cancelled;
+        if (decode.cancelled) {
+            result.message += QStringLiteral(" 已取消 NVDEC 校验。");
+        } else if (result.decoded) {
+            result.message += QStringLiteral(" NVDEC 已解码 %1 帧。").arg(result.decodedFrames);
+        } else {
+            result.message += QStringLiteral("\nNVDEC 验证失败\n%1").arg(decode.error);
+        }
+    }
+    return result;
+}
+
+bool writeMediaReport(const QString& filename, const MediaRequest& request, const MediaResult& result)
+{
+    const auto& cfg = request.link;
+    const double airSeconds = result.samples / cfg.sampleRate;
+    const double netBits = result.written ? result.recoveredBytes * 8.0 : 0.0;
+    const double netRate = airSeconds > 0 ? netBits / airSeconds : 0.0;
+    QJsonArray allocation;
+    for (const auto count : result.tones) allocation.append(static_cast<qint64>(count));
+    const QJsonObject metrics{
+        {"version", QCoreApplication::applicationVersion()},
+        {"input", request.input}, {"output", result.output}, {"written", result.written}, {"message", result.message},
+        {"cancelled", result.cancelled},
+        {"sha256", QString::fromLatin1(result.sha256)}, {"payload_bytes", result.sourceBytes}, {"recovered_bytes", result.recoveredBytes},
+        {"packet_frames", static_cast<qint64>(result.frames)}, {"crc_failed_frames", static_cast<qint64>(result.dropped)},
+        {"wire_bits", static_cast<qint64>(result.bits)}, {"wire_bit_errors", static_cast<qint64>(result.errors)},
+        {"ber_before_fec", result.bits > 0 ? static_cast<double>(result.errors) / result.bits : 0.0},
+        {"hamming_syndromes", static_cast<qint64>(result.corrections)}, {"simulated_samples", static_cast<qint64>(result.samples)},
+        {"simulated_seconds", airSeconds}, {"net_bits_per_second", netRate},
+        {"net_bits_per_second_hz", netRate / (psk::nominalLinkBandwidthFraction * cfg.sampleRate)},
+        {"link_ms", result.linkMs}, {"encode_ms", result.encodeMs}, {"decode_ms", result.decodeMs},
+        {"gpu_buffer_peak_bytes", static_cast<qint64>(result.gpuBytes)}, {"nvdec_ok", result.decoded},
+        {"encoded_frames", result.encodedFrames}, {"decoded_frames", result.decodedFrames}, {"tone_counts", allocation},
+        {"link_mode", static_cast<int>(cfg.mode)}, {"psk_order", static_cast<int>(cfg.modulation)}, {"fec", cfg.fec},
+        {"seed", static_cast<qint64>(cfg.seed)}, {"sample_snr_db", cfg.sampleSnrDb}, {"sample_rate_hz", cfg.sampleRate},
+        {"echo_gain", cfg.echoGain}, {"echo_samples", cfg.echoSamples}, {"fade_depth", cfg.fadeDepth},
+        {"backend", cfg.backend == psk::Backend::cuda ? "CUDA" : "CPU"},
+        {"codec", static_cast<int>(request.codec)}, {"video_height", request.videoHeight}, {"video_fps", request.videoFps}
+    };
+    const auto json = QJsonDocument(metrics).toJson();
+    QSaveFile file(filename);
+    return file.open(QIODevice::WriteOnly) && file.write(json) == json.size() && file.commit();
+}

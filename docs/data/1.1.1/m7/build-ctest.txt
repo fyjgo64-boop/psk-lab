@@ -1,0 +1,14 @@
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR) 
+-- Configuring done (10.6s)
+-- Generating done (0.6s)
+-- Build files have been written to: D:/.psklab-4D1D9B7BC9/build/release
+[1/2] Building CXX object CMakeFiles\psklab_display_probe.dir\scripts\display_probe.cpp.obj
+[2/2] Linking CXX executable psklab_display_probe.exe
+Internal ctest changing into directory: D:/.psklab-4D1D9B7BC9/build/release
+Test project D:/.psklab-4D1D9B7BC9/build/release
+    Start 1: dsp_and_link
+1/1 Test #1: dsp_and_link .....................   Passed    0.40 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.41 sec

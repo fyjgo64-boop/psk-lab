@@ -1,0 +1,7 @@
+/build/
+/.local/
+/.qt/
+/.vs/
+/results/
+/CMakeUserPresets.json
+*.user

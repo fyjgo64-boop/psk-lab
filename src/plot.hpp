@@ -1,0 +1,49 @@
+#pragma once
+
+#include <QColor>
+#include <QPointF>
+#include <QRectF>
+#include <QString>
+#include <QVector>
+#include <QWidget>
+
+#include <optional>
+
+struct Trace {
+    QString name;
+    QColor color;
+    QVector<QPointF> points;
+    Qt::PenStyle pen = Qt::SolidLine;
+    bool dots = false;
+    bool dotOnly = false;
+};
+
+class Plot final : public QWidget {
+public:
+    explicit Plot(QWidget* parent = nullptr);
+
+    void setPlot(const QString& title, const QString& subtitle, const QString& xLabel, const QString& yLabel,
+                 QVector<Trace> traces, std::optional<QRectF> domain = {}, bool logLabels = false);
+
+protected:
+    void paintEvent(QPaintEvent*) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent*) override;
+    void wheelEvent(QWheelEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+
+private:
+    QRectF graphRect() const;
+    QPointF toScreen(const QPointF& point, const QRectF& plot) const;
+    QPointF toData(const QPointF& point, const QRectF& plot) const;
+
+    QString title_;
+    QString subtitle_;
+    QString xLabel_;
+    QString yLabel_;
+    QVector<Trace> traces_;
+    QRectF domain_;
+    QRectF view_;
+    std::optional<QPointF> cursor_;
+    bool logLabels_ = false;
+};

@@ -1,0 +1,24 @@
+{
+  "Created": "2026-12-10T22:55:30.4344835+08:00",
+  "WindowsBootAgeSeconds": 301203.0,
+  "App": "D:\\ChatGPT\\数字通信系统仿真平台\\build\\release\\PSKLab.exe",
+  "AppSHA256": "1f2898b8e7abb5926d4c054679d83fa3f38a82822a0121d57cbdfd6a3dacff97",
+  "Protocol": "Windows DXGI desktop duplication, numbered frames embedded in the source video",
+  "Preset": "720p60",
+  "Seconds": 8,
+  "SourceSHA256": "0019c89496e5553b1d561e7b9355d8681c8667b4182304103f7aa25bdc5bd855",
+  "ProbeSHA256": "ca72f5a971656d4923a10e5bf89c628168495c4db8088acd7d5663f490ec38de",
+  "Display": {
+    "RemoteSession": "0",
+    "DisplayWidth": "2560",
+    "TargetRefreshDenominator": "1000",
+    "OutputTechnology": "10",
+    "DisplayHz": "180",
+    "TargetRefreshNumerator": "180080",
+    "DisplayHeight": "1440"
+  },
+  "Stream": null,
+  "DecodedMarkerCheck": null,
+  "Observed": null,
+  "Verdict": "inconclusive"
+}

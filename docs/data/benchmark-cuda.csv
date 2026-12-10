@@ -1,0 +1,4 @@
+backend,bits,median_ms,kbit_per_wall_second,device_buffer_bytes,host_peak_working_set_bytes
+CUDA,16,3.1574,5.06746057,23560,125370368
+CUDA,8192,38.02,215.465544,16782344,183816192
+CUDA,32768,96.6993,338.864914,16782344,294195200

@@ -1,0 +1,40 @@
+#pragma once
+
+#include "psklab/simulation.hpp"
+
+namespace psk {
+
+constexpr std::size_t payloadBytes = 1024;
+constexpr double nominalLinkBandwidthFraction = 0.625;
+enum class PhysicalLink { singleCarrier, fixedOfdm, adaptiveOfdm };
+
+struct LinkConfig {
+    PhysicalLink mode = PhysicalLink::fixedOfdm;
+    Psk modulation = Psk::qpsk;
+    bool fec = true;
+    double sampleSnrDb = 23;
+    double echoGain = 0;
+    int echoSamples = 3;
+    double fadeDepth = 0;
+    double sampleRate = 2e6;
+    std::uint64_t seed = 3199;
+    Backend backend = Backend::cpu;
+};
+
+struct Delivery {
+    std::vector<std::uint8_t> payload;
+    bool valid = false;
+    bool finalFrame = false;
+    std::size_t wireBits = 0;
+    std::size_t bitErrors = 0;
+    std::size_t correctedWords = 0;
+    std::size_t samples = 0;
+    std::array<std::size_t, 6> tones{};
+    double milliseconds = 0;
+    std::size_t gpuBytes = 0;
+};
+
+Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& payload,
+                  std::uint32_t sequence, bool finalFrame);
+
+} // namespace psk

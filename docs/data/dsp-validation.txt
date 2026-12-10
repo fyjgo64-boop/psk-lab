@@ -1,0 +1,10 @@
+FIR max design-bin complex error: 4.88422428e-14
+2-PSK recovery: 3199, 640 samples
+4-PSK recovery: 3199, 320 samples
+8-PSK recovery: 3199, 240 samples
+QPSK offset test BER errors 9 -> 0, frequency estimate 7.01540486 Hz, delay 0.25 T, correlation 0.999222114
+Delayed frame: start 6 T, lock estimate 131.375 ms, errors 0/2048
+PSK / fixed OFDM / adaptive OFDM packet paths and CRC rejection passed.
+NVIDIA GeForce RTX 4060 Laptop GPU: max waveform error 2.97904098e-15, errors 440
+7001 bit CPU 61.8301 ms, CUDA 75.9975 ms, CUDA buffers 16782344 bytes
+All checks passed.
