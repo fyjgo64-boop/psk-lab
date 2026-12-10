@@ -9,7 +9,8 @@ param(
     [switch]$Deploy,
     [switch]$Package,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9.-]*$')]
-    [string]$PackageLabel
+    [string]$PackageLabel,
+    [string]$CudaCompiler
 )
 
 $ErrorActionPreference = 'Stop'
@@ -91,7 +92,10 @@ $labOptions = @('-S', $labSource, '-B', $labBuild, '-G', 'Ninja', '-DCMAKE_BUILD
 if ($CoreOnly) { $labOptions += '-DPSKLAB_GUI=OFF' }
 else { $labOptions += @('-DPSKLAB_GUI=ON', "-DCMAKE_PREFIX_PATH=$QtRoot") }
 if ($CpuOnly) { $labOptions += '-DPSKLAB_CUDA=OFF' }
-else { $labOptions += @('-DPSKLAB_CUDA=ON', "-DCMAKE_CUDA_ARCHITECTURES=$CudaArchitectures", '-DCMAKE_CUDA_FLAGS=--use-local-env') }
+else {
+    $labOptions += @('-DPSKLAB_CUDA=ON', "-DCMAKE_CUDA_ARCHITECTURES=$CudaArchitectures", '-DCMAKE_CUDA_FLAGS=--use-local-env')
+    if ($CudaCompiler) { $labOptions += "-DCMAKE_CUDA_COMPILER=$((Resolve-Path -LiteralPath $CudaCompiler).Path)" }
+}
 
 & cmake @labOptions
 if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }

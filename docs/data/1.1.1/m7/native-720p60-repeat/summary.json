@@ -1,0 +1,96 @@
+{
+  "Created": "2026-12-10T23:11:04.3468660+08:00",
+  "WindowsBootAgeSeconds": 302137.0,
+  "App": "D:\\ChatGPT\\数字通信系统仿真平台\\build\\release\\PSKLab.exe",
+  "AppSHA256": "1f2898b8e7abb5926d4c054679d83fa3f38a82822a0121d57cbdfd6a3dacff97",
+  "Protocol": "DXGI WaitForVBlank, DWM refresh ratio, and visible Qt preview without desktop capture",
+  "Preset": "720p60",
+  "Seconds": 300,
+  "SourceSHA256": "0019c89496e5553b1d561e7b9355d8681c8667b4182304103f7aa25bdc5bd855",
+  "ProbeSHA256": "ee4c5af0a1a8e07556baf042723ee1f4128cf01ece69eaee3527ecf11aa9ed73",
+  "ProbeExit": 0,
+  "ProbeTimedOut": false,
+  "ProbeError": "",
+  "Display": {
+    "DisplayHz": "180",
+    "DisplayHeight": "1440",
+    "ClientHeight": "405",
+    "OutputTechnology": "10",
+    "DwmRefreshDenominator": "55532",
+    "DisplayWidth": "2560",
+    "ProcessWallMs": "301012",
+    "DwmRefreshNumerator": "10000000",
+    "RemoteSession": "0",
+    "QpcFrequency": "10000000",
+    "TargetRefreshDenominator": "1000",
+    "ChildExit": "0",
+    "TargetRefreshNumerator": "180080",
+    "ClientWidth": "720"
+  },
+  "Stream": {
+    "Case": "native-stream",
+    "Start": "2026-12-10T23:11:05.1608791+08:00",
+    "LauncherExit": 0,
+    "LauncherWallMs": 301012.0,
+    "Platform": "windows",
+    "ExpectedFrames": 18000,
+    "Encoded": 18000,
+    "Decoded": 18000,
+    "Painted": 18000,
+    "MkvPackets": "18000",
+    "SHA256": "219c70755face33b2b33895d2c3b5393efa76f56be946b2918cc449b5e9a1ac6",
+    "SHA256Verified": true,
+    "OutputVerified": true,
+    "IntegrityPassed": true,
+    "RejectedPackets": 0,
+    "PreviewQueueDrops": 0,
+    "EncodeFirstMs": 394.655,
+    "LinkToFirstDecodeMs": 83.83640000000003,
+    "FirstPaintMs": 852.6574,
+    "CommunicationP95Ms": 33,
+    "PlaybackFps": 60.03590883829928,
+    "DecodedFps": 60.037473777368305,
+    "StreamWallMs": 300372.6792,
+    "ApplicationRealtime": true,
+    "RealtimePassed": true
+  },
+  "DecodedMarkerCheck": {
+    "Frames": 18000,
+    "Errors": 0,
+    "Passed": true
+  },
+  "MonitorTiming": {
+    "Samples": 54193,
+    "VBlankIntervals": 54192,
+    "Seconds": 300.999,
+    "SampledVBlankHz": 180.041,
+    "WindowTransitions": [
+      {
+        "AtMs": 13.554,
+        "State": "unavailable",
+        "Foreground": false
+      },
+      {
+        "AtMs": 524.392,
+        "State": "visible",
+        "Foreground": false
+      },
+      {
+        "AtMs": 3578.615,
+        "State": "visible",
+        "Foreground": true
+      },
+      {
+        "AtMs": 75597.727,
+        "State": "visible",
+        "Foreground": false
+      },
+      {
+        "AtMs": 258474.731,
+        "State": "visible",
+        "Foreground": true
+      }
+    ]
+  },
+  "Verdict": "timing-only"
+}

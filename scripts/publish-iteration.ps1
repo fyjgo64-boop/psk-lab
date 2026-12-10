@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$BuildDir = 'build/release',
+    [string]$CudaCompiler,
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+$')]
     [string]$Tag
 )
@@ -34,7 +35,7 @@ try {
         }
     }
 
-    & (Join-Path $labRoot 'build.ps1') -BuildDir $labBuild
+    & (Join-Path $labRoot 'build.ps1') -BuildDir $labBuild -CudaCompiler $CudaCompiler
     & ctest --test-dir $labBuild --output-on-failure --no-tests=error
     if ($LASTEXITCODE -ne 0) { throw 'Verification failed.' }
 

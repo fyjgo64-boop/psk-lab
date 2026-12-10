@@ -1,0 +1,54 @@
+-- The CUDA compiler identification is NVIDIA 12.4.131 with host compiler MSVC 19.44.35222.0
+-- Detecting CUDA compiler ABI info
+-- Detecting CUDA compiler ABI info - done
+-- Check for working CUDA compiler: C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.4/bin/nvcc.exe - skipped
+-- Detecting CUDA compile features
+-- Detecting CUDA compile features - done
+-- Found CUDAToolkit: C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.4/include (found version "12.4.131")
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Failed
+-- Looking for pthread_create in pthreads
+-- Looking for pthread_create in pthreads - not found
+-- Looking for pthread_create in pthread
+-- Looking for pthread_create in pthread - not found
+-- Found Threads: TRUE
+-- Performing Test HAVE_STDATOMIC
+-- Performing Test HAVE_STDATOMIC - Success
+-- Found WrapAtomic: TRUE
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR) 
+-- Configuring done (47.5s)
+-- Generating done (1.4s)
+-- Build files have been written to: D:/.psklab-4D1D9B7BC9/build/m7
+[1/21] Building CXX object CMakeFiles\psk_core.dir\src\resources.cpp.obj
+[2/21] Building CXX object CMakeFiles\psk_core.dir\src\dsp.cpp.obj
+[3/21] Building CXX object CMakeFiles\psk_core.dir\src\link.cpp.obj
+[4/21] Building CXX object CMakeFiles\psk_core.dir\src\simulation.cpp.obj
+[5/21] Building CXX object CMakeFiles\PSKLab.dir\src\plot.cpp.obj
+[6/21] Building CXX object CMakeFiles\PSKLab.dir\src\media.cpp.obj
+[7/21] Building CXX object CMakeFiles\PSKLab.dir\src\main.cpp.obj
+[8/21] Building CXX object CMakeFiles\PSKLab.dir\src\video_quality.cpp.obj
+[9/21] Building CUDA object CMakeFiles\psk_core.dir\src\cuda_backend.cu.obj
+cuda_backend.cu
+
+tmpxft_0006ec50_00000000-7_cuda_backend.compute_89.cudafe1.cpp
+
+[10/21] Linking CXX static library psk_core.lib
+[11/21] Building CXX object CMakeFiles\psklab_check.dir\src\check.cpp.obj
+[12/21] Linking CXX executable psklab_check.exe
+[13/21] Building CXX object CMakeFiles\psklab_display_probe.dir\scripts\display_probe.cpp.obj
+[14/21] Building CXX object CMakeFiles\PSKLab.dir\src\camera_capture.cpp.obj
+[15/21] Building CXX object CMakeFiles\PSKLab.dir\src\stream.cpp.obj
+[16/21] Linking CXX executable psklab_display_probe.exe
+[17/21] Building CXX object CMakeFiles\PSKLab.dir\src\window.cpp.obj
+[18/21] Building CXX object CMakeFiles\PSKLab.dir\src\live_page.cpp.obj
+[19/21] Building CXX object CMakeFiles\PSKLab.dir\src\experiments.cpp.obj
+[20/21] Building CXX object CMakeFiles\PSKLab.dir\src\transfer_page.cpp.obj
+[21/21] Linking CXX executable PSKLab.exe
+Internal ctest changing into directory: D:/.psklab-4D1D9B7BC9/build/m7
+Test project D:/.psklab-4D1D9B7BC9/build/m7
+    Start 1: dsp_and_link
+1/1 Test #1: dsp_and_link .....................   Passed    1.44 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   1.46 sec

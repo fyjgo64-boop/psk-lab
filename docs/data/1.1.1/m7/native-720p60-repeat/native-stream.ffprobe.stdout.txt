@@ -1,0 +1,18 @@
+{
+    "programs": [
+
+    ],
+    "stream_groups": [
+
+    ],
+    "streams": [
+        {
+            "codec_name": "hevc",
+            "width": 1280,
+            "height": 720,
+            "r_frame_rate": "60/1",
+            "nb_read_packets": "18000"
+        }
+    ]
+}
+

@@ -28,6 +28,8 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `build/release/PSKLab
 
 脚本默认查找 `D:\Qt\6.12*\msvc2022_64`，可用 `-QtRoot` 指定其他已安装位置。`-BuildDir` 使用 D 盘绝对路径或工作区相对路径。含中文的构建路径使用 D 盘的 ASCII 目录联接访问原工程。若 CMake 缓存来自不同的源码路径，使用新的构建目录。
 
+已安装 CUDA 的环境可用 `-CudaCompiler (Get-Command nvcc.exe).Source` 指定 `nvcc`。本机新构建目录的自动探测在 MSVC CUDA 探测中遇到 `C1902`，显式指定后使用 Release 配置验证。
+
 ```powershell
 .\build.ps1 -CpuOnly -BuildDir build/cpu -Deploy
 .\build.ps1 -CoreOnly -CpuOnly -BuildDir build/cpu-core-release
@@ -60,7 +62,7 @@ ctest --test-dir build/release --output-on-failure
 
 ## Git 迭代发布
 
-每项迭代完成相应验证后，审查并提交本次改动。从干净的工作区执行以下命令，脚本会重新构建和运行基础测试，然后推送当前分支并核对 GitHub 上的提交。发布正式版本时给命令加上 `-Tag v<版本>`。推送遇到错误时，修复问题后可用同一命令重试。
+每项迭代完成相应验证后，审查并提交本次改动。从干净的工作区执行以下命令，脚本会重新构建和运行基础测试，然后推送当前分支并核对 GitHub 上的提交。发布正式版本时加上 `-Tag v<版本>`。需要指定 CUDA 编译器时可传入 `-CudaCompiler`。推送遇到错误时，修复问题后可用同一命令重试。
 
 ```powershell
 .\scripts\publish-iteration.ps1
