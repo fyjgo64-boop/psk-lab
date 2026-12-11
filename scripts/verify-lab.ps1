@@ -8,6 +8,8 @@ param(
     [switch]$CaptureFixture,
     [switch]$Camera,
     [switch]$CameraPresets,
+    [ValidateSet('360p30','720p60','1080p60','2160p60','2160p120')]
+    [string[]]$CameraPreset,
     [switch]$Offscreen,
     [string]$CameraName = 'default',
     [ValidateRange(3, 3600)]
@@ -133,13 +135,22 @@ function Invoke-StreamCase([string]$Name, [string]$Source, [hashtable]$Profile, 
     if ($isCamera -and $Options -contains 'preview-native') {
         $complete = $complete -and $metrics.capture_input_width -gt 0 -and $metrics.capture_input_height -gt 0 `
             -and $metrics.decoded_preview_width -eq $width -and $metrics.decoded_preview_height -eq $height
-        if ($Seconds -ge 310) { $complete = $complete -and $metrics.wall_ms -ge 300000 }
+        if ($Seconds -ge 300) {
+            $complete = $complete -and $metrics.wall_ms -ge 300000 -and $mkvPackets -ge 300 * $fps
+        }
     }
     $pass = $exitCode -eq 0 -and $hashOk -and $videoOk -and $complete -and $metrics.playback_kept_up `
         -and $metrics.submitted_packet_frames -eq $metrics.packet_frames -and $metrics.packet_errors -eq 0
-    $verdict = if ($pass) { 'pass' } elseif ($metrics.capture_error) { 'camera-error' } else { 'fail' }
+    # Test both the negotiated pipeline and the original target. A fallback is never a target pass.
+    $targetMet = -not $isCamera -or ($width -eq $Profile.width -and $height -eq $Profile.height -and
+        $fps -eq $Profile.fps -and $metrics.capture_input_width -eq $Profile.width -and
+        $metrics.capture_input_height -eq $Profile.height -and $metrics.capture_input_fps -ge 0.97 * $Profile.fps)
+    $verdict = if (-not $pass) { if ($metrics.capture_error) { 'camera-error' } else { 'fail' } }
+        elseif ($targetMet) { 'pass' } else { 'fallback' }
     [pscustomobject]@{
         Case = $Name; SourceKind = $metrics.source_kind; Platform = $metrics.qt_platform; Verdict = $verdict; Exit = $exitCode
+        TargetProfile = "$($Profile.width)x$($Profile.height)@$($Profile.fps)"
+        TargetMet = $pass -and $targetMet; PipelinePassed = $pass; MediaSeconds = if ($fps -gt 0) { $mkvPackets / $fps }
         TargetSeconds = $Seconds; WallSeconds = [Math]::Round($metrics.wall_ms / 1000, 3); ExpectedFrames = $expectedFrames
         Encoded = $metrics.encoded_frames; Decoded = $metrics.decoded_frames; Painted = $metrics.presented_frames
         MkvPackets = $mkvPackets; PaintedFps = $metrics.presentation_fps; Unpainted = $metrics.unpresented_frames
@@ -161,7 +172,14 @@ function Measure-Quality([string]$Name, [string]$Source) {
     $recovered = Join-Path $labOutput "$Name.mkv"
     if (-not (Test-Path -LiteralPath $recovered -PathType Leaf)) { return $false }
     $quality = Join-Path $labOutput "$Name.quality.json"
-    return (Invoke-LabApp @('--quality', $Source, $recovered, $quality) "$Name-quality") -eq 0
+    if ((Invoke-LabApp @('--quality', $Source, $recovered, $quality) "$Name-quality") -ne 0) { return $false }
+    $self = Join-Path $labOutput "$Name.self.json"
+    if ((Invoke-LabApp @('--quality', $recovered, $recovered, $self) "$Name-self") -ne 0) { return $false }
+    $identity = Get-Content -Raw -LiteralPath $self | ConvertFrom-Json
+    $expected = (Get-Content -Raw -LiteralPath "$recovered.json" | ConvertFrom-Json).decoded_frames
+    $comparison = Get-Content -Raw -LiteralPath $quality | ConvertFrom-Json
+    return $identity.psnr_db -eq 'inf' -and $identity.ssim -eq 1 -and $identity.frames -eq $expected -and
+        $comparison.frames -eq $expected
 }
 
 $videoRows = [Collections.Generic.List[object]]::new()
@@ -175,6 +193,25 @@ function Record-StreamResult($Result) {
 }
 
 if ($Files) {
+    $scratch = Join-Path $labOutput ([guid]::NewGuid().ToString('N'))
+    [void](New-Item -ItemType Directory -Path $scratch)
+    $receive = Join-Path $scratch 'payload'
+    $original = "$receive.json"
+    'protected' | Set-Content -LiteralPath $original
+    $before = (Get-FileHash -LiteralPath $original).Hash
+    $other = Join-Path $scratch 'alternate'
+    foreach ($test in @(
+        @{ key='report'; args=@('--transfer',$original,$receive,'raw') }
+        @{ key='instrument'; args=@('--transfer',$original,$other,'raw','0','0','0',"instrument=$original") }
+        @{ key='output'; args=@('--transfer',$original,$other,'raw','0','0','0',"instrument=$other") }
+        @{ key='trace'; args=@('--live',$original,"$other.mkv",'hevc','360','30','3','900','4','preview',"display-trace=$original") }
+        @{ key='quality'; args=@('--quality',$original,$original,$original) }
+    )) {
+        if ((Invoke-LabApp $test.args "collision-$($test.key)") -ne 2 -or
+            (Get-FileHash -LiteralPath $original).Hash -ne $before -or @(Get-ChildItem -LiteralPath $scratch).Count -ne 1) {
+            throw "File collision protection failed for $($test.key)."
+        }
+    }
     $text = Join-Path $labOutput '发送负载.txt'
     '数字通信实验，BCD 0039。' | Set-Content -LiteralPath $text -Encoding utf8
     $picture = Join-Path $labOutput 'input.png'
@@ -238,9 +275,8 @@ if ($Video) {
     $rejectedTarget = Join-Path $labOutput "$rejectedName.mkv"
     if (Test-Path -LiteralPath $rejectedTarget) { throw 'Choose a fresh OutputDir for the rejected-channel test.' }
     $rejected = Invoke-StreamCase $rejectedName $source $comparison 3 @('gpu-input', 'fixed', 'poor-channel')
-    if ($rejected.Exit -eq 1 -and $rejected.RejectedPackets -gt 0 -and -not (Test-Path -LiteralPath $rejectedTarget)) {
-        $rejected.Verdict = 'pass'
-    }
+    $rejected.Verdict = if ($rejected.Exit -eq 1 -and $rejected.RejectedPackets -gt 0 -and
+        -not (Test-Path -LiteralPath $rejectedTarget)) { 'pass' } else { 'fail' }
     Record-StreamResult $rejected
 }
 
@@ -253,6 +289,7 @@ if ($Camera -or $CameraPresets) {
     if ($inventoryExit) { throw 'Qt camera enumeration failed.' }
     if ($CameraPresets) {
         foreach ($profile in $labVideoCases) {
+            if ($CameraPreset -and $profile.key -notin $CameraPreset) { continue }
             $cameraProfile = $profile.Clone()
             $cameraProfile.codec = 'hevc'
             $name = "camera-$($profile.key)"

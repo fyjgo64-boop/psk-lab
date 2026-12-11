@@ -2,6 +2,7 @@
 
 #include "av_container.hpp"
 #include "live_page.hpp"
+#include <QUrl>
 
 #ifdef PSKLAB_QT_MULTIMEDIA
 #include <QAudioSink>
@@ -21,6 +22,10 @@ int playbackPrefillMs(const StreamRequest& request, bool deviceClockCapture)
     if (deviceClockCapture) return 650;
     // Leave room for HTTP delivery gaps while bounding the high-rate texture queue.
     if (request.usesHttpLiveInput()) return request.media.videoFps > 60 ? 350 : 1000;
+    // UDP probing can release ~500 ms of audio before the paced video catches up.
+    // Start past that initial burst. Keep room in the 120-frame queue for jitter.
+    if (request.liveInput && QUrl(request.media.input).scheme() == QStringLiteral("udp"))
+        return request.media.videoFps > 60 ? 600 : 750;
     if (request.media.videoFps > 60) return 250;
     return !request.liveInput && !request.capture ? 400 : 200;
 }

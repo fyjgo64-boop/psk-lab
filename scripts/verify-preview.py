@@ -87,13 +87,14 @@ def sha256(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def read_markers(path, track, ffmpeg):
+def read_markers(path, track, ffmpeg, limit=None):
     w, h = track['width'], track['height']
     left, band, line = w // 20, w * 2 // 5, h // 12
     decoder = {'hevc': 'hevc_cuvid', 'av1': 'av1_cuvid'}[track['codec_name']]
     crop = f'{line - 16}x{h - line - 16}x{left}x{w - left - band}'
     raw = capture([ffmpeg, '-v', 'error', '-nostdin', '-xerror', '-hwaccel', 'cuda', '-c:v', decoder,
                    '-crop', crop, '-i', str(path), '-an', '-fps_mode', 'passthrough', '-threads', '1',
+                   *(['-frames:v', str(limit)] if limit is not None else []),
                    '-vf', f'crop={band}:2:0:16,format=yuv420p,extractplanes=y', '-f', 'rawvideo', 'pipe:1'])
     cells = np.frombuffer(raw, np.uint8).reshape(-1, 2, band)[:, 0, (2 * np.arange(32) + 1) * w // 160]
     codes = np.packbits(cells > 128, axis=1).copy().view('>u4').ravel()
@@ -249,7 +250,9 @@ def presentmon_sequence(path, trace, expected, frequency):
 def evidence(args):
     expected = args.seconds * args.fps
     streams = {key: probe(path, args.ffprobe) for key, path in (('source', args.source), ('recovered', args.recovered))}
-    markers = {key: marker_sequence(read_markers(path, streams[key], args.ffmpeg), expected)
+    # Only the input may be longer than the requested window. Reject extra recovered frames.
+    markers = {key: marker_sequence(read_markers(path, streams[key], args.ffmpeg,
+                                                 expected if key == 'source' else None), expected)
                for key, path in (('source', args.source), ('recovered', args.recovered))}
     stats = json.loads(Path(str(args.recovered) + '.json').read_text(encoding='utf-8'))
     render, decode = stats['preview_renderer'], stats['preview_decoder']
