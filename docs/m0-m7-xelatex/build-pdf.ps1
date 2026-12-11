@@ -34,6 +34,11 @@ $edition = if ($DesignOnly) { '\designonlytrue' } else { '\designonlyfalse' }
 Set-Content -LiteralPath (Join-Path $labWork 'edition.tex') -Value $edition -Encoding utf8
 
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'main.tex'), (Join-Path $PSScriptRoot 'theory.tex') -Destination $labWork
+$labSource = (New-Item -ItemType Directory -Path (Join-Path $labWork 'source/src') -Force).FullName
+foreach ($name in 'audio_capture.cpp', 'cuda_backend.cu', 'dsp.cpp', 'link.cpp', 'native_preview.cpp',
+                  'observation.cpp', 'signal_panel.cpp', 'simulation.cpp') {
+    Copy-Item -LiteralPath (Join-Path $labRoot "src/$name") -Destination $labSource
+}
 $labFigures = (New-Item -ItemType Directory -Path (Join-Path $labWork 'figures') -Force).FullName
 Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'figures') -File -Filter '*.pdf' |
     Copy-Item -Destination $labFigures

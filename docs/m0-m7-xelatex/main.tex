@@ -73,6 +73,15 @@
   \draw[->,accent,line width=1.1pt,preaction={draw,white,line width=2.1pt}]
     (#1,#2) -- (#3,#4);%
 }
+\newcommand{\walksource}[3]{%
+  \par\smallskip\noindent\begin{minipage}{\linewidth}
+  {\small\color{accent}\srcloc{#1}{#2}}\par
+  \VerbatimInput[firstline=#2,lastline=#3,firstnumber=#2,numbers=left,
+    numbersep=6pt,xleftmargin=20pt,fontsize=\footnotesize,baselinestretch=.98,
+    breaklines=true,breakanywhere=true,breaksymbolleft={},breaksymbolright={},
+    listparameters=\setlength{\topsep}{2pt}\setlength{\partopsep}{0pt}]{source/#1}%
+  \end{minipage}\par
+}
 \newcommand{\codefile}[5]{%
   \clearpage\hypertarget{src:#1}{}\section*{#2}%
   \addcontentsline{toc}{section}{\texorpdfstring{\protect\nolinkurl{#1}}{\detokenize{#1}}}%
@@ -113,9 +122,9 @@
   \vspace{20mm}
   \textcolor{rulegray}{\rule{\linewidth}{1pt}}\par
   \vspace{5mm}
-  {\large 从比特和波形开始，读懂真实文件和音视频链路\par}
+  {\large 从比特和样点开始，沿源代码读懂通信与媒体链路\par}
   \vspace{3mm}
-  用本机仿真波形、仪器截图和实测计数解释设计选择。\par
+  在 M0–M7 的真实函数中对照数字信号处理（DSP）与通信原理，再用运行数据核对。\par
   \vspace{2mm}
   软件版本 1.3.1。\ifdesignonly\space 设计正文，适合复习及答辩。\else\space 完整参考本附带逐行源码与注释。\fi\par
   \vfill

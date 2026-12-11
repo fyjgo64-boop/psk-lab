@@ -2,7 +2,7 @@
 
 Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可运行。默认用 8 kHz 采样、5 ms 码元、1 kHz 载波和 128 阶频率采样 FIR，以 200 bit/s BPSK 收发示例 `3199` 的 16 位 BCD。默认输出目录为可执行文件旁的 `results`。当前源码版本为 1.3.1，按 M0–M7 验收。 [项目实施指导书](docs/项目实施指导书.md)
 
-复习时可从 [M0–M7 程序设计与通信原理讲义](docs/PSK_Lab_M0-M7_程序设计与通信原理.pdf) 的实测波形和业务案例入手。需要对照源码时可打开 [完整参考本与注释附录](docs/PSK_Lab_M0-M7_带注释源码与通信原理.pdf) 或 [代码导航](docs/M0-M7代码讲解.md)。 [TeX 工程](docs/m0-m7-xelatex/README.md)
+复习时可在 [M0–M7 程序设计与通信原理讲义](docs/PSK_Lab_M0-M7_程序设计与通信原理.pdf) 沿真实源码读采样、FIR、同步、FFT、均衡和音视频重采样，再用图中的运行数据复算。 [完整参考本与注释附录](docs/PSK_Lab_M0-M7_带注释源码与通信原理.pdf) · [代码导航](docs/M0-M7代码讲解.md) · [TeX 工程](docs/m0-m7-xelatex/README.md)
 
 ## 使用
 

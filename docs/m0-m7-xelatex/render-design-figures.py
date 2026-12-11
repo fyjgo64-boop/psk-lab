@@ -10,7 +10,7 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent
 ROOT = PROJECT.parents[1]
-RUNS = ROOT / ".local/m0-m7-design"
+RUNS = ROOT / ".local/m0-m7-dsp"
 CACHE = RUNS / "matplotlib"
 CACHE.mkdir(parents=True, exist_ok=True)
 os.environ["MPLCONFIGDIR"] = str(CACHE)
@@ -76,6 +76,40 @@ def fir_figure(series, destination):
             axis.legend(loc="center right", frameon=False)
         axes_style(axis)
     save(figure, destination, "fir-response.pdf")
+
+
+def convolution_figure(series, destination):
+    base = series["time", "s"]
+    t = numbers(base, "x")
+    samples = numbers(base, "i")
+    taps = numbers(series["impulse", "LPF"], "i")
+    output = numbers(series["time", "b"], "i")
+    n = 84
+    delay = (len(taps) - 1) // 2
+    tap = np.arange(len(taps))
+    source = samples[n + delay - tap]
+    product = taps * source
+    if not np.isclose(product.sum(), output[n], rtol=0, atol=2e-8):
+        raise ValueError("The exported aligned FIR sample does not match its tap products")
+    figure, (time, terms) = plt.subplots(1, 2, figsize=(8.35, 3.25), layout="constrained")
+    time.step(t, samples, where="post", color=GRAY, lw=1.25, label="输入 s[n]")
+    time.plot(t, output, color=GREEN, lw=1.65, label="输出 b[n]")
+    time.scatter(t[n], output[n], color=ORANGE, s=24, zorder=6)
+    time.annotate(f"b[84] = {output[n]:.4f}", (t[n], output[n]), (11.9, .12),
+                  arrowprops={"arrowstyle": "->", "color": GRAY})
+    time.set(xlim=(5.5, 16.5), ylim=(-1.34, 1.34), xlabel="时间 / ms", ylabel="I 幅度")
+    time.set_title("(a) alignedFir()   台阶到平滑过渡", loc="left")
+    time.legend(frameon=False, loc="lower right", fontsize=8.6)
+    for bit, color, label in [(1, BLUE, "取到 +1"), (-1, ORANGE, "取到 -1")]:
+        keep = source == bit
+        terms.vlines(tap[keep], 0, product[keep], color=color, label=label)
+    terms.axvline(n + delay - 80 + .5, color=GRAY, ls=":", lw=1)
+    terms.set(xlabel="抽头索引 m", ylabel="乘积 h[m] · s[148-m]")
+    terms.set_title("(b) convolve()   129 项求和", loc="left")
+    terms.legend(frameon=False, loc="lower left", fontsize=8.6)
+    for axis in (time, terms):
+        axes_style(axis)
+    save(figure, destination, "fir-convolution-read.pdf")
 
 
 def sample_trace(series, axis, node, color, label, xlim=None, step=False):
@@ -185,6 +219,35 @@ def spectra_figure(series, destination):
     save(figure, destination, "dsb-views.pdf")
 
 
+def sampling_figure(data, destination):
+    rows = [row for row in read_csv(data / "nyquist.csv") if row["order"] == "128"]
+    figure, (basis, result) = plt.subplots(1, 2, figsize=(8.35, 3.30), layout="constrained")
+    time = np.linspace(0, 1.5, 481)
+    fine = np.arange(13) / 8
+    critical = np.arange(4) / 2
+    basis.plot(time, np.sin(2 * np.pi * time), color=GRAY, label="1 kHz 正弦基函数")
+    basis.scatter(fine, np.sin(2 * np.pi * fine), color=BLUE, s=18, label="8 kHz 取样", zorder=3)
+    basis.scatter(critical, np.zeros(critical.size), facecolors="white", edgecolors=ORANGE,
+                  s=34, label="2 kHz 取样全为零", zorder=4)
+    basis.set(xlabel="时间 / ms", ylabel="正交基函数幅度", ylim=(-1.26, 1.29))
+    basis.set_title("(a) mix()   1 kHz 正交基函数取样", loc="left")
+    basis.legend(frameon=False, loc="lower left", fontsize=8.4)
+    for rate, color, marker in [(8000, BLUE, "o"), (2000, ORANGE, "s")]:
+        samples = [row for row in rows if int(row["sample_rate_hz"]) == rate]
+        result.semilogy(numbers(samples, "phase_deg"), numbers(samples, "receiver_rms"), color=color,
+                        marker=marker, lw=1.4, label=f"{rate // 1000} kHz")
+    result.set(xticks=[0, 45, 90], xlabel="BPSK 信道初相 / 度", ylabel="接收 I 的 RMS")
+    result.set_yticks([1, 1e-3, 1e-7, 1e-11, 1e-15], ["1", "1e-3", "1e-7", "1e-11", "1e-15"])
+    result.minorticks_off()
+    result.set_title("(b) 128 阶实际相位试验", loc="left")
+    result.annotate("浮点残差", (90, float(rows[-1]["receiver_rms"])), (50, 2e-10),
+                    arrowprops={"arrowstyle": "->", "color": GRAY})
+    result.legend(frameon=False, loc="lower left", ncol=2, fontsize=8.6)
+    for axis in (basis, result):
+        axes_style(axis)
+    save(figure, destination, "carrier-sampling-read.pdf")
+
+
 def receiver_figure(data, destination):
     sync = [row for row in read_csv(data / "sync.csv") if row["modulation"] == "4"]
     ber = read_csv(data / "ber.csv")
@@ -220,6 +283,47 @@ def receiver_figure(data, destination):
     save(figure, destination, "sync-and-ber.pdf")
 
 
+def signal_samples(snapshot, node):
+    signal = next(signal for signal in snapshot["signals"] if signal["node"] == node)
+    values = np.array(signal["iq"])
+    return signal["first_sample"], values[:, 0] + 1j * values[:, 1]
+
+
+def single_carrier_figure(snapshot, destination):
+    if snapshot["mode"] != "single-carrier" or not snapshot["frame_valid"]:
+        raise ValueError("The plot requires a successfully received single-carrier frame")
+    channel_start, channel = signal_samples(snapshot, "channel")
+    matched_start, matched = signal_samples(snapshot, "rx-matched")
+    sps = snapshot["samples_per_symbol"]
+    decisions = [int(point["sample_index"]) for point in snapshot["decisions"][:32]]
+    first = decisions[0]
+    window = np.arange(first - 3, first + 16)
+    figure, (time, eye) = plt.subplots(1, 2, figsize=(8.35, 3.28), layout="constrained")
+    time.plot(window, channel.real[window - channel_start], ".-", color=GRAY, lw=1.0,
+              label="信道输出")
+    time.plot(window, matched.real[window - matched_start], ".-", color=GREEN, lw=1.45,
+              label="匹配滤波输出")
+    present = np.array([n for n in decisions if n <= window[-1]])
+    time.scatter(present, matched.real[present - matched_start],
+                 facecolors="white", edgecolors=ORANGE, s=26, zorder=6, label="实际判决位置")
+    time.set(xlabel="帧内样点索引", ylabel="I 幅度")
+    time.set_title("(a) singleCarrier()   抽取偶数样点", loc="left")
+    time.legend(frameon=False, loc="upper right", fontsize=8)
+    time.set_ylim(min(channel.real[window - channel_start].min(), matched.real[window - matched_start].min()) - .18,
+                  max(channel.real[window - channel_start].max(), matched.real[window - matched_start].max()) + .65)
+    interval = np.arange(-sps, sps + 1)
+    for n in decisions:
+        eye.plot(interval / sps, matched.real[n + interval - matched_start],
+                 ".-", color=GREEN, lw=1, alpha=.28)
+    eye.axvline(0, color=ORANGE, ls="--", lw=1, label="判决时刻")
+    eye.set(xlabel="相对判决时刻 / 码元周期", ylabel="匹配滤波后的 I 幅度", xticks=[-1, -.5, 0, .5, 1])
+    eye.set_title("(b) eyeChart()   以判决点对齐的眼图", loc="left")
+    eye.legend(frameon=False, loc="upper right", fontsize=8.6)
+    for axis in (time, eye):
+        axes_style(axis)
+    save(figure, destination, "rrc-eye-read.pdf")
+
+
 def ofdm_figure(snapshot, destination):
     if snapshot["mode"] != "fixed-ofdm" or not snapshot["frame_valid"]:
         raise ValueError("The plot requires a successfully received fixed-OFDM frame")
@@ -245,6 +349,66 @@ def ofdm_figure(snapshot, destination):
     save(figure, destination, "ofdm-equalization.pdf")
 
 
+def ofdm_block_figure(snapshot, destination):
+    _, tx = signal_samples(snapshot, "tx")
+    rx_start, rx = signal_samples(snapshot, "rx-fft-input")
+    prefix = snapshot["cyclic_prefix_samples"]
+    size = snapshot["fft_size"]
+    used_tones = len(snapshot["data_tones"]) + 4
+    if rx_start != prefix or len(rx) != size or not np.array_equal(tx[:prefix], tx[size:size + prefix]):
+        raise ValueError("The snapshot does not contain the expected first OFDM symbol")
+    fft = np.fft.fft(rx) * np.sqrt(used_tones) / size
+    block = [point for point in snapshot["decisions"] if point["symbol"] == 0]
+    tones = np.array([point["tone"] for point in block])
+    actual = np.array([complex(*point["fft_before_iq"]) for point in block])
+    if not np.allclose(fft[tones], actual, rtol=0, atol=1e-12):
+        raise ValueError("FFT of the exported block did not match the program's demapper input")
+
+    figure, (time, bins) = plt.subplots(1, 2, figsize=(8.35, 3.40), layout="constrained")
+    time.plot(np.arange(size + prefix), tx[:size + prefix].real, color=BLUE, lw=1.0)
+    time.axvspan(-.5, prefix - .5, color=GREEN, alpha=.2, label="复制的 CP")
+    time.axvspan(size - .5, size + prefix - .5, color=GREEN, alpha=.2, label="原尾部")
+    time.set(xticks=[0, prefix, size, size + prefix], xlabel="首个数据块的样点索引", ylabel="发送 I 幅度")
+    time.set_title("(a) appendSymbol()   复制最后 16 点", loc="left")
+    time.legend(frameon=False, loc="upper center", fontsize=8.5, ncol=2)
+    time.set_ylim(tx[:size + prefix].real.min() - .22, tx[:size + prefix].real.max() + .60)
+    grid = np.arange(-size // 2, size // 2)
+    bins.vlines(grid, 0, np.abs(fft[grid]), color=BLUE, lw=1)
+    bins.scatter(tones, np.abs(actual), facecolors="white", edgecolors=GREEN, s=16, zorder=4,
+                 label="程序导出的数据载波")
+    tone = int(tones[0])
+    bins.scatter([tone], [abs(fft[tone])], color=ORANGE, s=24, zorder=5)
+    bins.annotate(f"k = {tone}", (tone, abs(fft[tone])), (-31, abs(fft[tone]) + .34),
+                  arrowprops={"arrowstyle": "->", "color": GRAY})
+    bins.set(xlabel="带正负号的子载波编号 k", ylabel="均衡前 |Y[k]|", ylim=(0, 1.38 * np.abs(fft).max()))
+    bins.set_title("(b) toFrequency()   去 CP 后的 64 点 FFT", loc="left")
+    bins.legend(frameon=False, loc="upper right", fontsize=8)
+    for axis in (time, bins):
+        axes_style(axis)
+    save(figure, destination, "ofdm-block-read.pdf")
+
+
+def window_figure(series, destination):
+    wave = series["time", "c"]
+    time = numbers(wave, "x")
+    fs = 1000 / (time[1] - time[0])
+    samples = numbers(wave, "i") + 1j * numbers(wave, "q")
+    length = 1 << (len(samples) - 1).bit_length()
+    grid = np.fft.fftfreq(length, 1 / fs)
+    keep = (grid >= 450) & (grid <= 1550)
+    figure, axis = plt.subplots(figsize=(8.35, 3.0), layout="constrained")
+    for weights, color, label in [(np.ones(len(samples)), GRAY, "矩形截帧"),
+                                  (np.hanning(len(samples)), GREEN, "Hann 加窗加幅度补偿")]:
+        amplitude = np.abs(np.fft.fft(samples * weights, length)) / weights.sum()
+        axis.plot(grid[keep], 20 * np.log10(np.maximum(amplitude[keep], 1e-8)), color=color, lw=1.2,
+                  label=label)
+    axis.set(xlabel="频率 / Hz", ylabel="幅度 / dB re 1")
+    axis.set_title("spectrumChart()   同一帧的窗函数与频谱读数", loc="left")
+    axis.legend(frameon=False, loc="lower center", ncol=2, fontsize=9)
+    axes_style(axis)
+    save(figure, destination, "fft-window-read.pdf")
+
+
 def preview_figure(destination):
     evidence = ROOT / "docs/data/course-defense/preview-window-recheck.json"
     runs = json.loads(evidence.read_text(encoding="utf-8"))["runs"]
@@ -268,7 +432,8 @@ def preview_figure(destination):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("measurements", type=Path, help="Actual waveforms.csv, ber.csv, sync.csv, and ofdm.json")
+    cli.add_argument("measurements", type=Path,
+                     help="Directory with waveforms.csv, nyquist.csv, ber.csv, sync.csv, single.json and fixed.json")
     cli.add_argument("--output", type=Path, default=PROJECT / "figures")
     cli.add_argument("--font", type=Path, default=Path("C:/Windows/Fonts/simhei.ttf"))
     args = cli.parse_args()
@@ -283,10 +448,17 @@ def main():
         grouped[row["kind"], row["node"]].append(row)
     args.output.mkdir(parents=True, exist_ok=True)
     fir_figure(grouped, args.output)
+    convolution_figure(grouped, args.output)
     waveform_figure(grouped, args.output)
     spectra_figure(grouped, args.output)
+    sampling_figure(args.measurements, args.output)
     receiver_figure(args.measurements, args.output)
-    ofdm_figure(json.loads((args.measurements / "ofdm.json").read_text(encoding="utf-8-sig")), args.output)
+    single = json.loads((args.measurements / "single.json").read_text(encoding="utf-8-sig"))
+    single_carrier_figure(single, args.output)
+    fixed = json.loads((args.measurements / "fixed.json").read_text(encoding="utf-8-sig"))
+    ofdm_figure(fixed, args.output)
+    ofdm_block_figure(fixed, args.output)
+    window_figure(grouped, args.output)
     preview_figure(args.output)
 
 
