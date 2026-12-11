@@ -512,9 +512,10 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
     QStringList arguments = logArguments(deviceClockCapture, static_cast<bool>(request.controls));
     arguments << QStringLiteral("-init_hw_device") << QStringLiteral("cuda=psk:0");
     if (request.capture) {
+        // stdin carries media bytes only. Never accept a truncated capture as a clean EOF.
+        arguments << QStringLiteral("-nostdin") << QStringLiteral("-xerror");
         if (request.audio) {
-            arguments << QStringLiteral("-nostdin") << QStringLiteral("-xerror")
-                      << QStringLiteral("-probesize") << QStringLiteral("65536") << QStringLiteral("-analyzeduration")
+            arguments << QStringLiteral("-probesize") << QStringLiteral("65536") << QStringLiteral("-analyzeduration")
                       << QStringLiteral("1") << QStringLiteral("-f") << QStringLiteral("matroska")
                       << QStringLiteral("-i") << QStringLiteral("pipe:0");
             if (deviceClockCapture) {
@@ -1561,14 +1562,20 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             encoderFinished = true;
             result.encoderOk = exitedSuccessfully(encoder);
             report.encodeMs = ms(now);
-            if (request.capture && request.audio && result.encoderOk && !captureClosed) {
+            if (request.capture && result.encoderOk && !captureClosed) {
                 result.encoderOk = false;
                 report.message = QStringLiteral("采集结束前编码器提前退出。\n%1").arg(txLog.message());
                 break;
             }
         }
         if (encoderFinished && !result.encoderOk) {
-            report.message = QStringLiteral("NVENC 编码失败\n%1").arg(txLog.message());
+            const auto diagnostic = txLog.message();
+            if (request.liveInput && diagnostic.contains(QStringLiteral("403 Forbidden"), Qt::CaseInsensitive))
+                report.message = QStringLiteral("直播源拒绝访问（HTTP 403），请检查直播间状态和访问权限。");
+            else if (request.liveInput && diagnostic.contains(QStringLiteral("Error opening input"), Qt::CaseInsensitive))
+                report.message = QStringLiteral("无法打开直播源。\n%1").arg(diagnostic);
+            else
+                report.message = QStringLiteral("NVENC 编码失败\n%1").arg(diagnostic);
             break;
         }
         while (static_cast<qsizetype>(pending.size()) < packetSlots && compressed.size() >= packetSize) {
