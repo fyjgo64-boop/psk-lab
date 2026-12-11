@@ -303,11 +303,11 @@ void cudaParity()
 void csvSweep()
 {
     Configuration config;
-    std::cout << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms\n";
+    std::cout << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms,course_window_target\n";
     for (const auto& point : sweep(config, {8000, 6400, 4000, 2000}, {-8, -4, 0, 4, 8, 12, 16}, 8192)) {
         std::cout << point.sampleRate << ',' << point.ebN0Db << ',' << point.bits << ',' << point.errors << ','
                   << point.ber << ',' << point.zeroErrorUpper95 << ',' << point.idealBpsk << ','
-                  << point.milliseconds << '\n';
+                  << point.milliseconds << ',' << config.courseWindowTarget << '\n';
     }
 }
 
