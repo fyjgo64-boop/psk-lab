@@ -622,17 +622,14 @@ QStringList decodeArguments(const StreamRequest& request, bool deviceClockCaptur
         QStringLiteral("-flags"), QStringLiteral("low_delay"), QStringLiteral("-max_delay"), QStringLiteral("0"),
         QStringLiteral("-hwaccel"), QStringLiteral("cuda"), QStringLiteral("-hwaccel_device"), QStringLiteral("psk"),
         QStringLiteral("-hwaccel_output_format"), QStringLiteral("cuda"), QStringLiteral("-blocksize"), QStringLiteral("4096")};
-    QString previewFilter = QStringLiteral("scale_cuda=%1:%2:format=nv12,hwdownload,format=nv12,format=bgra")
-        .arg(previewWidth).arg(previewHeight);
-    if (deviceClockCapture || request.controls) {
-        // Scale inside NVDEC so the first live frame does not wait for a scale_cuda kernel compilation.
-        args << QStringLiteral("-c:v")
-             << (request.media.codec == VideoCodec::av1 ? QStringLiteral("av1_cuvid") : QStringLiteral("hevc_cuvid"))
-             << QStringLiteral("-resize") << QStringLiteral("%1x%2").arg(previewWidth).arg(previewHeight);
-        previewFilter = QStringLiteral("hwdownload,format=nv12,format=bgra");
-    }
+    // Resize in NVDEC. A cold scale_cuda kernel can hold up several seconds of decoded video
+    // and release it faster than the bounded playback queue can present.
+    args << QStringLiteral("-c:v")
+         << (request.media.codec == VideoCodec::av1 ? QStringLiteral("av1_cuvid") : QStringLiteral("hevc_cuvid"))
+         << QStringLiteral("-resize") << QStringLiteral("%1x%2").arg(previewWidth).arg(previewHeight);
     args << QStringLiteral("-f") << QStringLiteral("matroska") << QStringLiteral("-i") << QStringLiteral("pipe:0")
-         << QStringLiteral("-map") << QStringLiteral("0:v:0") << QStringLiteral("-vf") << previewFilter
+         << QStringLiteral("-map") << QStringLiteral("0:v:0") << QStringLiteral("-vf")
+         << QStringLiteral("hwdownload,format=nv12,format=bgra")
          << QStringLiteral("-pix_fmt") << QStringLiteral("bgra") << QStringLiteral("-c:v") << QStringLiteral("rawvideo")
          << QStringLiteral("-threads") << QStringLiteral("1");
     if (request.audio) {
@@ -1792,7 +1789,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     }
     else if (report.decodedFrames) result.previewDecoder = {{"decoder", "FFmpeg / NVIDIA NVDEC"},
         {"preview_width", previewWidth}, {"preview_height", previewHeight}, {"preview_format", "BGRA"},
-        {"scale", deviceClockCapture || request.controls ? "NVDEC mapped-output resize" : "FFmpeg scale_cuda"},
+        {"scale", "NVDEC mapped-output resize"},
         {"host_transfer", "480x270 NV12 hwdownload, CPU BGRA conversion and QImage copy"}};
     if (result.audio.decodedBlocks > 0) result.audio.decodedSha256 = pcmHash.result().toHex();
     report.decodeMs = result.lastFrameMs;

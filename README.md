@@ -14,7 +14,7 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 
 连续收发期间，链路、复基带采样率、SNR、回波和 Hamming 纠错从后续通信帧生效。输入时长按本次收发累计的媒体时间计算。调整编码、码率、分辨率、音轨、源解码或接收预览时，程序保存当前 MKV 并自动接续新片段。视频文件从原片时间轴续传，直播会自动重新接入。导出的测量记录包含各片段的源时间和通信参数变化位置。
 
-基础通带实验可单独查看白噪声和判决重建，导出 CSV 时一并写入 `w`、`r` 节点。在「频谱辨析」视图可导出三种频谱模型及各自的量纲。窗函数带通在默认倍率下以 1000 Hz 为中心，理想边缘为 600 和 1400 Hz。报告采用课程统一 B5 封面，独立波形 PDF 按课件第 10 至 20 页的顺序编排。 [课程设计报告·答辩扩展版](docs/PSK_Lab_课程设计报告_答辩扩展版.docx) [课设波形图](docs/PSK_Lab_课设波形图.pdf)
+基础通带实验可单独查看白噪声和判决重建，导出 CSV 时一并写入 `w`、`r` 节点。在「频谱辨析」视图可导出三种频谱模型及各自的量纲。窗函数带通在默认倍率下以 1000 Hz 为中心，理想边缘为 600 和 1400 Hz。报告采用课程统一 B5 封面，独立波形 PDF 按课件第 10 至 20 页的顺序编排。 [课程设计报告（含预览复测）](docs/PSK_Lab_课程设计报告_预览复测版.docx) [课设波形图](docs/PSK_Lab_课设波形图.pdf)
 
 ### 全局信号分析
 
@@ -67,7 +67,7 @@ ctest --test-dir build/release --output-on-failure
 .\scripts\verify-lab.ps1 -CameraPresets -CameraName 'Integrated Camera' -OutputDir .local/verify-camera-presets
 ```
 
-验证脚本使用 PowerShell 7。`-Sustained` 运行 720p60 五分钟和 4K120 两分钟，并逐项校验 MKV 的编码、尺寸、包数与落盘 SHA-256。`-Offscreen` 使用 Qt 离屏绘制，结果 JSON 的 `qt_platform` 标明环境。原生预览应在可见的 Windows 桌面运行。`-Camera` 先导出 Qt 能见到的设备与格式，再测指定设备。实测数据、验收条件与未通过项见 [节点验收与实验记录](docs/实验报告.md)。理论、波形与扩展现象见 [课程设计报告·答辩扩展版](docs/PSK_Lab_课程设计报告_答辩扩展版.docx)。
+验证脚本使用 PowerShell 7。`-Sustained` 运行 720p60 五分钟和 4K120 两分钟，并逐项校验 MKV 的编码、尺寸、包数与落盘 SHA-256。`-Offscreen` 使用 Qt 离屏绘制，结果 JSON 的 `qt_platform` 标明环境。原生预览应在可见的 Windows 桌面运行。`-Camera` 先导出 Qt 能见到的设备与格式，再测指定设备。实测数据、验收条件与未通过项见 [节点验收与实验记录](docs/实验报告.md)。理论、波形与扩展现象见 [课程设计报告（含预览复测）](docs/PSK_Lab_课程设计报告_预览复测版.docx)。
 
 `-CameraPresets` 对指定设备顺序测试五个档位，每档默认 310 秒。使用固定 QPSK-OFDM 和 GPU 接收预览，记录实际采集尺寸、接收文件尺寸、预览尺寸、帧数及链路完整性。验收后保留测量报告与 FFprobe 结果，清理该轮生成的接收视频。可用 `-CameraName` 指定 USB 摄像头在 Qt 枚举中的设备名。
 
@@ -121,7 +121,7 @@ python .\scripts\verify-camera-pipeline.py --cpu-app build/microphone-capture-cp
 
 ### 全分辨率接收预览
 
-Windows 上的「自动」预览会为本机文件、摄像头和 B 站直播优先使用 GPU 全分辨率。恢复的 HEVC 或 AV1 经 NVDEC 输出完整 NV12 有效画面，D3D11 将原尺寸纹理缩放到当前视口。手动选「省资源（480×270）」可用低分辨率预览做对照。报告的 `preview_decoder` 和 `preview_renderer` 记录尺寸、格式、拷贝方式和提交帧数。
+Windows 上的「自动」预览会为本机文件、摄像头和 B 站直播优先使用 GPU 全分辨率。恢复的 HEVC 或 AV1 经 NVDEC 输出完整 NV12 有效画面，D3D11 将原尺寸纹理缩放到当前视口。「省资源（480×270）」由 NVDEC 直接缩放，再将小帧送到 Qt 绘制。报告的 `preview_decoder` 和 `preview_renderer` 记录尺寸、格式、拷贝方式和提交帧数。 [冷启动窗口复测](docs/实验报告.md#真实录像的可见窗口冷启动复测)
 
 摄像头会优先匹配所选清晰度。编码高度和帧率受实际选用的摄像头格式限制，测量表同时显示采集、编码和接收预览的尺寸。首次出帧前发生摄像头启动错误时，程序会按原采集格式重试一次。
 

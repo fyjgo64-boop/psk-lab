@@ -1,0 +1,298 @@
+{
+  "test": {
+    "source_type": "user screen recording",
+    "source_frame_size": [
+      2560,
+      1394
+    ],
+    "source_fps": 30,
+    "preset": "360p30",
+    "link": "fixed QPSK-OFDM",
+    "sample_rate_msps": 16,
+    "sample_snr_db": 37,
+    "video_target_kbps": 900,
+    "playback_video_queue_capacity_frames": 48,
+    "windows_preview_client_size": [
+      720,
+      405
+    ]
+  },
+  "runs": {
+    "original_offscreen": {
+      "stage": "original",
+      "preview": "economy",
+      "cold_app_cache": null,
+      "source_window_seconds": 6,
+      "qt_platform": "offscreen",
+      "scale": "FFmpeg scale_cuda",
+      "codec": "hevc",
+      "recovered_frame_size": [
+        640,
+        348
+      ],
+      "encoded_frames": 180,
+      "decoded_frames": 180,
+      "independently_decoded_frames": 180,
+      "independent_video_packets": 180,
+      "presented_frames": 116,
+      "presentation_measurement": "qt-paint",
+      "preview_queue_drops": 64,
+      "communication_crc_rejections": 0,
+      "sha256_verified_against_recovered_file": true,
+      "first_encoded_bytes_ms": 821.4414,
+      "first_decoded_ms": 4901.1725,
+      "last_decoded_ms": 6819.9126,
+      "packet_p95_ms": 1102,
+      "presentation_fps": 60.45786475859543
+    },
+    "old_window_cached": {
+      "stage": "before",
+      "preview": "economy",
+      "cold_app_cache": false,
+      "source_window_seconds": 6,
+      "qt_platform": "windows",
+      "scale": "FFmpeg scale_cuda",
+      "codec": "hevc",
+      "recovered_frame_size": [
+        640,
+        348
+      ],
+      "encoded_frames": 180,
+      "decoded_frames": 180,
+      "independently_decoded_frames": 180,
+      "independent_video_packets": 180,
+      "presented_frames": 180,
+      "presentation_measurement": "qt-paint",
+      "preview_queue_drops": 0,
+      "communication_crc_rejections": 0,
+      "sha256_verified_against_recovered_file": true,
+      "first_encoded_bytes_ms": 303.1946,
+      "first_decoded_ms": 373.7309,
+      "last_decoded_ms": 6315.7375,
+      "packet_p95_ms": 30,
+      "presentation_fps": 30.008539189676902,
+      "windows_visible_samples": 1194,
+      "missing_paint_index_ranges_zero_based": []
+    },
+    "old_window_cold": {
+      "stage": "before",
+      "preview": "economy",
+      "cold_app_cache": true,
+      "source_window_seconds": 6,
+      "qt_platform": "windows",
+      "scale": "FFmpeg scale_cuda",
+      "codec": "hevc",
+      "recovered_frame_size": [
+        640,
+        348
+      ],
+      "encoded_frames": 180,
+      "decoded_frames": 180,
+      "independently_decoded_frames": 180,
+      "independent_video_packets": 180,
+      "presented_frames": 111,
+      "presentation_measurement": "qt-paint",
+      "preview_queue_drops": 69,
+      "communication_crc_rejections": 0,
+      "sha256_verified_against_recovered_file": true,
+      "first_encoded_bytes_ms": 289.5583,
+      "first_decoded_ms": 4173.0273,
+      "last_decoded_ms": 6294.8865,
+      "packet_p95_ms": 901,
+      "presentation_fps": 30.01750266002829,
+      "windows_visible_samples": 1467,
+      "missing_paint_index_ranges_zero_based": [
+        [
+          1,
+          13
+        ],
+        [
+          15,
+          69
+        ],
+        [
+          74,
+          74
+        ]
+      ]
+    },
+    "old_offscreen_cold": {
+      "stage": "before",
+      "preview": "economy",
+      "cold_app_cache": true,
+      "source_window_seconds": 6,
+      "qt_platform": "offscreen",
+      "scale": "FFmpeg scale_cuda",
+      "codec": "hevc",
+      "recovered_frame_size": [
+        640,
+        348
+      ],
+      "encoded_frames": 180,
+      "decoded_frames": 180,
+      "independently_decoded_frames": 180,
+      "independent_video_packets": 180,
+      "presented_frames": 131,
+      "presentation_measurement": "qt-paint",
+      "preview_queue_drops": 49,
+      "communication_crc_rejections": 0,
+      "sha256_verified_against_recovered_file": true,
+      "first_encoded_bytes_ms": 285.4535,
+      "first_decoded_ms": 4094.8193,
+      "last_decoded_ms": 6302.0912,
+      "packet_p95_ms": 857,
+      "presentation_fps": 58.914350815290774
+    },
+    "fixed_window_cold": {
+      "stage": "fixed",
+      "preview": "economy",
+      "cold_app_cache": true,
+      "source_window_seconds": 6,
+      "qt_platform": "windows",
+      "scale": "NVDEC mapped-output resize",
+      "codec": "hevc",
+      "recovered_frame_size": [
+        640,
+        348
+      ],
+      "encoded_frames": 180,
+      "decoded_frames": 180,
+      "independently_decoded_frames": 180,
+      "independent_video_packets": 180,
+      "presented_frames": 180,
+      "presentation_measurement": "qt-paint",
+      "preview_queue_drops": 0,
+      "communication_crc_rejections": 0,
+      "sha256_verified_against_recovered_file": true,
+      "first_encoded_bytes_ms": 341.4797,
+      "first_decoded_ms": 441.1953,
+      "last_decoded_ms": 6382.4862,
+      "packet_p95_ms": 30,
+      "presentation_fps": 30.005748866801046,
+      "windows_visible_samples": 1241,
+      "missing_paint_index_ranges_zero_based": []
+    },
+    "fixed_offscreen_cold": {
+      "stage": "fixed",
+      "preview": "economy",
+      "cold_app_cache": true,
+      "source_window_seconds": 6,
+      "qt_platform": "offscreen",
+      "scale": "NVDEC mapped-output resize",
+      "codec": "hevc",
+      "recovered_frame_size": [
+        640,
+        348
+      ],
+      "encoded_frames": 180,
+      "decoded_frames": 180,
+      "independently_decoded_frames": 180,
+      "independent_video_packets": 180,
+      "presented_frames": 180,
+      "presentation_measurement": "qt-paint",
+      "preview_queue_drops": 0,
+      "communication_crc_rejections": 0,
+      "sha256_verified_against_recovered_file": true,
+      "first_encoded_bytes_ms": 275.142,
+      "first_decoded_ms": 374.2397,
+      "last_decoded_ms": 6301.8452,
+      "packet_p95_ms": 29,
+      "presentation_fps": 30.165604958146908
+    },
+    "fixed_native_window": {
+      "stage": "fixed",
+      "preview": "native",
+      "cold_app_cache": true,
+      "source_window_seconds": 6,
+      "qt_platform": "windows",
+      "scale": null,
+      "codec": "hevc",
+      "recovered_frame_size": [
+        640,
+        348
+      ],
+      "encoded_frames": 180,
+      "decoded_frames": 180,
+      "independently_decoded_frames": 180,
+      "independent_video_packets": 180,
+      "presented_frames": 180,
+      "presentation_measurement": "application-gpu-submit",
+      "preview_queue_drops": 0,
+      "communication_crc_rejections": 0,
+      "sha256_verified_against_recovered_file": true,
+      "first_encoded_bytes_ms": 295.4635,
+      "first_decoded_ms": 408.8282,
+      "last_decoded_ms": 6348.7,
+      "packet_p95_ms": 32,
+      "presentation_fps": 29.99941962016679,
+      "windows_visible_samples": 1239,
+      "ordered_decode_and_submit_indices": [
+        0,
+        179
+      ],
+      "dxgi_accepted_presents": 180
+    },
+    "fixed_av1_window_cold": {
+      "stage": "fixed",
+      "preview": "economy",
+      "cold_app_cache": true,
+      "source_window_seconds": 6,
+      "qt_platform": "windows",
+      "scale": "NVDEC mapped-output resize",
+      "codec": "av1",
+      "recovered_frame_size": [
+        640,
+        348
+      ],
+      "encoded_frames": 180,
+      "decoded_frames": 180,
+      "independently_decoded_frames": 180,
+      "independent_video_packets": 180,
+      "presented_frames": 180,
+      "presentation_measurement": "qt-paint",
+      "preview_queue_drops": 0,
+      "communication_crc_rejections": 0,
+      "sha256_verified_against_recovered_file": true,
+      "first_encoded_bytes_ms": 289.9428,
+      "first_decoded_ms": 350.4211,
+      "last_decoded_ms": 6297.1071,
+      "packet_p95_ms": 49,
+      "presentation_fps": 30.00274231769307,
+      "windows_visible_samples": 1195,
+      "missing_paint_index_ranges_zero_based": []
+    },
+    "fixed_window_longer": {
+      "stage": "fixed",
+      "preview": "economy",
+      "cold_app_cache": false,
+      "source_window_seconds": 30,
+      "qt_platform": "windows",
+      "scale": "NVDEC mapped-output resize",
+      "codec": "hevc",
+      "recovered_frame_size": [
+        640,
+        348
+      ],
+      "encoded_frames": 900,
+      "decoded_frames": 900,
+      "independently_decoded_frames": 900,
+      "independent_video_packets": 900,
+      "presented_frames": 900,
+      "presentation_measurement": "qt-paint",
+      "preview_queue_drops": 0,
+      "communication_crc_rejections": 0,
+      "sha256_verified_against_recovered_file": true,
+      "first_encoded_bytes_ms": 278.6697,
+      "first_decoded_ms": 389.9304,
+      "last_decoded_ms": 30326.1356,
+      "packet_p95_ms": 30,
+      "presentation_fps": 30.000782256214535,
+      "windows_visible_samples": 5538,
+      "missing_paint_index_ranges_zero_based": []
+    }
+  },
+  "receiver_cuda_cache_bytes_after_run": {
+    "old_cold_application": 4962499,
+    "fixed_cold_application": 0
+  }
+}
