@@ -1,0 +1,82 @@
+# 模块|源码路径|清单标题|源码职责
+M0|CMakeLists.txt|CMake 目标与测试|核心库、Qt 程序和独立检查程序共用同一份算法实现，CUDA、Qt 扩展和 Windows 检查按构建选项接入。
+M0|build.ps1|本机构建|建立 D 盘工具链路径，初始化 MSVC x64、Qt 和 Ninja，编译、测试并按选项部署或打包。
+M0|src/main.cpp|进程入口与实验参数|界面和命令行读取各自的参数，随后调用通带仿真、文件传输或连续流引擎。此处还接入测试用例与仪器导出。
+M1|include/psklab/dsp.hpp|DSP 类型和接口|在统一的双精度复样点表示上定义 FIR、混频、噪声、FFT 和频谱接口，并选择计算后端。
+M1|src/dsp.cpp|FIR、卷积和频率变换|把滤波指标转换为实系数 FIR，实现线性卷积、有限记录对齐、频谱测量和 CPU／CUDA 分派。
+M1|src/noise.hpp|可复现高斯噪声|以种子和全局样点索引生成一对标准正态样点，同一输入跨线程和跨 CUDA 分块可复算。
+M2|include/psklab/simulation.hpp|基础通带仿真数据|保存单次试验的参数、七个信号节点、接收判决和同步结果，并声明批量 BER 与三种频谱模型的接口。
+M2|src/simulation.cpp|通带 BPSK 与专业 PSK 接收|在同一条通带链上构造发送基带、实载波、信道、相干接收和比特判决。前导捕获与跟踪由 M3 正文展开。
+M2|scripts/render-course-waveforms.py|课程波形图生成|把实际导出的信号节点、滤波器与判决数据排成课堂波形和频谱图。
+M3|src/experiments.cpp|BER 扫描与三维切片|调用核心扫描并绘制多采样率 BER、理想参考及零误码上限。自动内嵌的三维图使用同一批数据。
+M3|src/check.cpp|核心可复现实验|同一检查程序可复验 FIR、无噪收发、频谱模型、同步、BER、CUDA 对照和分帧链路。
+M4|src/cuda_backend.hpp|CUDA 后端接口|让 CPU 调用端以相同的复向量和接口进入设备实现，各操作的设备作用域与主机缓冲为实现细节。
+M4|src/cuda_backend.cu|CUDA 算子、分块和设备缓冲|实现卷积、混频、噪声、错位归约和 cuFFT，管理设备、固定页内存和重叠区。
+M4|include/psklab/resources.hpp|资源测量约定|定义可用于性能报告的工作集、峰值和进程 CPU 时间口径。
+M4|src/resources.cpp|本机资源取样|读取 Windows 进程内存与 CPU 时间，供 DSP 基准和连续业务资源报告使用。
+M5|src/media.hpp|离线业务输入和结果|描述原样发送和转码发送使用的请求、通信统计、校验和回调接口。
+M5|src/media.cpp|离线文件端到端传输|按模式直接读取或先 NVENC 转码，分帧经过真实复基带链路，按 CRC、完整长度和整文件哈希提交恢复文件。
+M5|src/transfer_page.cpp|文件发送与接收预览|读取控件参数并异步发送，校验后按文件类型进入图片、文本、PDF 或媒体预览。
+M5|src/pdf_preview.hpp|接收 PDF 视图接口|封装后台页渲染进程、可用页序与图像状态。
+M5|src/pdf_preview.cpp|接收 PDF 页面调度|用后台进程渲染接收文件的具体页面，在 UI 中翻页和缩放。
+M5|src/pdf_render.cpp|Windows PDF 页面渲染|将单页 Windows.Data.Pdf 渲染结果输出给文件接收页，返回页数及图像数据。
+M5|src/stream.hpp|连续业务状态、缓冲与指标|定义本机采集、编码请求、音轨参数、时钟与各阶段统计，区分帧、包、PCM 采样帧的计量。
+M5|src/stream.cpp|连续压缩、分帧、交付与音视频解码|从文件、实时流或本机采集构造有时间戳的流，让压缩字节通过真实链路，按序交付、解码、校验并管理缓冲。
+M5|src/av_container.hpp|带时间戳的媒体容器接口|声明原始音视频块的编码和增量解析回调，定义播放 PCM 格式约定。
+M5|src/av_container.cpp|Matroska 时间戳打包与增量解析|在原始视频与 PCM 上传中保留 PTS，接收侧解析完整块、轨道和配置数据。
+M5|src/audio_capture.hpp|采集 PCM 数据入口|记录设备格式和读出统计，将监测、帧边界和写入接口交给音频采集器。
+M5|src/audio_capture.cpp|麦克风字节对齐及溢出计量|把任意长度的设备读取拼成完整 PCM 采样帧，对时并向采集队列上报欠缺和错误。
+M5|src/camera_capture.hpp|本机视频及音频设备连接|将 Qt 摄像、画面汇聚对象与可选麦克风关联到连续接收任务。
+M5|src/camera_capture.cpp|相机格式协商及采集生命周期|按分辨率、实际设备帧率与时钟要求选格式和限档，管理启动重试与设备采集。
+M5|src/bilibili_live.hpp|直播间解析接口|描述房间和实际可读视频流的返回值，保留可取消请求与本地回归入口。
+M5|src/bilibili_live.cpp|直播房间地址到媒体流|解析候选直播房间和可读的 CDN 流地址，连续引擎读取并重新编码媒体。
+M5|src/av_playback.hpp|接收音频时钟与呈现接口|声明 PCM 回填、预缓冲、软件时钟及音视频误差统计。
+M5|src/av_playback.cpp|PCM 播放时钟和视频调度|用已消费 PCM 采样帧推进时基，对视频 PTS 做调度，同时报告欠载、队列和播放哈希。
+M5|src/live_page.hpp|连续业务界面与播放队列|描述片段设置、原片对照、显示路径、有界视频队列以及 PCM 队列的各自状态。
+M5|src/live_page.cpp|连续业务分段与预览调度|把界面请求转为连续引擎工作，应用运行中参数、自动接续和接收侧调度。
+M5|src/video_compare.hpp|原片与接收片对照接口|声明统一时间轴、恢复片偏移和接收文件索引副本的管理。
+M5|src/video_compare.cpp|同步播放与拖动|让接收片跟随原片时钟，定位时保留原始源时间与接收片的偏移关系。
+M5|src/video_quality.hpp|视频画质统计接口|约定 PSNR、SSIM 与纳入比较的帧数和时间范围。
+M5|src/video_quality.cpp|同尺寸同节拍的 PSNR 和 SSIM|用 FFprobe 读恢复轨规格，重采样参考画面并在重叠时间区间评估失真。
+M5|scripts/manual_voice.cpp|真实麦克风语音实验|独立捕获真实 PCM，编码 Opus 后经业务链路交付，解码后核对音质与播放时序。
+M5|scripts/audio_effects.hpp|Windows 音频效果查询接口|声明设备输入的处理状态取证接口。
+M5|scripts/audio_effects.cpp|Windows 音频效果取证|查询并记录系统音频效果与捕获设备属性，作为真人语音测试条件的一部分。
+M5|src/capture_cadence_fixture.hpp|变帧率合成视频时序|给测试生成可重复的非均匀帧时间和尾部边界，供独立验证辨别主动限帧与设备节拍。
+M5|src/av_timing_check.cpp|双轨时间戳回归|在合成音视频及不同到达节奏下核对采集和播放时间基准。
+M5|src/microphone_capture_fixture.hpp|可控 PCM 设备夹具|声明以样点时钟推进的合成输入设备和测试数据。
+M5|src/microphone_capture_fixture.cpp|音频设备模型和脉冲参考|生成解码后可核验的 PCM，模拟读出、半采样帧与缓冲容量变化。
+M5|src/microphone_capture_check.cpp|麦克风采集边界回归|模拟半帧读取、队列及设备起点差异，验证持续采集完整性。
+M5|scripts/verify-av.ps1|连续双轨复现实验|启动软件或本机实时信号源，生成带时间标记的样本，执行短测、长测和实时用例的独立核验。
+M5|scripts/verify-av.py|双轨指标的独立核验|通过接收文件、解码音轨和时间表交叉核对帧数、音画偏差、连续性和数据哈希。
+M5|scripts/verify-camera-pipeline.py|摄像头双轨流水线回归|用合成设备输入复现不均匀到达、冷启动和长时间运行，对照 CPU 与 CUDA 构建。
+M6|include/psklab/link.hpp|通信帧公共接口|为所有真实业务声明等长分帧、复基带采样率、物理层方式和有效负载交付约定。
+M6|src/link.cpp|分帧纠错、单载波 PSK 与自适应 OFDM|实现真实的复样点发射及接收、FEC 与 CRC。按统一带宽和发射归一公平比较三条链路。
+M7|src/window.hpp|主窗口与发布接口|声明通带、误码、文件与连续业务页面，以及从后台工作到图形观测的状态。
+M7|src/window.cpp|界面调度与通带结果发布|组装四个页面，从控件收集通带参数，异步运行并把实际节点和统计送入绘图与仪器。
+M7|src/plot.hpp|数据坐标、曲线与交互接口|维护原始数据边界、当前视图坐标和网格绘制参数。
+M7|src/plot.cpp|绘图、鼠标与对数读数|将仿真数据映射到屏幕坐标，处理缩放、十字光标和图例。
+M7|include/psklab/observation.hpp|真实链路观测结构|按业务声明节点、判决和子载波观测结构以及限频快照接口。
+M7|src/observation.cpp|信号样点、判决与快照发布|使用有界数据和发布版本管理观测快照，保留实际输入 I/Q 与判决参考用于复核。
+M7|src/signal_panel.hpp|共用信号仪器的控制|声明业务、节点和视图选择器、冻结状态及快照导出功能。
+M7|src/signal_panel.cpp|仪器信号处理与图形数据|从实际样点计算窗函数 FFT、眼图、星座、EVM 和 OFDM 子载波图，支持冻结与导出。
+M7|src/signal_report.hpp|信号 JSON 导出接口|声明快照字段命名、时间标签及导出函数。
+M7|src/signal_report.cpp|可独立复算的仪器 JSON|输出实际逐点复数、调制阶数、均衡前后测量和所显示的图形坐标。
+M7|src/native_preview.hpp|Windows GPU 预览接口|封装 NVDEC 解码帧、D3D11 预览、时间追踪和截图统计接口。
+M7|src/nvdec_api.hpp|动态 NVDEC 结构与调用约定|定义与驱动动态调用匹配的视频解析和解码结构，供原生预览使用。
+M7|src/native_preview.cpp|NVDEC、D3D11 缩放与帧呈现|保留解码帧的全分辨率 GPU 数据，按真实目标绘制，并记录解码、提交及桌面翻转证据。
+M7|src/signal_ui_check.hpp|端到端界面检查入口|列出界面自动化可直接运行的实验和配对验证命令。
+M7|src/signal_ui_check.cpp|通带、文件与连续接收的界面回归|在真实控件路径验证仪器覆盖、PDF／视频预览、联动播放和收发途中参数变化。
+M7|scripts/display_probe.cpp|桌面帧号和物理模式取证|按桌面像素和 DXGI 时序解码编号，可测可见新画面、刷新、帧序和条纹细节。
+M7|scripts/display-evidence.ps1|显示取证编排|配置和启动显示探针，独立保存模式、时序及桌面交付证据。
+M7|scripts/test-display-evidence.ps1|显示取证判据测试|用构造的正常、缺失和异常样本验证桌面测量报表。
+M7|scripts/verify-preview.ps1|全分辨率预览验收|安排双轨、仪器、可见桌面或离屏预览实验，通过应用报告及独立的呈现判据。
+M7|scripts/verify-preview.py|帧号、时序与清晰度的独立校验|用可解码源、接收 MKV、解码／提交轨迹和桌面证据识别掉帧、错误顺序与放大预览。
+M7|scripts/test-preview-evidence.py|独立视频判据测试|用固定样例核对证据脚本对真实缺帧和错误补齐等情况的判定。
+M7|scripts/verify-signal.ps1|仪器覆盖与开关配对|用各业务跑遍仪器视图和短长测，导出相同输入下实际开关结果。
+M7|scripts/verify-signal.py|FFT 与 EVM 独立复算|校核导出的 I/Q、幅度、频率轴和判决误差，防止图表与原始数据脱节。
+M7|scripts/verify-lab.ps1|课程全链路短长测入口|对基础 DSP、文件类型、视频档位、设备和对照工况运行回归。
+M7|scripts/hardware-media.ps1|实机验收任务配置|抽取用于硬件测试的工具、路径和实验通用逻辑，保存独立的输入和报告位置。
+M7|scripts/verify-hardware.ps1|真实设备、双轨和显示补验|编排可见桌面、用户授权设备、实机视频和报告验收，区分通过、失败和等待外部测量。
+M7|scripts/verify-m7.ps1|安装、冷启动与显示时序|从已构建或已安装版本启动复验，检查首跑和复跑及真实帧呈现。
+M7|scripts/install.ps1|D 盘交付安装入口|把发布文件复制到指定本机目标并保留所需的运行依赖。
+M7|scripts/publish-iteration.ps1|验证并推送成功迭代|对清洁 checkout 的确定提交执行基础构建和 CTest，然后正常推送并核对远端引用。

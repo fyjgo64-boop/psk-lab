@@ -1,0 +1,561 @@
+# [文件] 下可按已索引函数、唯一源码片段或原始行号绑定注释。
+
+[CMakeLists.txt]
+>add_library(psk_core => Qt 和检查程序都链接这一核心库，避免用两套逻辑得到仿真与验收结果。
+>if(PSKLAB_CUDA) => 检查编译器并启用 CUDA 语言，加入设备实现、编译宏、runtime 和 cuFFT。
+>find_package(Qt6 6.12 REQUIRED => Widgets、Concurrent 和 Network 是应用所需。可选的图形或多媒体目标决定对应界面和采集能力。
+>include(CTest) => 测试调用实际的核心检查程序和 Qt 入口，图形用例可在离屏平台运行，实体设备由独立实验覆盖。
+
+[build.ps1]
+ConvertTo-ToolchainPath => 中文源目录生成同盘 ASCII 联接。使用前核对联接类型与真实目标，编译器读取同一份工程。
+>vcvars64.bat => 加载 MSVC x64 的环境变量，固定 Qt 的 MSVC 版本，并从可用位置找到 Ninja。
+>DCMAKE_BUILD_TYPE=Release => 构建配置将界面、CUDA 和实际工具链组合交给 CMake，后续使用同一目录运行测试。
+>cmake --install => 部署可执行文件和运行依赖，再为课程交付创建包，测试日志用于说明被构建的实际版本。
+
+[src/main.cpp]
+optionValue => 从键值参数找指定字段。缺省与空值保留给上层选项校验处理。
+applyLinkOptions => 校验 PSK 阶数并切换单载波、固定或自适应物理层，CUDA 与信道条件在同一个 LinkConfig 中生效。
+listCameras => 把本机可用设备和摄像格式写出，给实机测试提供可核对的名称、幅面和帧率。
+fileExperiment => 将命令参数转为 MediaRequest，再走同一个离线传输与校验函数。
+liveExperiment => 组装连续业务请求、实时源或摄像头、预览、监测和复现参数，实际数据进入 streamVideo。
+main => 初始化 Qt 并分派测试和实验命令。交互模式进入 Window，专用用例可直接调用同一业务路径。
+
+[include/psklab/dsp.hpp]
+>using Complex => 样点是双精度 I/Q，实通带样点仍用同一容器保存，虚部可为零。Bits 则按判决位粒度保存。
+>enum class FilterMethod => 四种设计方式共用 Filter 指标，窗口法与频率采样法可以按统一幅度目标比较。
+>Signal convolve => 区分完整线性卷积和去除群时延后与原序列等长的对齐结果，二者都允许选择实现后端。
+
+[src/dsp.cpp]
+requireCpu => CUDA 分支无法提供时检查后端选项，避免在基准报告中默默改用 CPU。
+idealLowPass => 用理想低通的 sinc 脉冲计算指定频率边缘，处理 n=0 的极限与 Nyquist 截断。
+window => 由位置角选 Hann、Hamming 或 Blackman 权重，控制截断后过渡带与旁瓣。
+cudaDevice,resetDevicePeak,devicePeak => 设备名用于配置检查，显存高水位在一次运行开始时重置，结束后读取显式的 DSP 设备缓冲统计。
+targetAmplitude => 按输入频率与通带中心的距离查目标。频率采样取梯形，课程窗目标取理想矩形。
+frequencySamples => 正频率同时给目标幅度和线性相位，负频率取共轭，偶长度的 Nyquist 取 Type II 强制零点。
+designFir => 频率采样路线用 IDFT 取实并对称化。窗口路线先构造理想响应，再乘窗并按有效中心增益归一。
+response => 对实际 taps 在任意角频率直接计算复响应，既检查幅度也检查设计相位。
+dft => 任意长度直接求和，逆向正指数并除以长度。设计网格不受 radix-2 长度约束。
+fft => 检查 2 的幂，CPU 用位逆序和蝶形迭代，CUDA 调单独实现，两个逆变换都按长度归一。
+convolve => 以有限输入和实 taps 求完整复数线性卷积，区间裁剪等价于越界样点补零。
+alignedFir => 先卷积再裁掉线性相位延时。奇数阶子半点时使用相邻值的平均作线性插值。
+interpolate => 区间内按分数索引做线性插值，边缘等效与零延伸连接供采样定时和信道偏移使用。
+spectrum => 根据实数或复数输入组织单边／双边频轴，补零只加密频点，按观测长度和视图约定做幅值换算。
+measureFilter => 在通带、阻带与过渡区提取纹波、抑制和边缘指标，可用于两种 FIR 方法的同口径比较。
+mix => 上变频取包络旋转后的实部，下变频生成两路相干样点并乘 2 恢复基带尺度。
+addNoise => 使用固定种子、全局索引与给定标准差，在实通带加一路或在复基带各加一路。
+countErrors => 统计两个逐位向量的差异，在相同位序下提供 CPU 与 CUDA 对照。
+
+[src/noise.hpp]
+std::uint64_t hash => 由固定整数运算将种子和样点索引展开。函数可以在主机与设备复用。
+gaussian => 把两路均匀数经 Box–Muller 转成标准正态对，索引决定这一样点的噪声，与处理顺序无关。
+
+[include/psklab/simulation.hpp]
+>constexpr int baud => 课堂链路常量明确码元率、载波、四档通带采样率、滤波阶数和可搜索的帧偏移。
+>struct Channel => Eb/N₀、相位、频偏、时钟偏差、回波和衰落在物理模型中分别设置。
+>struct Run => 七节点、实际判决时刻、参考增益、恢复比特与计时共用一次仿真结果。
+>struct PassbandSpectrumStudy => 三个物理模型分别输出有限记录 FFT、同帧周期谱线与随机时均 PSD。
+
+[src/simulation.cpp]
+gray,inverseGray => 正逆 Gray 变换实现码字到相位位置的往返，邻近符号通常只差一位。
+validNumber,validate => 检查参数有限性、支持档位与比特内容，保持课堂样点以及同步搜索范围可定义。
+modulateBits => 按调制阶数组装每符号的码字，最后不足的位补零，接收用原始位数截回。
+correlationScore => 以样点能量和训练长度归一相关，便于跨候选时延看峰值。
+acquire => 每半样点扫描一次到达位置。用已知前导消调制，估计相邻复相位步长，去偏后取最大归一相关。
+measureAcquisition => 用相关门限决定锁定，并按前导有效长度和搜索时移计算捕获时间，保留累积轨迹。
+recover => 在接收低通上插值并去旋转，再判决最近星座。开前导时按残余相位和早晚样点差更新两条环。
+measureDecisions => 估计整体复增益，计算发送参考与接收判决点的 RMS EVM。BPSK 同时取两类间的中心眼开度。
+bitsPerSymbol,pskSymbol,pskDecision => 码元携带位数决定原始比特率。BPSK 用实部正负，MPSK 用 Gray 映射角和最近角度判决。
+encodeBcd,decodeBcd => 每个十进制字符单独编码或恢复四位，前导零随原本字符位置保留。
+randomBits => 用给定种子生成可复现试验位，用于训练、误码、载波恢复和基准。
+simulate => 课堂链路总入口，留存七个实测节点。训练、发射滤波、实上变频、信道、带通、混频、低通和数据判决使用同一轮运行参数。
+>auto& [base, shaped => 七个数组顺序对应 s、b、c、d、e、f、g。附加的独立噪声与判决重建由输出端形成。
+>const double clock = => 按时钟比和采样偏移映射接收索引，随后按实际频偏及初相重建实通带信号。
+>if (channel.noise) => 由发送样点总能量和位数得到离散 Eb，再按 Eb/N₀ 给实高斯噪声标准差。
+>bandpassed = alignedFir => 先带通保留载波侧频带，乘相干本振得到复下变频，再由低通保留判决带。
+channelNoise => 重算同一伪随机源，得到独立噪声节点，方便检验默认模型下 d−c 的实际叠加项。
+reconstructedSymbols => 按真实判决重新映射并展成每码元样点数，画出接收重建 r。
+studyPassbandSpectra => 使用同一个已调帧区分有限记录 DTFT 取样、无限周期级数谱线与随机 BPSK 的时均 PSD。
+sweep => 相同随机位流逐点扫采样率和 Eb/N₀，记录实际错位和零误码二项上限，并输出理想 BPSK 参考。
+
+[scripts/render-course-waveforms.py]
+read_waveforms,values => 解析仿真导出的节点和频域数据，在绘图时按实际节点及轴名拿原始量。
+plot_stage => 将时域、频域及适用的实际判决位置排在同一版面，波形用于说明滤波和相干混频。
+save_spectrum_comparison => 分别制图有限帧、周期谱线与随机 PSD，保留各自单位和解释前提。
+main => 处理输入输出路径，把课设的图形按实验顺序生成 PDF。
+
+[src/experiments.cpp]
+pretty,logBer => 格式化 BER 数据，零观测错误的图点使用单侧上限，并在表中保留真实计数。
+SurfaceWidget => 封装嵌入式三维承载控件，与当前二维误码页共享页面生命周期。
+Window::buildBer => 把每点位数、四采样率和导出选项接到误码实验，生成二维图和可用的内嵌三维区。
+Window::startSweep => 捕获一轮配置与扫点选项后调核心 sweep，避免绘制层改变实际试验数据。
+Window::showSweep => 为每种采样率使用同批 BER 点更新表、曲线、零误码状态和参考线。
+Window::updateBerSurface => 将 Eb/N₀ 扫点和实际采样率作为两个轴，按实验层排列误码对照面。
+Window::exportCsv => 将测量点、误码数、采样率和相关参数原样导出，便于独立画图与复算。
+
+[src/check.cpp]
+require,distance => 用统一断言报告失败，向量对照取最大复误差以捕捉跨块和边界的差异。
+filters => 扫四采样率、各阶与两类滤波器，核对设计复响应、对称、Nyquist 零点、半样点和 FFT 往返。
+baseLink => 检验前导零、无噪多阶 PSK、标准采样率与滤波阶组合，以及频偏、延时、ppm 注入的恢复。
+courseWaveforms => 核对独立白噪声与实际叠加关系，并确保判决重建来自接收符号。
+spectrumModels => 对补零频点、周期线距和随机 PSD 能量作独立判定，再触发 Nyquist 循环附近的退化样本。
+csvCourseWaveforms => 把真实节点、滤波器及判决位置按行导出，用于独立图形文档与核验。
+cudaParity => 取跨 CUDA 瓦片边界的长位流，对照七节点最大差、FFT 和完全相同的接收位。
+csvSweep => 固定试验参数扫描四个采样率，导出每点比特、错误和上限。
+packetLink => 正例跑通三种业务物理层，弱信道正交验证能拒绝 CRC 失败的帧。
+linkObservations => 验证快照记录的是活动信号、判决、调制阶数及频率数据，冻结不采新的快照。
+csvCompare => 同一负载和信道参数下累计虚拟空口样点，按有效数据和统一名义带宽计算吞吐和效率。
+csvBenchmark => 每档同输入预热后测五次，比较墙钟中位数和主机及 CUDA 显式缓冲峰值。
+csvFilters => 输出窗和频率采样的实际滤波器指标便于外部复核。
+csvSync => 在开启／关闭同步、调制及信噪比组合下保留估计量、失锁和实际 BER。
+csvNyquist => 同一 BPSK 码流按四种通带采样率与不同相位验证临界采样退化。
+main => 按参数运行可重现的 CSV 实验，默认执行核心断言并用退出码传回 CTest。
+
+[src/cuda_backend.hpp]
+L1 => 设备 API 使用一致的复向量和位向量。主机代码把 CUDA 资源细节限制在此接口之后。
+
+[src/cuda_backend.cu]
+allocate,resetPeak,peak => 统计当前线程设备缓冲量与峰值，释放时扣除。与媒体进程设备显存取证的范围不同。
+check,checkFft => 把 CUDA runtime 和 cuFFT 的错误转为可读异常，避免继续交付不完整结果。
+Buffer,~Buffer,operator=,data,upload,download => RAII 容器管理设备数组、独占语义与拷贝。类型确定每次搬运的字节计量。
+Plan,~Plan => 管理双精度 cuFFT 句柄并跟踪工作区，资源释放后归还统计。
+PinnedSamples,~PinnedSamples,FirSlot,~FirSlot,collect => FIR 槽持有固定页主机缓冲、设备数据和 CUDA stream。复用前同步并把完成的块放回对应输出位置。
+blocks => 按每块线程数向上取整，尾块范围由每个内核的索引边界保护。
+firKernel => 一线程一输出，按全局输出索引和输入重叠窗口计算卷积合法 taps。
+mixerKernel => 用带块起点的全局样点索引计算本振相位，避免分块之后出现相位断点。
+noiseKernel => 按全局样点索引生成与 CPU 相配的噪声，复链路可写 I/Q 两路。
+errorsKernel => 块内共享内存归约所比较的比特差异，再以原子操作加到总错位计数。
+transformChunks => 用一段可复用设备数组逐块搬运，给混频或噪声算子传当前位置。
+device => 查询可用的设备并返回名称，为业务和一致性验证提供配置证据。
+transform => 登记设备向量与计划，执行 Z2Z 变换，把逆向结果按点数归一。
+convolve => 短任务使用单槽，大任务为每块计算必要的输入重叠区，在双槽间交替搬运、计算和回传。
+>std::array<FirSlot, 2> => 零扩展在有效输入边界完成，块边界额外读取 L−1 个历史输入样点以保持完整线性卷积。
+mix,noise => 通过同一个分块搬运层调用混频或加噪内核，保留原向量在主机的接口形状。
+errors => 分块传两组位，设备计数器累加所有块，最后回传一个错位总数。
+
+[include/psklab/resources.hpp]
+L1 => 工作集和进程 CPU 时间供验证工具读取，是主机进程的统计，不替代 CUDA 缓冲或媒体显存测量。
+
+[src/resources.cpp]
+workingSet => 查询当前及峰值工作集，用于批量 DSP 基准或媒体进程资源报告。
+processCpuMicroseconds => 以本机进程计时换算 CPU 时间，给墙钟吞吐以外的负载口径。
+
+[include/psklab/link.hpp]
+>constexpr std::size_t payloadBytes => 每通信帧固定 1024 字节有效负载上限。短尾部用显式长度恢复，开销仍由原帧种类决定。
+>struct LinkConfig => 实际复基带采样率、采样 SNR、FEC、回波和种子与物理模式独立配置。
+>struct Delivery => 有效负载、CRC 判定、纠错前错位、模拟样点、子载波分配及计算用时分别供业务层读取。
+
+[src/link.cpp]
+appendBits,readBits => 物理映射使用高位先行的比特组，取到末尾不足位可补零，接收按原长度裁回。
+appendWord,readWord => 定义通信头及校验字的字节序，使帧里多字节字段能被一致地复原。
+crc32 => 在实际受保护字节区计算 CRC32，接收端对纠错后的同一区间复算。
+frameBits => 组织 magic、顺序、长度、末帧、填充和 CRC。启用 FEC 时作 Hamming(7,4) 按列编码交织。
+parseFrame => 解交织并由综合定位单错，复原原始帧，再以头部、序号、长度及 CRC 判定是否交付。
+channel => 按每批样点的平均发射功率归一，作用于复衰落、延时回波和复 AWGN，采样 SNR 按统一功率口径设置。
+rootRaisedCosine => 生成有限根升余弦脉冲，特别处理解析式的可去奇点，统一成形和匹配滤波尺度。
+singleCarrier => 发送端先上采样并成形，训练后估计复增益，接收再匹配滤波、补偿和抽样判决。
+toBin,pilot,forTones => 把带正负下标的载波换为 FFT 位置，遍历去掉 DC 的四十条并区分四条导频。
+gray,inverseGray => QAM 沿两个坐标轴用 Gray 标签减少相邻格点错误的比特代价。
+mapSymbol,unmapSymbol => PSK 按相角，方形 QAM 按归一化 I/Q 网格映射与就近判决，QPSK 有等价象限快路径。
+appendSymbol => IFFT 后按有效载波数还原发射尺度，再把尾部十六点复制到 OFDM 符号前。
+toFrequency => 按已知块边界跳过 CP，FFT 取回与发射端对应的子载波尺度。
+chooseWidth => 对估计 SNR 使用阶梯门限，输出逐载波位宽，随质量允许使用较高的 QAM 阶数。
+ofdm => 用训练和空载波噪声估计每个增益与 SNR，分配数据载波并插导频。接收逐块用导频校正再均衡和判决。
+>const double noisePower = => 用空 FFT 位置上的接收能量作噪声估计。同一训练突发为每条载波估计复传递函数。
+>pilotCorrection /= pilotEnergy => 四条导频以训练频响为参考求共同复增益，避免每个块的整体漂移重复混入判决。
+>const std::size_t feedback = => 自适应反馈用每数据载波三位 BPSK 模型计入模拟空口，固定分配则只计训练。
+transmit => 业务入口把帧与特定序号交给信道仿真，实际判决位与发射位比对，再按 CRC、首部和序号提供有效负载。
+
+[src/media.hpp]
+L1 => MediaRequest 把信源方式与链路条件分开，MediaResult 把传输正确性、封装和解码指标分列。
+
+[src/media.cpp]
+fileSignalSource => 按源文件业务类型提供仪器标签，让真实通信帧可按文件、图片、音频或视频回查。
+ffmpeg => 在工作目录启动可取消的媒体过程，从实际日志读编解码帧数、状态和耗时。
+transferFile => 输入校验后原样读取或先用 NVENC 生成 MP4。每个 1024 字节块交给同一链路，只有完整性通过后提交接收文件。
+>QSaveFile output => 借临时输出隔离不完整文件，发送与恢复字节分别累计 SHA-256。
+>if (frame.valid && frame.finalFrame => 交付数据来自实判决后的有效负载。序号和 CRC 由物理层帧解析完成，此处校验末帧并写入。
+writeMediaReport => 记录恢复字节、CRC、错位、耗时与近似空口量，媒体转码验证独立于通信完整性。
+
+[src/transfer_page.cpp]
+playbackTime,action,mediaLabel,measurement => 统一时间文本与数值控件，约束界面单位和参数范围。
+Window::buildMedia => 选择文件类别和物理层，与独立仪器、接收端预览和播放器连接。
+Window::loadReceivedMedia => 从接收文件路径加载图片、PDF、文本或可拖动的视频，保留类型差异在业务层。
+Window::startMedia => 验证请求并从当前控件保存参数快照。后台调用真实 transferFile 以及与之对应的导出。
+Window::showMedia => 汇总完成状态、由 CRC 和 SHA-256 判定的完整性，并据成功结果切换接收预览。
+Window::captureVideo => 用可用摄像格式录制离线源片，得到的实际文件随后走普通发送入口。
+
+[src/pdf_preview.hpp]
+L1 => 页序、图片和后台进程状态共同支撑接收端内嵌 PDF 渲染。
+
+[src/pdf_preview.cpp]
+PdfPreview::PdfPreview,PdfPreview::~PdfPreview => 建立页视图、页码动作和异步后台进程，释放时结束相应的渲染工作。
+PdfPreview::setFile,PdfPreview::loadPage => 切换已接收的 PDF 或请求某一页，清理旧画面并将页序交给后台。
+PdfPreview::resizeEvent,PdfPreview::displayPage => 对已经渲染成功的页面保持宽高比作界面缩放，分页内容来自 PDF 后台。
+
+[src/pdf_render.cpp]
+wmain => Windows PDF API 打开恢复文件并渲染目标页，返回页数和压缩画面给 UI 消费。
+Apartment,~Apartment => 建立与回收 WinRT 线程环境，为系统 PDF 对象的调用提供正确线程作用域。
+
+[src/stream.hpp]
+hasVideo,usesDeviceClock,LiveStreamControls => 判断包是否携带实际画面，区分设备时间与已知文件时基。共享控制对象把新的链路配置用于后续通信帧。
+>struct AudioCaptureInputStats => 麦克风设备读入、帧边界、缓冲区和丢失分别计量，可以与接收侧 PCM 统计对照。
+>struct TimedCaptureFrame => 同一结构承载 QImage、全尺寸 GPU 画面或 PCM，PTS 与媒体时间同步。
+>struct StreamResult => 源采集、编解码、空口、呈现、资源和音轨时序分层计数。由各层的首个差异识别问题位置。
+
+[src/stream.cpp]
+EncoderOutput,~EncoderOutput,enableBackpressure,closeParentWriter,backpressured,available => 读取编码器输出并管理 Windows 有界管道。积压时施加背压，父端关闭接管后的写句柄以便识别流结束。
+read => 编码器读取接口给出压缩字节，进程日志读取接口则消费诊断和时序文本。数据与日志独立计量。
+ProcessInput,~ProcessInput,prepare,closeParentReader,bytesToWrite,write,pump,close,writtenBytes,errorCode,fail,closeWriter => 建立和清理子进程输入，限制待写缓存，通过主动泵送维持读写进展。按写入计数及错误判断传输停滞。
+DeviceMemory,~DeviceMemory,used,utilization => 负责采样设备显存和各媒体引擎负载，独立于 DSP 内核显式设备缓冲。
+message,exitedSuccessfully => 从记录或子进程状态取最终诊断，并区分进程正常退出与业务校验是否成功。
+observe,pressureEstimate,videoBitrateBudget => 用通过校验的满载分组估计净空口速率，同时观察排空墙钟速率。按 80% 和可选音轨预留计算目标视频预算。
+logArguments,addVideoTimestampLog => 为外部媒体过程设置诊断和包时序记录，帮助分开检查编码、解码及输出 PTS。
+encodeArguments => 输入可来自文件、设备原始数据或直播 URL。按输入方式选节拍和时基，构建 NVENC、可选 Opus 与 Matroska 参数。
+decodeArguments => 只读恢复的 MKV。省资源路径在 NVDEC 内置输出缩到 480×270，全尺寸路径可用原生解码器。音轨恢复为 PCM。
+>Resize in NVDEC => 冷启动时将缩放合并到解码器输出，减少后置 scale_cuda 造成的集中交付，保留低负载预览。
+validLiveSource => 检查实时媒体地址能进入受支持的输入路径。
+configure,terminate => 子进程继承明确的工作目录和运行环境，异常与取消时停止并收集状态。
+ms => 把统一纳秒事件时钟换成报告用的毫秒。
+TimestampStats::observe,TimestampStats::json => 分别累计首尾、间隔、重复和倒序，再把统计按同一时间单位写入。
+CaptureFrames::CaptureFrames,CaptureFrames::startDevices,CaptureFrames::arrivalUs => 初始化有界采集状态，开始设备时间基准，用单调到达时间给画面和 PCM 建旁证。
+CaptureFrames::deviceState,CaptureFrames::beginDeviceDrain => 按设备准备、有效时窗或排空状态协调停止，确保尾部视频和 PCM 可按统一窗口比较。
+CaptureFrames::videoTime,CaptureFrames::observeDeviceVideoRate => 使用实际设备 PTS、到达时间和映射时基，统计持续帧率及跳变，区分短突发与持续超档。
+CaptureFrames::submit => 入队前记录原始尺寸及真实时序，按目标节拍限制画面，检测缓存覆盖与起止窗口。
+CaptureFrames::submitAudio => 按 PCM 完整采样帧维持音频时间轴，处理预热、首尾裁剪和有界队列。
+CaptureFrames::take => 按当前业务启用情况从视频和音频队列提出可交付帧，保留各自 PTS。
+CaptureFrames::fail,CaptureFrames::recordAudioInput,CaptureFrames::failAudio => 上报设备采集和具体音频错误，设备读入计量独立于接收播放。
+CaptureFrames::finishDevices,CaptureFrames::seal,CaptureFrames::sealed,CaptureFrames::close,CaptureFrames::stats => 管理停止、封口和剩余队列统计，停止后保留实际设备输入与丢弃信息。
+StreamResult::decodedFps,StreamResult::playbackKeptUp => 从真实的阶段计数与观察时刻导出生效帧率，并按等待和丢帧等指标判断能否持续播放。
+streamSignalSource,streamCanvasSize => 仪器按实际输入业务分类，尺寸函数把视频高度映射到名义编码画幅。
+LiveStreamControls::setLink,LiveStreamControls::link => 通过同步读取修订后的链路设置，已经提交的帧使用原入口快照，后续帧使用新参数。
+StreamRequest::usesHttpLiveInput => 判断输入是否由 HTTP 真实实时供给，从而使用适用的节拍与容器优化。
+streamVideo => 负责业务全链路，编码器字节按序分帧，校验后的有效负载进入接收文件、音视频解码与监测。
+>const auto addPacket = => 序号、最后一帧和链路修订号在提交时固定。线程池计算同一个 psk::transmit，按序等待返回。
+>const auto submitBytes = => 移出实际压缩缓存，同时维护每批字节的入队起点，为帧时延保留来源时间。
+>const bool congested = => 同时检查队列压力与空口能力，编码更新按新片段生效，手动模式保留硬上限。
+>nextAirNs = readyNs => 按上一帧的模拟空口完成时刻和当前入队起点安排串行交付。
+>recvHash.addData => 接收哈希随实际交付负载累积，落盘和解码均读自通过有效性判定的恢复数据。
+streamReport,writeStreamReport => 生成各层机器可读的帧数、校验、延迟、资源、时钟、积压和参数变化位置，便于独立复算。
+
+[src/av_container.hpp]
+complete,buffered => 用解析器剩余字节判断是否消费到完整容器边界，头部、配置与媒体内容由不同回调处理。
+
+[src/av_container.cpp]
+bigEndian,elementSize,element,number => 用 Matroska／EBML 约定编码元素 ID、长度和数值，统一读取端的整数解释。
+readVint => 识别长度前缀及截断的 EBML 项，增量读取时等到完整字段。
+readBlock,readBlockGroup,readChildren => 逐级解析轨道、块时间与内部块数据，按层限定边界。
+readTracks => 从轨道元素取出视频编码标识及配置，供接收侧初始化解码。
+rawAvHeader,rawAvBlock => 为原始视频与 PCM 构造共同容器头和时间块，保存真实 PTS。
+RawAvReader::read => 从接收字节片段中拼成完整 Matroska 元素，交付完整块，等待当前未齐的尾部数据。
+
+[src/audio_capture.hpp]
+L1 => 麦克风输入把设备原始 PCM 读取、采样帧边界与诊断统计集中到采集队列入口。
+
+[src/audio_capture.cpp]
+sampleFormatName,AudioCaptureInput::AudioCaptureInput => 提取设备实际样本类型，保存每采样帧所需字节及诊断来源。
+AudioCaptureInput::setBuffer,AudioCaptureInput::readyRead => 记录真实设备缓冲和周期，分别给通知与读取保留时基。
+AudioCaptureInput::drain => 拼合不完整 PCM 采样帧并结合设备已读样本与实际到达时间写入，保留半帧尾巴到下次读取。
+AudioCaptureInput::overrun,AudioCaptureInput::sourceError,AudioCaptureInput::finish => 将溢出、具体设备错误和收尾残余按不同原因记录，便于从报告区分采集与接收欠载。
+
+[src/camera_capture.hpp]
+L1 => Qt 对象负责两类设备的生命周期。真正进入仿真的是按时间戳交付的画面和采样帧。
+
+[src/camera_capture.cpp]
+formatRank,limitCameraEncoding => 首先匹配设备空间尺寸，再匹配可达帧率。以协商后的实际格式约束编码尺寸和 fps。
+checkCameraFormatChoice => 以设备帧率低于目标和不同尺寸的构造用例验证选择与限档。
+CameraMicrophone,start,stop,finish,drain => 麦克风在设备线程按选定 PCM 格式启动，读取保留设备计时，通过收尾排空保存有效时段。
+cameraInventory => 列出设备和真实支持格式作为实测证据，档位名不能替代设备能力。
+CameraCapture::CameraCapture,CameraCapture::~CameraCapture => 绑定 Qt 采集会话、摄像画面和可选麦克风，维护启动重试与释放。
+CameraCapture::startDevices,CameraCapture::start,CameraCapture::stop => 在权限与设备可用性明确后开始采集，成功启动和具体异常分开记录，停止时封口并保存采集统计。
+
+[src/bilibili_live.hpp]
+L1 => 直播解析交付可读地址和房间标识。输入解析之后的物理层仍是通用业务链路。
+
+[src/bilibili_live.cpp]
+httpAddress,roomAddress,roomNumber => 在受支持地址形式中定位直播房间，不把任意链接内容直接当成视频。
+request,api => 在可取消等待和错误诊断下读重定向或直播接口响应。
+cdnAddress,selectStream => 从候选协议、格式和编码中选择实际可读流地址。输出编码档位由连续流配置另行决定。
+isBilibiliLiveLink,resolveBilibiliLive => 识别房间和短链，解析并提供实际 FFmpeg 源，报告下播或不可读取的情况。
+checkBilibiliLiveResolver => 对本地构造的房间和流选择响应复测解析规则，真实网络播放另外验收。
+
+[src/av_playback.hpp]
+error,failed,elapsedUs => 给调度器提供明确播放失败状态和统一的墙钟微秒计时。
+>class AvPlayback => 音频预缓冲、设备消费与真实 PTS 用同一组状态解释软件同步指标。
+
+[src/av_playback.cpp]
+playbackPrefillMs => 按档位和时钟模式选择起播前最小 PCM 储备，减少短时消费欠载。
+PlaybackStarvation::empty,PlaybackStarvation::refilled => 用欠载起止事件统计次数和最长时段。
+AvPlayback::AvPlayback,AvPlayback::~AvPlayback => 建立与释放软件或真实音频输出时钟、窗口和可选时序记录。
+AvPlayback::prepareOutput,AvPlayback::start => 配置 PCM 输出和音频设备；达到可用储量后确定实际播放原点。
+AvPlayback::processedFrames,AvPlayback::availableFrames => 以已消费的采样帧跟踪播放进展，从输出设备或软件时钟获取可接受的空间与真正播放数。
+AvPlayback::write,AvPlayback::fillAudio => 将解出的 PCM 按实际时间填入设备，统计恢复字节流、补静音、丢弃与源轨的间隔。
+AvPlayback::poll => 先维护音频缓冲，再按音频时钟推导到期视频 PTS 并提交，记录每帧软件绝对音画偏差。
+AvPlayback::record => 汇总播放采样帧数、出现或丢弃的音频、时序百分位和恢复／播放哈希。
+
+[src/live_page.hpp]
+enabled,PlaybackBuffer,nativePreview,presentedFrames,previewFrameSize => 判断节拍是否启用，构造按业务容量的播放队列，提供全尺寸路径状态、呈现计数和原始预览画面尺寸。
+>std::deque<TimedCaptureFrame> frames_ => 视频与 PCM 分队列存放，独立容量和时刻判定，预览丢弃与接收 CRC 各自计数。
+
+[src/live_page.cpp]
+paintClockTicks,liveButton,liveLabel,previewPollIntervalMs => 提供绘制计时与界面控件，预览轮询周期按当前帧率选择。
+PreviewCadence::reset,PreviewCadence::ready,PreviewCadence::painted,PreviewCadence::nextPollMs => 以实际呈现节拍控制何时取帧、画完后的下次目标时刻和唤醒时间。
+PlaybackBuffer::update => 视频与音频分别入队。视频超容量淘汰旧帧并累计，PCM 以完整采样帧和容量诊断。
+PlaybackBuffer::take,PlaybackBuffer::takeAudio,PlaybackBuffer::queueState,PlaybackBuffer::stats,PlaybackBuffer::empty,PlaybackBuffer::dropped => 取到期画面或排出的 PCM，报告队列时窗、积压和丢弃，以调度播放及独立检测。
+StreamDisplay::StreamDisplay,StreamDisplay::display,StreamDisplay::submit,StreamDisplay::markerLightness,StreamDisplay::canSubmit => 初始化显示，按 Qt 图像或 GPU 原生分支提交。计量帧号和标记，提交要考虑当前渲染槽可用性。
+StreamDisplay::startNativeClock,StreamDisplay::stopNativeClock,StreamDisplay::configureNative => 管理可见窗口的 GPU 唤醒与 D3D11 目标配置，接收路径按所选模式启动。
+StreamDisplay::previewError,StreamDisplay::snapshot,StreamDisplay::writeNativeTrace,StreamDisplay::resizeEvent => 提供预览诊断、缩放目标和完整呈现日志，截图作为独立取证。
+StreamDisplay::displayPending,StreamDisplay::reset,StreamDisplay::traceTailReady,StreamDisplay::nextPreviewPollMs => 根据节拍取帧，清理上一段计数，完成以尾部顺序和实际队列状态为准。
+StreamDisplay::writePaintTrace,StreamDisplay::framesPerSecond,StreamDisplay::recordPlayback,StreamDisplay::recordPresented,StreamDisplay::paintEvent => 从真实 Qt 绘制或 GPU 提交记录用时、计数和顺序，并把预览队列丢弃与接收解码分别汇总。
+LivePage::LivePage,LivePage::~LivePage => 把程序的真业务输入、档位、仪器与参数控制接成同一页。UI 生命周期与后台工作、预览和设备绑定。
+LivePage::updateComparisonButton,LivePage::comparisonRecovery,LivePage::openComparison => 对照原片和可用的恢复片，按源偏移定位时间轴，不用预览缓存代替接收文件。
+LivePage::refreshCameras,LivePage::refreshMicrophones => 枚举本机实际设备并更新可选采集源。
+LivePage::suggestedOutput,LivePage::running,LivePage::signalSource => 提供当前接收目标、后台状态及真实业务的快照类型。
+LivePage::requestStop,LivePage::closePreviews => 使收发有序停止并清理预览，当前段仍有机会排空与核验。
+LivePage::PipelineSettings::operator==,LivePage::pipelineSettings,LivePage::linkSettings => 区分触发重建媒体进程的设置与可在下一通信帧应用的链路条件。
+LivePage::segmentOutput,LivePage::start,LivePage::startSegment => 为每段确定唯一输出和源起点，建立真实捕获、媒体、物理层和播放器请求。
+LivePage::queueSettingsChange,LivePage::applySettings,LivePage::updateLink,LivePage::updateDuration,LivePage::restoreSettings => 合并运行中控制更新，媒体参数在片段边界切换，物理层参数带修订号后进入新帧。
+LivePage::poll,LivePage::finish,LivePage::endSession => 拉取实际预览与统计并按停止原因处理分段，自动降码率时排空、保存后以新目标接续。
+LivePage::startQuality,LivePage::runReport,LivePage::exportReport,LivePage::showStats => 对原片／恢复片独立测色和画质，按实际分段存储帧、字节、校验与预览等指标。
+
+[src/video_compare.hpp]
+L1 => 提供共享原片时轴的对照接口，并保存接收片起点以及临时索引请求状态。
+
+[src/video_compare.cpp]
+clockText,makePane => 为两侧媒体使用一致时间轴与展示控件。
+VideoCompare::VideoCompare,VideoCompare::~VideoCompare,VideoCompare::hideEvent => 绑定两路播放器、进度和媒体设备，关闭或隐藏时结束相应预览和索引工作。
+VideoCompare::setOriginal,VideoCompare::clearIndex,VideoCompare::setRecovered => 加载真实原片和恢复媒体，清理临时索引，必要时准备可拖动的重封装副本。
+VideoCompare::updatePosition,VideoCompare::seek,VideoCompare::alignRecovered => 用原片位置减接收段偏移，定位接收片有效范围。原片可按自身长度继续到结尾。
+
+[src/video_quality.hpp]
+L1 => 画质比较按原片时间起点、恢复轨尺寸、帧率与重叠的比较段定义。
+
+[src/video_quality.cpp]
+run => 用可取消外部进程核对媒体元数据与测量日志，避免让终止后的结果冒充有效测量。
+measureQuality => 读取接收轨元数据，将原片时间、大小、帧率及像素格式对齐后在共同时段计算 PSNR 和 SSIM。
+writeQualityReport => 分别保存输出帧数、PSNR、SSIM 及失败原因，使比较结果可追溯。
+
+[scripts/manual_voice.cpp]
+consoleHandle,display => 管理交互式本机实测的输入和报告提示，开始设备捕获前由相应状态驱动。
+pcmFormat,permissionName,requestMicrophone => 选定 48 kHz 的 16 bit PCM，处理真实设备能力和系统权限。
+capture => 按有效采样窗读取设备字节，检查最少采样帧数，并去除不完整 PCM 帧的尾字节。
+opus => 双向运行实际的 PCM 到 Opus/Ogg 编解码。编码用 96 kbit/s、20 ms 帧及低延迟配置。
+modem => 用固定 QPSK-OFDM 把编码字节切块后发送，分别计算实际 CRC、纠错前后的位差、模拟空口与收发 SHA-256。
+dbfs,levels,correlation => 从 PCM 统计有效帧、峰值、有效值、削顶及与原样本的相关，检查解码声音整体质量。
+fixture,describeAudioDevices,selectedRealtek => 提供已知 PCM 和设备清单，实际实测按设备能力和名称解释结果。
+toneSequence,matchAcoustic,playTone => 生成短时异频标记并实际输出。使用滑窗和本振相关在录得 PCM 中找频率序列，提取声学对时线索。
+AcousticWindow,append,readyForTone,complete,warmupFrames,frames => 按真实 PCM 帧数收集预热、前滚和完整有效窗，和跨读取边界时的字节对齐保持一致。
+sampleAcoustic,acousticExperiment => 捕获设备输出与输入的受控音序列，记录实际样点和时间，测试中同时用正负例检验匹配。
+offerPlayback,main => 组织命令模式和可选播放，报告中分离设备、Opus 信源编码、通信和恢复 PCM 的验证。
+
+[scripts/audio_effects.hpp]
+L1 => Windows 音频效果属于设备链的实测配置，与代码中的业务编解码、调制和解调分别报告。
+
+[scripts/audio_effects.cpp]
+errorCode,readEffects => 诊断系统音效接口状态，并记录设备返回的实际处理效果。
+endpoints,realtekAudioEffects => 枚举目标输入／输出和候选 Realtek 端点，便于说明实际采集配置与供复测对照。
+
+[src/capture_cadence_fixture.hpp]
+frameStartUs,shortInterval,arrivalUs,deviceUs => 构造已知而非完全均匀的帧间隔，分别输出设备时间戳和到达时刻，形成时钟映射的参考数据。
+
+[src/av_timing_check.cpp]
+checkCameraCadence,checkSustainedCameraRate => 用已知到达抖动及持续高于目标的帧速组合，核对采集时间戳和主动限帧的边界。
+checkAvTiming => 综合验证双轨原始封装、设备时窗、PCM 连续性和播放时序。
+
+[src/microphone_capture_fixture.hpp]
+isSequential,lostFrames,writeData => 夹具表现为只能顺序读取的采集源，保留可知的丢失帧并禁止当成输出设备写入。
+
+[src/microphone_capture_fixture.cpp]
+storeSample => 按实际音频格式写入可复现参考样本，便于覆盖整型、浮点和逐帧拼接。
+MicrophoneDeviceModel::MicrophoneDeviceModel,MicrophoneDeviceModel::advance => 用设备采样率和受控时间推进可供读取的样本，模拟周期、缓冲和越界。
+MicrophoneDeviceModel::bytesAvailable,MicrophoneDeviceModel::readData,MicrophoneDeviceModel::producedUs => 返回当前可用数据、按请求读取与设备已生产的时刻，为采集延迟和丢失判断提供基准。
+microphoneFixturePulse,microphoneFixtureFormat,createMicrophoneFixture => 生成带可定位标记的音频，指定测试 PCM 格式并建立可复现输入，并行验证采集与接收时序。
+
+[src/microphone_capture_check.cpp]
+replayAudio => 用确定的设备时间和读出分批重放采集，测试不依赖物理麦克风或现场噪声。
+checkPartialFrameAndFifo => 故意将 PCM 帧切在不同读取边界，验证完整采样帧重组及 FIFO 超限报告。
+checkLateCamera,checkMicrophoneCapture => 先验证晚到相机与音频时基，再用统一入口执行采集和缓冲的正反例。
+
+[scripts/verify-av.ps1]
+Start-LoggedProcess,Stop-LoggedProcess => 外部 FFmpeg、应用和取证进程分别记录输出与退出状态，并在完成或失败时清理。
+Wait-UdpReceiver,Wait-HttpPublisher => 等待同机网络源的实际端口／接收器状态，再开始当前实时样本。
+New-SyncSource => 构造同时含闪光和音脉冲的样本，为独立解码后的内容同步提供已知参考。
+Invoke-AvCase => 稳定保存各段源、输出与 PCM 计量，执行容器与独立校验。
+
+[scripts/verify-av.py]
+percentile95,sha256 => 用实际返回样本计算 P95 与文件哈希，和应用内报告比对。
+audio_pulses,marker_pulses => 独立在恢复音频和画面找到脉冲时刻，建立另一条音画偏差证据。
+check,main => 校核实际媒体轨、包和 PCM 帧数、连续性、音画偏差以及完整性，按条件输出通过与失败。
+
+[scripts/verify-camera-pipeline.py]
+write_json,expected_pts => 输出测试证据，并按夹具已知节拍生成可比较的期望时间戳。
+verify_metrics,verify_file,verify_microphone => 分别检查应用计量、独立恢复文件与麦克风采样边界，定位差异的首次阶段。
+run_case,main => 按 CPU／CUDA 和多种相机时序样本运行同一连续栈，记录失败与清理临时视频。
+
+[src/window.hpp]
+waveform => 将七个核心时域节点和两个附加波形映射到共同展示接口，图形可以直接核对实际信号来源。
+>struct Observations => 附加缓存包括各节点频谱、滤波响应、频谱辨析模型和失败信息。
+
+[src/window.cpp]
+label,button,panel,row,number,choice,modulationName,asBits => 统一界面控件、数值范围、调制名称与位显示，保留实际配置数据供运行读取。
+xy,waveform,iqPlot,mark => 把真实测量向量变成图形坐标，按节点选择时轴和 I/Q，视觉资源与数值处理独立。
+Window::Window,Window::buildParameters,Window::buildLab => 连接通带、误码、文件、连续流和共用仪器，参数在界面这一层收集。
+Window::editChannel,Window::configuration,Window::markChanged => 编辑相位、频偏、定时和信道设置，返回下一轮运行配置。已显示图仍有自己对应的旧快照。
+Window::startRun => 读实际参数快照，在工作线程执行 simulate，从实际七节点与附加波形计算图形输入。
+Window::showRun,Window::updateWave,Window::updateSpectrumStudy => 联动节点、时间／频率和三种物理频谱辨析视图，按结果发布到共用仪器。
+Window::updateFilter,Window::updateSync => 显示实际设计 FIR 与接收同步数据，给出目标、样点和估计量的读数。
+Window::hasRun,Window::selectPage,Window::setSignalPanelVisible,Window::setStatus => 管理页面切换及共用仪器状态，按已有结果或活跃业务选择真实快照。
+Window::saveCharts,Window::closeEvent,labStyle => 保存图形，关闭时等待异步任务安全结束并集中管理样式。
+
+[src/plot.hpp]
+visibleDomain,enableRealtimeDrawing,peakPaintMs => 说明当前视口范围、实时绘制状态和涂绘时间高水位。测量向量与显示尺度单独存放。
+
+[src/plot.cpp]
+tickStep,tick,logTick,extent => 用可读步长、线性／对数标签及数据范围生成刻度，保持原始试验单位。
+Plot::Plot,Plot::setPlot,Plot::resetScale,Plot::graphRect => 接收新的数据和观测范围，管理图形区域与默认坐标。
+Plot::toScreen,Plot::toData => 在物理轴和像素间双向变换，使鼠标读数与绘制位置一致。
+Plot::paintEvent => 在坐标系中渲染数据、网格、标注和实际曲线，实时统计使用可控的绘制路径。
+Plot::mouseMoveEvent,Plot::leaveEvent,Plot::wheelEvent,Plot::mouseDoubleClickEvent => 维护十字光标、鼠标位置聚焦缩放与复位，与采样线程独立。
+
+[include/psklab/observation.hpp]
+>enum class SignalSource => 通带、文件、视频、直播及相机快照保留业务标识，避免将某业务的画误认成另一业务。
+>struct ObservedDecision => 存实际抽样坐标、参考、均衡前后复点和判决码字，导出后才可独立复算 EVM。
+>class SignalMonitor => 发布不可变快照，并用激活标志、短周期和版本号控制真实采样。
+
+[src/observation.cpp]
+SignalSnapshot::addSignal => 只复制实际输入范围中的有限样点，同时保留原样点起始位置。
+SignalSnapshot::evm => 用发送参考经参考增益后的误差功率除以参考功率，选择 OFDM 子载波时按子载波重新统计。
+SignalMonitor::setActive,SignalMonitor::clear,SignalMonitor::begin => 开关、清空和限频采样会更新代际与时间门限，阻止陈旧数据覆盖新场景。
+SignalMonitor::publish,SignalMonitor::latest => 在锁保护下保存最新有效的不可变对象。工作线程写入后，UI 可安全持有旧快照。
+SignalMonitor::observeRun => 从课堂任意完成轮次的七个节点、实际判决时刻和参考码字读取，保持现场波形与快照一致。
+
+[src/signal_panel.hpp]
+L1 => 业务、节点、视图、冻结与缩放管理位于共用仪器，不参与改变仿真信号。
+
+[src/signal_panel.cpp]
+waveform,timeChart => 找到真实节点向量，用样点起点和采样率换成时间坐标，分别显示 I/Q。
+spectrumChart => 双边 FFT 前加 Hann 窗，并按窗相干增益换算在该幅度基准下的 dB。
+eyeChart => 沿实际抽样位置截取接收样点叠加，反映定时与判决余量。
+constellationChart => 依据当前业务和视图显示真实均衡前或后的复接收点，并匹配发送参考符号。
+toneChart,decisionEvmChart => 绘制每子载波估计 SNR、实际调制阶数以及按参考归一的误差。
+chartFor,eyeReason => 选业务适用的图形。OFDM 样点含多个子载波，用频域和均衡前后图解释。
+SignalPanel::SignalPanel,SignalPanel::showEvent,SignalPanel::hideEvent,SignalPanel::setFrozen => 连接业务选择、实际采样、显示开关和冻结。隐藏或冻结停止继续采集。
+SignalPanel::refresh,SignalPanel::updateNodes,SignalPanel::redraw => 读取最新快照选择可用节点，重画时保留适用的视图尺度。
+SignalPanel::exportSnapshot => 导出当前实际 I/Q、判决、图形点及测量参数，供独立脚本按相同单位复核。
+
+[src/signal_report.hpp]
+L1 => 声明仪器 JSON 字段和命名接口，导出能回关联到真实业务和采样版本。
+
+[src/signal_report.cpp]
+iq,numeric => 保存复值二维坐标或可选数值，缺失观测保持缺失而非伪造零。
+signalSourceCode,signalSourceName,signalModeName,modulationOrderName,signalNodeCode,signalNodeName => 把业务、物理模式、调制与节点名称关联到真实观测对象，稳定导出名称。
+signalTimestamp,writeSignalSnapshot => 使用捕获的 UTC 时刻和当前实际数据序号，输出逐点样值、均衡与 EVM 及显示坐标。
+
+[src/native_preview.hpp]
+L1 => 原生渲染与解码接口描述全尺寸 GPU 场景、提交状态和截图取证，预览资源生命周期保持在设备侧。
+
+[src/nvdec_api.hpp]
+L1 => 数据结构和函数原型匹配 Windows 驱动公开 ABI。解析参数、解码表面及回调由原生实现使用。
+
+[src/native_preview.cpp]
+qpc,qpcFrequency,check,cudaCheck => 建立共享的高精度计时与错误口径，分别接收 DXGI 和 CUDA 失败。
+DriverLibrary,~DriverLibrary,operator=,function => 管理动态驱动库和函数地址的作用域，并约束设备资源独占。
+>float4 pixelShader => 在 GPU 上全尺寸取样亮度和色度，根据目标像素覆盖与色彩矩阵完成缩放，避免先缩到 480×270。
+compileShader => 编译原生预览使用的顶点／像素着色逻辑，创建 GPU 管线。
+Impl,~Impl => 创建相应原生预览或解码实现，释放设备对象、计时、帧槽和线程间资源。
+visible,init,prepareTarget => 查询可见状态，初始化交换链、GPU 目标和相应视图。在窗口尺寸变化时更新目标。
+beginTiming,pollTimings,drainTimings => 用 GPU 时间查询测量提交和实际执行的差别，异步收集并在结束时排空。
+queueSnapshot,observePresent,draw => 两种证据分别走读回与 DXGI 统计。绘制以解码面为输入，运行全尺寸缩放和 Present。
+NativePreview::NativePreview,NativePreview::~NativePreview,NativePreview::ready,NativePreview::startPolling,NativePreview::stopPolling,NativePreview::canSubmit => 初始化、停止显示轮询与配置，确认目标能接纳新呈现槽。文件末尾的非原生编译分支保持同一接口。
+NativePreview::error,NativePreview::frameSize,NativePreview::markerLightness,NativePreview::submit => 报告错误、输入解码尺寸和标记，提交实际 GPU 画面，应用提交计数与桌面可见性分开。
+NativePreview::report,NativePreview::snapshot,NativePreview::writeTrace => 导出 DXGI 接受、计时与资源信息，读取个别截图和逐帧迹线用于核验。
+protect,sequence,onSequence,onDecode,onDisplay => 解码器回调处理新序列、图像解码和展示顺序，收集错误与原始解码时标。
+unregister,plane,availableSlot => 管理 CUDA 与 D3D11 纹理交接，分配实际尺寸的亮度／色度平面和可用帧槽。
+readLuma,sampleMarkers => 以小范围读回记录内容编号与亮度标记，避免完整帧搬回主机。
+copyPicture => 映射原生解码面，以实际几何取亮度和色度平面，复制到 GPU 目标纹理，后续供缩放与呈现。
+invalidHeader,configureHevc,submit => 检查并提交来自已校验接收容器的真实编码块和参数，处理 HEVC 所需的容器转换及错误。
+NativeVideoDecoder::NativeVideoDecoder,NativeVideoDecoder::~NativeVideoDecoder,NativeVideoDecoder::ready,NativeVideoDecoder::error => 设置具体编码器和访问 GPU 的解码会话，向业务侧报告是否成功或平台是否具备能力。
+NativeVideoDecoder::configuration,NativeVideoDecoder::packet,NativeVideoDecoder::finish => 先提交 codec 配置，再按媒体时序提供压缩包，流尾排空尚未交付画面。
+NativeVideoDecoder::writeTrace,NativeVideoDecoder::report => 提供原始解码时间、分辨率、帧序与 GPU 读回取证数据。
+
+[src/signal_ui_check.hpp]
+L1 => 界面检查用真实程序入口复现同一用户动作。文件、视频和信号仪器分别有可执行的回归。
+
+[src/signal_ui_check.cpp]
+waitFor,control => 在事件循环内等待实际状态并定位控件，测试走生产路径。
+checkComparisonEnd => 验证原片与恢复片长短差异时的时间轴行为，原片能按自己的长度到结尾。
+checkLiveControls,checkAutoBitrate => 实际收发运行中切换物理层与编码设置，检查分段、参数生效位置和自动码率升降。
+checkSpectrumStudy,checkSignalPanel => 验证实际三种频谱模型与共用仪器对多个业务的覆盖，独立核对冻结、节点、导出和绘制。
+checkMediaUi,checkPdfPreview => 通过已接收文件打开实际预览，验证输出和独立 CRC／SHA-256 报告。
+checkComparison,checkReceivedVideo => 检验原片对照和恢复视频的实际时间拖动与接收画面。
+
+[scripts/display_probe.cpp]
+ticks,check => 采用共享高精度时钟并报告 DXGI 错误，保证桌面与应用记录的时刻能配对。
+reportDisplay,reportOutputColor,primaryDisplay => 获取实际活动模式、显示设备和像素色彩格式，区分桌面尺寸、刷新与 HDR 呈现。
+compositionTiming,reportCompositionRate,reportQpcFrequency,recordRefresh => 从 DWM／DXGI 与垂直消隐读取时序，用于刷新统计和时序证据。
+captureRotation,texturePoint => 将屏幕坐标映射到桌面纹理中的实际采样点，处理显示旋转。
+markerFormat,markerLevel,markerCheck,decodeMarker => 适配 SDR／HDR 像素格式，解读亮度和冗余编号标记，报告不能确认的样本。
+DisplayCapture,queueMarker,hasPending,takeMarker,describeDesktop => 从桌面复制按异步节拍取编号，利用小区域读回保留时刻、源格式和观测状态。
+testMarkers => 给各种像素载体与错误编号装入已知内容，验证解码与拒绝条件。
+findPreview,quote,Player,~Player => 找准要观察的实际窗口并启动受控的本地播放进程，管理参数、子进程和结尾。
+record,wmain => 编排模式、垂直消隐、实际桌面编号与重复观测命令，输出可与应用时间线对齐的记录。
+
+[scripts/display-evidence.ps1]
+Get-SampleP95,Measure-DesktopSequence => 用实际 DXGI 样本估计 P95，检查帧编号、重复、倒序和新画面速率。
+
+[scripts/test-display-evidence.ps1]
+New-Sample => 构造已知像素编号和时标，验证正常、重复、缺帧和排序错误的识别。
+
+[scripts/verify-preview.ps1]
+Start-EvidenceProcess,Save-EvidenceProcess => 为实际视频预览、桌面和可选 PresentMon 分别启动并保存证据，每项对结果有独立判据。
+L1 => 该脚本同时复核解码全尺寸、实际内容与显示路径，窗口预览需要能被桌面探针真实观测。
+
+[scripts/verify-preview.py]
+fixture,capture,probe,sha256 => 制作标记视频或读取独立媒体证据，保存解码轨参数和输入／接收文件哈希。
+read_markers,summarize,intervals,marker_sequence,read_csv => 解析实际逐帧标记、进程轨迹和顺序，按时间与帧号计算测量区间和速率。
+corroborate_desktop_gaps,desktop_sequence => 用现有桌面像素证据确认编号。不能读号的样本须与同一个实际翻转对应才可补充取证。
+display_cadence_passes,presentmon_sequence,evidence => 把呈现计数、显示时序和独立内容证据组合验证，提交与桌面确认分别计数。
+column,pixels,area_resize,axis_average,error_metrics,png_marker => 读回参考和目标图像，按面积缩放、取条纹区域和标记比较误差，判断真实缩放与低分辨率放大的差异。
+quality,signal,main => 通过解码尺寸、细节、顺序、媒体和仪器各自的校验，返回对应验收报告。
+
+[scripts/test-preview-evidence.py]
+setUp,confirmed => 建立可控编号、翻转与桌面事件，使每条判据作用于真实有效的同一时刻。
+test_unreadable_pixel_is_tied_to_exact_flip,test_submission_alone_does_not_confirm_a_frame,test_flip_must_match_present_id_and_refresh => 覆盖不可读像素的旁证规则，要求同一提交、帧序和刷新配对，不能把提交直接算作可见。
+test_flip_needs_unreadable_sample_near_the_vblank,test_reordered_desktop_pixels_are_not_repaired,test_no_extrapolation_past_the_observed_desktop => 检验消隐附近可见证据、乱序不补齐以及观察范围之外不作确认。
+
+[scripts/verify-signal.ps1]
+Invoke-Lab,Test-Snapshot,Read-Json => 运行实际程序与仪器模式，读出真业务快照，要求匹配业务、物理层和样点。
+New-VideoSource,Invoke-VideoCase => 对固定样片执行仪器开关配对，保存真实帧数、性能和波形。
+
+[scripts/verify-signal.py]
+read,iq,load => 从导出的 JSON 回读原始节点与复数，用作独立数值入口。
+fft_bin,evm => 按同一窗与频率归一计算独立 DFT 频点，按参考能量计算判决误差。
+check_snapshot,check_ui,check_evm_view,main => 核对仪器采样次数、FFT、EVM、冻结、图轴与可用节点，区分绘图和实际数据问题。
+
+[scripts/verify-lab.ps1]
+Invoke-LabApp,New-VideoSource,Invoke-StreamCase => 统一可复现的源片、启动参数和输出目录，真实执行文件、摄像与定档视频。
+Measure-Quality,Record-StreamResult => 独立 FFprobe、文件和画质测量后保存各层结果，码率和探测格式必须有相应证据。
+
+[scripts/hardware-media.ps1]
+Get-AudioInventory,Get-CameraInventory,Test-AvFixture,Select-Endpoint => 枚举目标主机可用设备并检查软件预验证，在实体测量前明确实际源和输出端点。
+Start-Countdown,Invoke-Udp,Invoke-CameraAv => 准备人工测量时间，执行同机 UDP 实时与真实双轨捕获，记录不同阶段是否完成。
+Test-DisplayMode,Test-NativeDisplay,Invoke-DisplayChecks => 分别验证显示模式、桌面呈现与本机物理条件，并保存通过或缺省证据。
+
+[scripts/verify-hardware.ps1]
+Resolve-ProjectPath,Get-Tool,Read-Json,Write-Json,Hash-File => 定位本机 D 盘工程、工具及经验证的证据文件，按实际字节计算文件哈希。
+Result,Update-Run,Save-Result,Check => 将各任务状态及依据持久化，复查时区分完成、失败、待补验。
+Run-Tool,Test-PermissionError,Get-Word => 运行实际测量工具，并分开环境或设备权限错误与算法失败。
+Test-GitRelease,Get-BootEvidence,Get-ColdCacheCount => 记录交付标识、实际重启与冷启动缓存证据。
+New-RebootCheckpoint,Resume-Reboot => 先保存先前时点、条件和当前结果，重启后用证据恢复规定的测试。
+Test-PhysicalMeasurements,Test-NativeWord,Invoke-TargetedRetest => 核对物理设备、Word 原生排版及指定的实机补验项目。
+
+[scripts/verify-m7.ps1]
+Invoke-RecordedProcess,Read-StreamResult,New-MarkedSource => 启动所测应用，读取当前流记录并构造可逐帧核验的编号源。
+Test-RecoveredMarkers,Read-DisplayTiming,Count-CodecCacheFiles => 分别独立核对解码及可见时序，记录当前运行是否为缓存冷启动。
+
+[scripts/install.ps1]
+L1 => 安装目标和随包文件在本机交付阶段明确，用户可按 D 盘版本目录启动同一程序。
+
+[scripts/publish-iteration.ps1]
+L19 => 验证从干净工作树开始，构建与 Git 提交必须指向相同版本。
+>Join-Path $labRoot 'build.ps1' => 当前提交按实际构建条件重新验证 CTest，成功才进入可正常推送的引用。
+>git push --atomic => 按普通引用更新推送，之后查询远端提交与可选标签进行核对。

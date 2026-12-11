@@ -1,0 +1,117 @@
+\documentclass[10pt,a4paper,oneside,openany]{book}
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\usepackage{amsmath,amssymb}
+\usepackage[margin=21mm,headheight=15pt,footskip=12mm]{geometry}
+\usepackage[table]{xcolor}
+\usepackage{graphicx,booktabs,array}
+\usepackage{fvextra}
+\usepackage{fancyhdr}
+\usepackage[unicode,bookmarksnumbered,pdfencoding=auto]{hyperref}
+
+\setmainfont{Cambria}
+\setmonofont{Consolas}[Ligatures=NoCommon]
+\setCJKmainfont{Microsoft YaHei}
+\setCJKmonofont{NSimSun}
+\xeCJKDeclareCharClass{CJK}{"2220}
+\XeTeXlinebreaklocale "zh"
+\XeTeXlinebreakskip=0pt plus 1pt
+\emergencystretch=1.5em
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt plus 1pt}
+\setcounter{tocdepth}{1}
+\setcounter{secnumdepth}{-1}
+\makeatletter
+\renewcommand{\@pnumwidth}{2.2em}
+\renewcommand{\@tocrmarg}{3em}
+\makeatother
+
+\definecolor{ink}{HTML}{152438}
+\definecolor{accent}{HTML}{0A625C}
+\definecolor{muted}{HTML}{43566B}
+\definecolor{rulegray}{HTML}{D7E0E8}
+\definecolor{quiet}{HTML}{F0F5F6}
+\color{ink}
+\hypersetup{
+  pdftitle={PSK Lab M0–M7 带注释源码与通信原理},
+  pdfsubject={数字通信计算机仿真课程设计},
+  colorlinks=true,linkcolor=accent,urlcolor=accent
+}
+\renewcommand{\chaptername}{模块}
+\renewcommand{\partname}{部分}
+\renewcommand{\contentsname}{目录}
+\renewcommand{\figurename}{图}
+\renewcommand{\tablename}{表}
+\renewcommand{\thepart}{\Roman{part}}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{muted}PSK Lab \quad 数字通信仿真}
+\fancyhead[R]{\small\color{muted}\nouppercase{\leftmark}}
+\fancyfoot[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.35pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[R]{\small\thepage}\renewcommand{\headrulewidth}{0pt}}
+\renewcommand{\chaptermark}[1]{\markboth{#1}{}}
+
+\newcommand{\id}[1]{\texttt{#1}}
+\newcommand{\filelink}[2]{\hyperlink{src:#1}{\nolinkurl{#2}}}
+\newcommand{\milestone}[2]{\chapter{\texorpdfstring{#1\quad #2}{#1\space #2}}\label{theory:#1}}
+\newcommand{\sourcechapter}[2]{\chapter{\texorpdfstring{#1\quad #2}{#1\space #2}}\label{list:#1}}
+\newcommand{\need}[1]{\textbf{验收要求}\quad #1\par}
+\newcommand{\branch}[1]{\textbf{调用路线}\quad #1\par}
+\newcommand{\checkitem}[1]{\textbf{怎样核验}\quad #1\par}
+\newcommand{\callto}{\ensuremath{\;\longrightarrow\;}}
+\newcommand{\codefile}[5]{%
+  \clearpage\hypertarget{src:#1}{}\section*{#2}%
+  \addcontentsline{toc}{section}{\texorpdfstring{\protect\nolinkurl{#1}}{\detokenize{#1}}}%
+  {\small\nolinkurl{#1}\quad \textcolor{muted}{#3 行}}\par
+  {\small #4\par}
+  {\footnotesize\color{muted}行号取自原文件。绿色条为阅读注释。\par}
+  \markboth{#5\quad #2}{}%
+}
+\newcommand{\codenote}[2]{%
+  \par\vspace{2pt}%
+  \begingroup\setlength{\fboxsep}{4.2pt}\noindent
+  \colorbox{quiet}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{%
+  \small\color{accent}\textbf{#1}\quad #2}}%
+  \endgroup\par\nobreak
+}
+\DefineVerbatimEnvironment{SourceCode}{Verbatim}{
+  numbers=left,numbersep=7pt,xleftmargin=25pt,
+  fontsize=\footnotesize,baselinestretch=0.94,tabsize=4,
+  breaklines=true,breakanywhere=true,breakindent=9pt,breakautoindent=false,
+  breaksymbolleft={},breaksymbolright={},
+  listparameters=\setlength{\topsep}{2pt}\setlength{\partopsep}{0pt}
+}
+\DefineVerbatimEnvironment{WalkCode}{Verbatim}{
+  fontsize=\small,baselinestretch=1.02,xleftmargin=9pt,
+  breaklines=true,breakanywhere=true,breaksymbolleft={},breaksymbolright={}
+}
+
+\begin{document}
+\frontmatter
+\begin{titlepage}
+  \thispagestyle{empty}
+  \vspace*{23mm}
+  {\Large\color{accent}PSK Lab\par}
+  \vspace{7mm}
+  {\fontsize{31}{45}\selectfont\bfseries M0–M7 带注释源码\\[2mm]与通信原理\par}
+  \vspace{6mm}
+  {\large 数字通信计算机仿真课程设计\par}
+  \vspace{20mm}
+  \textcolor{rulegray}{\rule{\linewidth}{1pt}}\par
+  \vspace{5mm}
+  {\large 通带 PSK、复基带 OFDM 与真实音视频收发\par}
+  \vspace{3mm}
+  从需求和调用入口追到 DSP 运算、通信帧与接收结果。\par
+  \vspace{2mm}
+  软件版本 1.3.1。第二部分收录工作区中的完整源码和验证脚本。\par
+  \vfill
+  {\small 源码阅读与课程答辩\hfill XeLaTeX\par}
+\end{titlepage}
+\tableofcontents
+\mainmatter
+\part{从业务到 DSP 和通信链路}
+\input{theory.tex}
+\part{按 M0–M7 排列的完整源码清单}
+\input{source-listings.tex}
+\end{document}
