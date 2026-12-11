@@ -1,334 +1,387 @@
-\milestone{M0}{先划清业务、通信帧与 DSP 的边界}
+\chapter*{复习起点}
+\addcontentsline{toc}{chapter}{复习起点}
 
-\need{从同一个工程重建课堂通带实验、真实文件与连续音视频业务。界面、命令和验收都应能找到实际执行的算法。}
+把两个任务放在一起看。任务一要把十进制的 \id{3199} 送过去，并在屏幕上解释为什么接收机能判回这四位。任务二要把一个 PDF 送过去，打开接收文件验证内容相同。二者最后都要判 0 和 1。前者需要看清波形怎样变化，后者还需要证明字节不缺、顺序正确。视频再增加一个条件，恢复的画面要赶得上播放时刻。后续每一章都由这样的业务条件引出一个程序设计决定。
 
-\branch{\id{main()} \callto 实验入口 \callto \id{Configuration} 或 \id{LinkConfig} \callto 样点处理 \callto 判决与实测报告。}
-
-这个工程有两条可对照的数据流。课堂链路在数值上生成 1 kHz 实载波，跟随课件观察九处波形。业务链路把已经产生的文件或压缩媒体字节调制成复基带样点，在本机信道中传播，再从接收样点恢复有效负载。两者共用复数、卷积、噪声、FFT、PSK 几何关系和错位统计，也保留各自的滤波器、采样口径和验收。
+\section{先认清画在图上的是什么}
 
 \begin{center}
 \small
-\begin{tabular}{@{}p{.18\linewidth}p{.30\linewidth}p{.45\linewidth}@{}}
+\begin{tabular}{@{}p{.17\linewidth}p{.39\linewidth}p{.36\linewidth}@{}}
 \toprule
-入口 & 送入通信层的数据 & 可独立验证的接收结果\\
+量 & 直觉解释 & 这套程序里的例子\\
 \midrule
-通带和误码实验 & 学号 BCD 或设定种子的随机位 & 节点波形、采样时刻、判决位、同步、BER 和 EVM\\
-PDF、图片、文本、WAV & 原文件字节 & 完整文件、SHA-256 和使用接收文件得到的预览\\
-离线转码视频 & NVENC 编码后的 MP4 字节 & 恢复的压缩文件、独立解码与可拖动预览\\
-真人语音实验 & 由实采 PCM 编码的 Opus/Ogg 字节 & 解码后的 PCM、语音波形及压缩字节的收发一致性\\
-文件、相机与直播的连续收发 & HEVC／AV1 视频加可选 Opus 音轨的 MKV 字节 & 已校验解调数据、接收画面、PCM、时间戳和持续播放记录\\
+比特 & 内容的最小二值单位。 & 四位十进制用 BCD 打包为 16 位。\\
+码元 & 发射端一次选择的一种状态，保持一个码元周期。 & BPSK 的两种状态各表示一位，QPSK 的四种状态各表示两位。\\
+采样点 & 在离散时刻记录的一个电平或一对 I/Q 数。 & 8000 Hz 表示每秒 8000 点，每隔 0.125 ms 一点。\\
+通信帧 & 给一批有效字节加上能核对的边界和校验。 & 业务链路每帧最多装 1024 字节，手机视频的一帧可以横跨多个通信帧。\\
+媒体帧与时刻 & 一幅图或一个 PCM 采样帧，播放还有自己应到的时刻。 & 视频 30 fps 每帧约隔 33.3 ms，48 kHz 音频每毫秒 48 个采样帧。\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-\section{从构建图走到代码}
+先读横轴。时间图回答「何时的样点是多少」，频谱回答「这段样点里有哪些频率」。星座把某个判决时刻的同相 I 与正交 Q 画在一个平面，离散点靠哪一个参考位置就判成哪个符号。误码图把重复实验的错误数除以试过的位数。看到函数名时，沿着图中的输入、处理与输出读一遍，再回到代码定位。公式用来复算图上的数值。
 
-\id{CMakeLists.txt} 先建立 \id{psk\_core}，其中包含 DSP、课堂链路、复基带业务链路、真实信号观测和资源统计。GUI 程序 \id{PSKLab} 与检查程序 \id{psklab\_check} 链接同一套核心。CUDA 选项在核心中编入设备后端，Qt 选项接入界面、摄像头和播放。采集、显示与媒体设备的实际能力还需要独立实测。
+\milestone{M0}{从业务条件划分程序}
 
-\id{build.ps1} 在 D 盘准备工具链目录与临时位置，初始化 x64 MSVC、Qt 与 Ninja，构建后用 CTest 调用实际程序。中文工程路径用指向同一目录的 ASCII 联接传给工具链。VS Code 可先在 \id{main()} 下断点，观察同一个程序怎样按命令参数或 Qt 界面进入两个处理链。同一次仿真可沿 \id{Window::configuration()} 跟到后台调用，用结果结构反查出图和写文件的依据。
+\section{先决定该证明什么，再决定保留什么数据}
 
-\checkitem{构建基线使用 \id{build.ps1} 和 CTest。先锁定源、参数、种子和数据长度，再比较后端、调制或码率。设备使用与软件计算分开验收。源码入口见 \filelink{src/main.cpp}{src/main.cpp}、\filelink{CMakeLists.txt}{CMakeLists.txt} 和 \filelink{build.ps1}{build.ps1}。}
+课堂要求逐节点看见信号的来龙去脉。这条路径把发送基带、已调实通带、接收低通等样点单独留在结果中，适合停在每个环节讲相位和频谱。文件、语音、视频和直播规模更大，它们每次只交付一块有边界的负载。这样可以立刻检查一块的序号和 CRC，边传边统计，连续媒体还可以边接收边解码。两类路径的任务状态不同，统一的是复样点计算、PSK 判决和可测量的通信过程。
 
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw=rulegray,rounded corners=3pt,align=center,text width=36mm,minimum height=13mm,fill=quiet,font=\small},
+  edge/.style={->,accent,thick}
+]
+\node[box] (course) at (0,1.6) {课堂输入\\学号 BCD、随机位};
+\node[box] (classrun) at (5,1.6) {\id{simulate()}\\通带样点与判决};
+\node[box] (classout) at (10,1.6) {波形、星座、误码率\\逐节点复验};
+\node[box] (media) at (0,-.15) {文件、语音、视频\\业务字节或压缩流};
+\node[box] (packet) at (5,-.15) {\id{psk::transmit()}\\复基带通信帧};
+\node[box] (payload) at (10,-.15) {有效负载、CRC、顺序\\接收与播放};
+\node[box,text width=63mm] (dsp) at (5,-2.0) {\id{psk\_core} 内共享的计算\\卷积、混频、噪声、FFT、PSK 映射};
+\draw[edge] (course) -- (classrun);
+\draw[edge] (classrun) -- (classout);
+\draw[edge] (media) -- (packet);
+\draw[edge] (packet) -- (payload);
+\draw[->,dashed,muted] (dsp.north west) to[out=130,in=-115] (classrun.south west);
+\draw[->,dashed,muted] (dsp) -- (packet);
+\end{tikzpicture}
+\end{center}
 
-\milestone{M1}{滤波、采样、频谱和线性卷积}
+\section{界面之后只交配置和结果}
 
-\need{对照课件的目标频响构造 LPF／BPF，测量实际复频响、时延和边界。CPU 与 CUDA 应保持统一的算法约定。}
+\id{main()} 处理命令入口，Qt 的 \id{Window::startRun()} 收集课堂参数后把一份配置交给后台。参数有了快照，图上的 640 点才能说明是同一轮试验。通带参数放在 \id{Configuration}，结果 \id{Run} 保留真实数组和判决。文件及媒体用 \id{LinkConfig} 处理信号传输条件，结果 \id{Delivery} 交回通过检查的负载、错位数和所占的样点数。业务层掌握「写文件还是播放」的决定，DSP 层只接收可以核验的数值。源码定位见 \srcloc{src/main.cpp}{453}、\srcloc{src/window.cpp}{606}、\srcloc{include/psklab/simulation.hpp}{34} 和 \srcloc{include/psklab/link.hpp}{12}。
 
-\branch{\id{Filter} \callto \id{frequencySamples()} 或窗口法 \callto \id{designFir()} \callto \id{convolve()} \callto \id{alignedFir()}。}
+把这些实现链接为同一份 \id{psk\_core} 的目的，是让图形页、命令行和检查程序测试同一条调用链。例如老师将课堂采样率改为 2 kHz，\id{Window::startRun()} 和检查用例都进入 \id{simulate()}。这能把「程序实际怎么处理」与「屏幕怎么画」分开检验。工程在本机用固定种子与输入重建，复杂媒体再另验帧数、完整性和时间。源码定位见 \srcloc{CMakeLists.txt}{11} 和 \srcloc{src/check.cpp}{571}。
 
-\section{频率采样设计直接约束复频响}
+\milestone{M1}{为什么发射先低通，接收先带通}
 
-阶数为 $P$ 的 FIR 长度 $L=P+1$，转折位置从频率指标读出。默认倍率下，低通在 0 至 100 Hz 目标幅度为 1，从 100 至 300 Hz 线性降为 0。带通以 1 kHz 为中心，900 至 1100 Hz 为通带，至 700 Hz 与 1300 Hz 完成两边过渡。算法先整合正负频率的对称关系，在 $f_k=kF_s/L$ 取样，然后赋予线性相位。
-\[
- H[k]=A(f_k)e^{-j 2\pi k(P/2)/L},\qquad
- h[n]=\frac{1}{L}\sum_{k=0}^{L-1}H[k]e^{j2\pi kn/L}.
-\]
-用正频率与负频率的共轭样点得到实冲激响应，再消除数值舍入造成的非对称误差。频率网格的复值对照同时检查幅度与相位。网格之间仍可观察到实际通带纹波和过渡带。偶长度实对称 FIR 是 Type II，正负 Nyquist 样点重合处的增益必须为零。
+\section{从要保留的信号推导滤波器}
 
-窗口法先按带限理想冲激响应建立 sinc 型脉冲，乘有限长度的 Hann、Hamming 或 Blackman 窗。默认课程矩形目标的低通边缘为 400 Hz，带通边缘为 600 Hz 和 1400 Hz。带通用两个理想低通响应相减构造，并在载波中心有可用响应时归一化。程序还允许在同梯形目标条件下比较窗口与频率采样结果。
+把一个 0 或 1 画成长方形，台阶越陡就需要越多高频成分。发射机需要保留低频的基带信息，同时控制台阶带出的高频，于是把发送低通放在调制之前。调制后，有用信号搬到 1 kHz 载波附近，接收机在混频之前先用带通选出这一段。混频把有用段带回低频，同时生成近两倍载波的项，于是接收再加一个低通。选择频率范围来自信号所在的位置，三次滤波各处理不同阶段的频带。
 
-\section{卷积、时轴和绘图的区别}
-
-$N$ 个输入样点与 $L$ 个系数的线性卷积输出 $N+L-1$ 个样点。出界样点按零处理。对称 FIR 的群时延为 $P/2$。课堂图对齐时先移除整数部分，遇到半样点则平均相邻输出，相当于一次线性插值。真实因果系统里这段延时仍属于滤波器响应。例如 128 阶在 8 kHz 下的群时延是 64 样点，即 8 ms。
-\[
- y[n] = \sum_{k=0}^{L-1} h[k]x[n-k],\qquad
- H(e^{j\omega})=\sum_{n=0}^{L-1}h[n]e^{-j\omega n}.
-\]
-短长度直接 DFT 用于 IDFT 设计与测试，CPU FFT 用位逆序和 radix-2 蝶形。时域 FFT 可以补零以加密绘图频点，归一化基准是未补零的观测长度。滤波器响应读取真实增益，复数 I/Q 的双边幅度不能套用实信号单边翻倍规则。
-
-\checkitem{用设计网格, 系数对称和脉冲卷积独立验证。输入 \id{\{0,1,0\}} 与 \id{\{1,1\}} 卷积应为 \id{\{0,1,1,0\}}，半样点对齐后为 \id{\{0.5,1,0.5\}}。实测网格复误差约 \(4.88\times10^{-14}\)，阈值为 \(10^{-9}\)。对应 \filelink{src/dsp.cpp}{src/dsp.cpp} 与 \filelink{src/check.cpp}{src/check.cpp}。}
-
-
-\milestone{M2}{基础通带业务 BPSK}
-
-\need{按原课设框图对学号 BCD 完成发送、信道、相干接收和抽样判决，从实际节点导出时域与频域。}
-
-\branch{四位数字 \callto \(s\) 数字基带 \callto \(b\) 发送低通 \callto \(c\) PSK 上变频 \callto \(d\) 加噪信道 \callto \(e\) 接收带通 \callto \(f\) 相干混频 \callto \(g\) 接收低通 \callto \(r\) 判决重建与数字恢复。}
-
-\section{从 16 位走到实际样点}
-
-\id{encodeBcd("3199")} 生成 \id{0011 0001 1001 1001}。每个十进制字符单独占四位，前导零保留。BPSK 将 0／1 映射为 $-1/+1$。采样率 \(F_s=8\,000\) Hz、码元周期 \(T=5\) ms 时，每码元 40 样点，640 样点覆盖 80 ms。设置为 6400、4000、2000 Hz 时，每码元分别为 32、20、10 个样点。
-
-\begin{itemize}
- \item 发送端把符号重复铺成矩形码元，经发送 LPF 得到 \(b[n]\)。实 BPSK 用 \(c[n]=b[n]\cos(2\pi f_cn/F_s)\)，码元的符号决定载波相差 $\pi$。
- \item 基础 AWGN 把实噪声 \(w[n]\) 加到 \(c[n]\) 得到 \(d[n]\)。每次仿真保留种子、发送平均条件和独立生成的噪声节点，因此可以逐样点核验 \(d-c\)。
- \item 接收 BPF 保留载波周围成分。相干 I 路乘 \(2\cos(2\pi f_cn/F_s)\)。无噪且同频同相时，余弦乘积产生原基带和 \(2f_c\) 附近成分。接收低通滤掉高频，采样和判决以实际 \(g[n]\) 为准。乘数 2 恢复了同频同相基带增益。
- \item 默认第一个判决时刻为 \((40-1)/2\) 点，即 2.4375 ms。绘图的 \(r\) 从实际判决重建，\(w\) 从同种子重建。核心数组保留 \(s\) 到 \(g\) 七个主节点。
-\end{itemize}
-
-\begin{figure}[tbp]
+\begin{figure}[htbp]
 \centering
-\includegraphics[page=3,width=.76\linewidth,height=.62\textheight,keepaspectratio]{course-waveforms.pdf}
-\caption{项目留档的接收波形页。图 10 是混频输出，图 11 叠加实际抽样判决点，图 12 是接收比特的重建。}
-\label{fig:waveforms}
+\includegraphics[width=\linewidth]{fir-response.pdf}
+\caption{实测频响与课程目标。虚线来自设计目标，蓝线由当前程序的 FIR 系数计算。刻度用于解释为何基带低通和载波带通需要两个中心。}
+\label{fig:design-fir}
 \end{figure}
 
-\section{为什么 DSB 有时读成连续谱，有时读出谱线}
+读图~\ref{fig:design-fir}时先找横轴。左图在 0 至 100 Hz 尽量保留，100 至 300 Hz 从 1 过渡到 0。右图围绕 1 kHz 留出 900 至 1100 Hz 的通带。两条实际曲线在过渡区和阻带有细小变化，这是有限长系数的结果。修改界面中的滤波阶数就会重新构造系数，曲线从系数重算。\(F_s=8000\) Hz 且 \(P=128\) 时，设计序列有 \(L=129\) 个点，频率设计网格约为 \(8000/129=62.02\) Hz 一格。\id{frequencySamples()} 先在这些频点查目标，\id{designFir()} 再把它们变为时域系数。源码定位见 \srcloc{src/dsp.cpp}{82}、\srcloc{src/dsp.cpp}{100}。
 
-实基带乘余弦的频移为
-\[
- C(f)=\frac{B(f-f_c)+B(f+f_c)}{2}.
-\]
-离散时间频谱以 \(F_s\) 为周期搬移和折回。DSB 描述载波两侧的频带关系。谱的形式要先指定模型。
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\node[anchor=south west,inner sep=0] (screen) at (0,0) {\includegraphics[width=.91\linewidth]{fir-ui.png}};
+\begin{scope}[x={(screen.south east)},y={(screen.north west)}]
+\pointmark{1}{.161}{.755}\pointarrow{.164}{.742}{.127}{.689}
+\pointmark{2}{.765}{.553}\pointarrow{.754}{.554}{.664}{.535}
+\pointmark{3}{.384}{.254}\pointarrow{.369}{.248}{.151}{.216}
+\end{scope}
+\end{tikzpicture}
+\caption{通带链路页实图。①采样率和阶数构成设计输入。②上图是 \id{designFir()} 得到的系数。③下图是 \id{updateFilter()} 展示的实际频响。截图保留原始数值。}
+\label{fig:design-fir-ui}
+\end{figure}
 
-\begin{center}
-\small
-\begin{tabular}{@{}p{.20\linewidth}p{.37\linewidth}p{.36\linewidth}@{}}
-\toprule
-视图 & 信号与计算 & 默认样本的解释\\
-\midrule
-单帧 FFT 幅度 & 有限长记录的 DTFT 取样，按观测点数归一化 & 640 点补到 1024 点，频点间隔 7.8125 Hz\\
-同帧周期谱线 & 将 640 点无限重复，原长 DFT 除以 640 得到级数系数 & 80 ms 周期对应 12.5 Hz 的谱线间隔\\
-随机 BPSK PSD & 独立等概 $\pm1$ 符号和实际成形脉冲 \(q[n]\)，计算 \(\lvert Q(f)\rvert^2/(M F_s)\) & 连续的时均功率谱密度，单位为归一功率/Hz\\
-\bottomrule
-\end{tabular}
-\end{center}
+\section{为什么既谈幅度，也谈延时}
 
-其中 \(M\) 是每码元样点数。固定示例有 7 个 1 和 9 个 0，短记录的平均电平为 $-1/8$。长期随机符号的均值若不为零，可以出现载波线。若 \(F_s=2f_c\)，载波在 Nyquist 边界，正负载波折叠，零初相的 \(\sin(\pi n)\) 整列为零。同 I、反 Q 的测试信号因此可以产生相同实样点。有些 BPSK 短样本仍能判对，判断混叠要看样点是否丢失可辨识性。
+一个 FIR 可以想成对延迟后的若干样点做有权平均。系数 $h[k]$ 表示旧样点贡献多少，卷积的计算是 \(y[n]=\sum_{k=0}^{L-1}h[k]x[n-k]\)。对称系数使通带各分量有共同的线性相位延时，理想的基带形状因此较容易在统一时间上复原。对实际频率设计，程序给频点的目标幅度乘 \(\exp[-j2\pi k(P/2)/L]\)，并按共轭对称作 IDFT。直接算 DFT 的理由是 129 点这一设计长度本身有意义。绘图用的 radix-2 FFT 则可补零，计算代价较小。
 
-\checkitem{关闭噪声运行默认配置，输出 3199 和 0/16 错位。打开带噪和频谱辨析，再用同一波形的三个视图说明频率轴、归一化和是否有谱线。代码见 \filelink{src/simulation.cpp}{src/simulation.cpp}。}
+默认 128 阶对称 FIR 的群时延为 64 点，即 8 ms。课堂显示要在同一横轴上比较七处样点，所以用 \id{alignedFir()} 从线性卷积的结果裁回原长度并校正整数或半点延时。奇数阶的半点以相邻样点插值实现。比较设备的端到端延时时要沿真实时间戳取证，课堂图只解决记录对齐。测试既检查系数对称、频点复响应，也用小脉冲观察卷积边界。例如 \id{\{0,1,0\}} 与 \id{\{1,1\}} 卷积得 \id{\{0,1,1,0\}}，半点对齐后是 \id{\{0.5,1,0.5\}}。实测设计网格的复误差约 \(4.88\times10^{-14}\)。源码定位见 \srcloc{src/dsp.cpp}{218}、\srcloc{src/dsp.cpp}{244} 和 \srcloc{src/check.cpp}{33}。
 
+课程另有窗函数选项。它从理想低通或两只低通相减的理想带通脉冲出发，再用 Hann、Hamming 或 Blackman 截断。默认窗函数课程模式使用矩形目标，默认频率采样用梯形目标。要比较两种算法的纹波和过渡宽度，先统一所用目标、阶数和采样率。传文件的根升余弦成形又有单独目的，M6 会说明它怎样服务给定带宽的复基带链路。
 
-\milestone{M3}{专业接收机与误码率实验}
+\milestone{M2}{看一帧波形怎样判回 3199}
 
-\need{在同一基础链路上观察 QPSK、8PSK，注入相位、频偏、定时和时钟偏差，实测捕获、跟踪、BER、星座与眼图。}
+\section{发送端为什么用两种相位}
 
-\section{相位承载比特，前导先把参考系找回来}
+\id{encodeBcd("3199")} 依次得到 \id{0011 0001 1001 1001}。调制器若想让同频载波承载这两种位，可以给波形乘 $+1$ 或 $-1$。1 kHz 余弦的整体乘 $-1$ 等价于将相位翻转 \(180^\circ\)，每个码元所需的波形能量相同，接收后可以在同一参考轴上看正负。课堂规定 \(T=5\) ms，码元率是每秒 200 个。BPSK 每码元一位，连续传 16 位耗时 80 ms。8 kHz 下每码元有 \(8000\times0.005=40\) 点，完整帧就是 640 点。
 
-QPSK、8PSK 每符号承载 2、3 位。保持课堂 200 Baud 时，对应 400、600 bit/s 的原始调制率。Gray 编号减小相邻星座误判造成的位数损失。发送端将 I/Q 复包络取实部完成上变频，接收低通后保留复样点，以角度找最近的 PSK 符号。
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.99\linewidth]{bpsk-walk.pdf}
+\caption{同一次 \id{3199}、8 kHz、128 阶、有噪试验导出的时域样点。标记处分别对应码元保持、低通成形、实载波相位、信道加噪和接收判决。}
+\label{fig:design-bpsk}
+\end{figure}
 
-\id{recoverSync} 打开时，发送端在有效载荷前放置 64 个已知符号。接收端在半采样周期间隔上搜索时移，按已知前导解旋，再由相邻样点积的相位估计频偏。若 \(p_k\) 为已知前导，\(y(t_k)\) 为插值接收样值，则
-\[
- z_k=y(t_k)p_k^{*},\qquad
- \widehat{\Delta f}=\frac{R_s}{2\pi}\arg \sum_k z_k z_{k-1}^{*}.
-\]
-比较频偏补偿后的归一化相关找到帧起点，0.68 为项目的捕获门限。数据阶段用判决导向载波环减小残余相位旋转，并依据早、晚样点差更新定时。码元起点、分数延时和 ppm 时钟漂移分别进入不同的状态更新。测得的门限时间按样点和码元速率推算，程序计算耗时有独立的墙钟统计。
+图~\ref{fig:design-bpsk}按四步读。图 (a) 的直阶是位映射后保持 40 点的结果，曲线是 \id{alignedFir()} 成形后的实际基带。头两位为 0，第三位为 1，所以在 10 ms 左右跨过一个符号变化。图 (b) 的每个载波周期约 1 ms，\id{mix()} 用成形后的基带改变载波相位。图 (c) 比较同一时窗的 \(c[n]\) 和 \(d[n]\)，散乱的那部分来自 \id{addNoise()}。图 (d) 的空心点由程序真实判决数据给出，第一点为 2.4375 ms。之后每隔 5 ms 判定一次，观察点在零线上方还是下方就能理解位恢复。源码定位见 \srcloc{src/simulation.cpp}{280}、\srcloc{src/dsp.cpp}{353}、\srcloc{src/dsp.cpp}{374} 和 \srcloc{src/simulation.cpp}{135}。
 
-留档 2048 位 QPSK 试验注入 $55^\circ$、7 Hz、6T、0.25T 和 240 ppm。关前导恢复时错 1008 位，开后估计 6T 和 7.013 Hz，门限时间 131.375 ms，0 位错。12 dB 的 8PSK 样本为 1/2048 错位。低至 $-14$ dB 的试验要按是否失锁和实际 BER 一起解读。
+\section{接收端为何先选频，再搬回零频}
 
-\section{信号质量和统计指标}
+把图 (c) 的已调信号送入接收带通，载波附近的有用频带及相邻噪声继续往下走，其余频率被抑制。接收端有同频同相的本振时，乘 \(2\cos(2\pi f_ct)\) 将同相信息搬回零频。用 \(\cos^2\theta=(1+\cos2\theta)/2\) 复算，前面的乘 2 可以把基带尺度还原到原先的 \(b(t)\)，另外产生 2 kHz 附近分量，后者由接收低通处理。最后在码元中间取样，因为离符号交界较远，形状对邻码元过渡的敏感性较低。程序用偶数样点区间的几何中心 \((40-1)/2=19.5\)，经插值得到 2.4375 ms。真实判决位置已在图 (d) 标出。
+
+噪声强度用 \(E_b/N_0\) 控制。\(E_b\) 是一位分得的信号能量，\(N_0\) 是噪声谱密度。程序按同一发送帧样点总能量和发送位数计算 \(E_b\)，再取实噪声标准差 \(\sqrt{E_b/(2\cdot10^{(E_b/N_0)_{\mathrm{dB}}/10})}\)。这使同一模型下改采样率或噪声级时，信噪比定义仍能复查。图里的默认有噪样本恢复 \id{3199}，观测到 0/16 错位。16 位足够演示链路是否接通，统计极低误码率需要更长位流，见 M3。
+
+\section{同一段 DSB 为什么能画出不同的频谱}
+
+乘余弦使基带频谱向正负载波各搬一份。课堂 BPSK 的实包络 \(B(f)\) 因此变成 \(C(f)=[B(f-f_c)+B(f+f_c)]/2\)。图~\ref{fig:design-dsb} 的 (a) 可以直接看到正负 1 kHz 附近各有一段能量。说「DSB 两侧频带」描述的是搬移的位置。每一种频谱画法还要先说明怎么看有限样本。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.96\linewidth]{dsb-views.pdf}
+\caption{图 (a) 是实测调制帧的双边频谱。(b) 至 (d) 放大正载波附近，对照 \id{studyPassbandSpectra()} 的三种频谱模型。圆点是程序补零 FFT 的输出，密取样连线、级数系数幅度和 PSD 由同一组导出样点与 FIR 系数复算。}
+\label{fig:design-dsb}
+\end{figure}
 
 \begin{itemize}
- \item \textbf{通带 \(E_b/N_0\)} 用离散发送样点能量除以符号携带位数估计 \(E_b\)。实噪声方差取 \(\sigma^2=E_b/(2\,10^{(E_b/N_0)_{\mathrm{dB}}/10})\)。M6 的采样 SNR 在归一化复采样功率上定义，横轴及噪声口径不同。
- \item \textbf{BER} 为错位数除以实际观察位数。理想相干 BPSK 参考为 \(\tfrac12\operatorname{erfc}(\sqrt{E_b/N_0})\)。若 $N$ 位未观察到误码，独立伯努利模型的单侧 95\% 上限为 \(1-0.05^{1/N}\)，8192 位约为 \(3.66\times10^{-4}\)。
- \item \textbf{EVM} 比较接收复数与实际发送参考。课堂先拟合复增益 \(G\)，再按 \(\sqrt{\sum_k |r_k-Gs_k|^2/\sum_k|Gs_k|^2}\) 归一。EVM 表示误差矢量大小，BER 只计判决出的错位。
- \item \textbf{眼图} 以真实判决中心叠加相邻码元的接收低通 I 样点。眼口观察幅度余量和时序，星座观察抽样点的 I/Q 偏离。误码页三维图以实际的离散采样率层组织同一批数据。
+ \item 只观察这一段 80 ms 数据，帧外按零看，DTFT 随频率连续变化，并以采样率为周期。补到 1024 点后得到图 (b) 的 FFT 点，点距 \(8000/1024=7.8125\) Hz。补零加密频率抽样，80 ms 的观测窗依旧决定相邻频率的分辨能力。
+ \item 把同一段 640 点一直重复，周期为 80 ms。图 (c) 只在倍频位置画谱线，线间距 \(1/0.08=12.5\) Hz。周期频谱中的系数用原长 DFT 除以 640 得到。
+ \item 用无限长、独立且等概的随机 BPSK 码流分析，图 (d) 以单个已调码元的离散时间傅里叶变换 \(P(f)\) 计算时均功率谱密度 \(\lvert P(f)\rvert^2/(40F_s)\)，单位为归一化功率/Hz。密度曲线在载波附近可大于零，此处的高度表达每 Hz 的功率密度。载波谱线要有集中在该频率的离散功率。有限帧中的 7 个 1、9 个 0 带来的平均电平属于这一帧。若符号长期平均非零，移频后还可能有载波谱线。
 \end{itemize}
 
-\checkitem{从 \id{acquire()} 到 \id{recover()} 观察相关、估计频偏、残余相位、定时和判决输出。用相同种子运行 \id{--sync} 与 \id{--sweep}。对照 \filelink{src/simulation.cpp}{simulation.cpp}、\filelink{src/experiments.cpp}{experiments.cpp}、\filelink{src/check.cpp}{check.cpp}。}
+另一道答辩题是 2 kHz 采样会怎样。对 1 kHz 载波，正负两个搬移中心在 Nyquist 处重合。当初相为零时，正交分量的 \(\sin(\pi n)\) 每点都为 0。同 I、反 Q 的两种信号因此可以产生同一组实采样。偶长度对称 FIR 在 Nyquist 还具有强制零点。这个业务保留 2 kHz 作为退化对照，以 8 kHz 作为默认讲解。能不能判对某个 16 位短样本，与整个信号带宽能不能无歧义采样属于两个结论。源码定位见 \srcloc{src/simulation.cpp}{383} 和 \srcloc{src/check.cpp}{548}。
 
+\milestone{M3}{先找准起点和本振，再判较高阶的符号}
 
-\milestone{M4}{CUDA 加速做了哪些 DSP}
+\section{真实误差为什么会移动判决坐标}
 
-\need{同输入下证明 DSP 数学结果相同，再度量搬运、内核调用、分块和显存的代价。}
+PSK 判决要有参考相位和取样时刻。QPSK 把 2 位装入一个符号，星座有四个参考相位。8PSK 每符号 3 位，参考相位间的最小间距从 \(90^\circ\) 降为 \(45^\circ\)。在课堂固定的 200 Baud 下，这两种方法提升比特率，判决相位余量也随之缩小。时间错位把取样点从码元中央推向边沿，初相和频偏另外让复数点绕原点旋转。在 7 Hz 偏差、5 ms 码元周期下，一个码元就会累积 \(7\times0.005\times360^\circ=12.6^\circ\) 的相位差，建立一次参考之后仍需要跟踪。
 
-接口的输入和输出仍是同一类双精度复数。CPU 上 \id{dsp.cpp} 选择实现。GPU 每个 FIR 线程负责一项输出，卷积分块为最多 262\,144 个输出点。每块多读左侧最多 \(L-1\) 个输入样点，跨块时保持原来的卷积求和区间。大输入用两个流槽和固定页主机缓冲，上传、运算和回传可重叠。混频的全局相位索引与噪声的全局随机索引都包括块起点，避免重置引起的块边界错位。
+可以把 \(I+jQ\) 看成用两个坐标保存一个带相位的符号。\(I\) 决定同相余弦项，\(Q\) 决定正交正弦项，程序上变频取 \(I\cos(2\pi f_ct)-Q\sin(2\pi f_ct)\)。例如 \(I=1/\sqrt{2}\)、\(Q=1/\sqrt{2}\) 对应第一象限 \(45^\circ\)。恢复出的点在 \(+I,+Q\) 一侧且靠近它时，判决便选择这一相位对应的码字。
 
-FFT 分支是 cuFFT 的双精度正逆变换，IDFT 后除以长度。误码算子每线程比较一个比特，先在块内归约，再累加局部计数。CPU 与 GPU 的噪声均由同一个种子／样点索引散列生成均匀数，再作正态变换，便于重现和逐点比对。7\,001 位输入跨过 FIR 块边界，留档七节点最大差约 \(2.98\times10^{-15}\)，接收位和误码计数相同。
+\section{为什么设计成一次捕获加逐码元跟踪}
+
+发送端先放 64 个已知符号。这段序列相当于双方事先约定的话头。\id{acquire()} 按半样点的步长试不同到达时刻，用接收前导乘已知符号的共轭消除原调制。相邻乘积的相角给出每码元相位增量，按 \(R_s/(2\pi)\) 换算成 Hz。程序先按这个增量补偿，再比较归一化的相关峰，否则较大的频偏会让长前导在累加时互相抵消。相关门限 0.68 用于描述捕获状态。进入有效数据后，\id{recover()} 根据当前判决的残余相位更新载波环，并以早晚样点的差调整下一次抽样位置，以应对 ppm 级时钟漂移。源码定位见 \srcloc{src/simulation.cpp}{81} 和 \srcloc{src/simulation.cpp}{135}。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{sync-and-ber.pdf}
+\caption{左图为实际 QPSK 同步对照，初相 55°、频偏 7 Hz、帧偏移 6T、分数延时 0.25T、时钟偏差 240 ppm。右图为每点 8192 位的实际 BPSK 扫描。两幅图来自不同的受控实验。}
+\label{fig:design-sync}
+\end{figure}
+
+在图~\ref{fig:design-sync}左侧无噪组，直接固定取样仍错 1008 位，说明失真来自参考系和时刻，还未到随机噪声的部分。启用同步后实估帧起点 6T、频偏约 7.013 Hz、门限时间 131.375 ms，并恢复 2048 位零错。到 \(-14\) dB 时相关低于门限，试验仍有约一半位判错。答辩时同时报锁定状态与位数，人就能分辨是同步失效还是稳定接收中的残余误码。
+
+右图从重复试验读 BER。实心点用错误数除以尝试位数。8192 位零错的空心点绘制的是二项模型给出的单侧 95\% 上限 \(1-0.05^{1/8192}\approx3.66\times10^{-4}\)。理想曲线是相干 BPSK 的 \(Q(\sqrt{2E_b/N_0})\)，\(Q\) 表示标准正态的右尾概率。星座和 EVM 则回答另一个问题。星座把每次真实判决的 I/Q 位置画出来，EVM 比较接收点到已知发送参考的均方根距离，再按参考幅度归一。点云变宽时，EVM 可以先升高，错误数要等越过判决边界才增加。课堂 EVM 对整体复增益拟合后计算。源码定位见 \srcloc{src/simulation.cpp}{183}、\srcloc{src/simulation.cpp}{423} 和 \srcloc{src/experiments.cpp}{150}。
+
+\milestone{M4}{为什么只把适合并行的任务交给 CUDA}
+
+\section{算得一样在先，算得更快在后}
+
+128 阶三次滤波中，每个输出样点都用自己的局部输入窗口求同一形式的加权和。输出之间在这一轮没有递推依赖，所以 \id{firKernel()} 让一个 CUDA 线程计算一个输出。短帧只需一段缓冲。长帧按最多 262\,144 个输出点一块，除了该块输出所对应的输入，还要保留左边最多 \(L-1\) 个样点。否则每到块边界会把前一块的实际信号当成零，卷积曲线可能在边界突然跳变，最终带来错位。
+
+槽甲做卷积时，槽乙可准备下一块。每个槽配有固定页内存、设备数组和 CUDA 流，复用前等待该槽的结果回传。混频和噪声都保留全局样点索引，交界处的本振相位和随机序列继续按原先的时间轴进展。\id{errorsKernel()} 在最后按已完成的判决汇总位差。源码定位见 \srcloc{src/cuda_backend.cu}{140}、\srcloc{src/cuda_backend.cu}{260} 和 \srcloc{src/noise.hpp}{14}。
+
+7\,001 位跨块一致性样本在 8 kHz 下至少有 \(7001\times40=280\,040\) 个基带样点。测试刻意跨过分块位置，检查七节点最大差、FFT 及最终接收位。留档最大波形差约 \(2.98\times10^{-15}\)，判决相同。频率采样的短 IDFT 和业务 OFDM 的 64 点 FFT 各有自己的运行位置，当前 OFDM 使用默认 CPU FFT。作者可以把一条运算放在哪个计算设备上的决定，与调制和信道数学保持独立。源码定位见 \srcloc{src/check.cpp}{261} 和 \srcloc{src/link.cpp}{306}。
+
+\section{通信 DSP 的 GPU 加速何时能抵消搬运开销}
 
 \begin{center}
 \small
-\begin{tabular}{@{}p{.30\linewidth}rrp{.30\linewidth}@{}}
+\begin{tabular}{@{}lrrp{.43\linewidth}@{}}
 \toprule
-同一 BPSK 工况 & CPU & CUDA & 测量内容\\
+位数 & CPU & CUDA & 解释所依赖的工作量\\
 \midrule
-16 位 & 0.49 ms & 3.24 ms & 预热后五轮中位数\\
-32\,768 位 & 284.58 ms & 95.96 ms & 预热后五轮中位数\\
+16 & 0.49 ms & 3.24 ms & 640 个课堂基带样点，小量运算也要准备设备和搬运。\\
+8192 & 71.71 ms & 37.09 ms & 长波形增加并行卷积收益。\\
+32768 & 284.58 ms & 95.96 ms & 相同输入和预热方式下，较长的稳态任务约快 2.97 倍。\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-小任务中设备调用和传输开销占较高比例，长任务由卷积等计算占主导。报告分别记录显式设备缓冲高水位、进程工作集和媒体实际显存。M6 单载波可用 CUDA FIR，当前 OFDM 的 64 点 FFT 使用代码中显式的 CPU 选择。NVENC、NVDEC 属于独立的媒体编码、解码引擎，D3D11 缩放也有自己的工作路径。讨论 GPU 占用需先指定观察的是哪个引擎，再结合帧数和用时。
+上表是实际同工况预热后五轮的中位用时。CUDA 通信 DSP 与视频的 NVENC、NVDEC、D3D11 分属不同阶段。若视频切换硬件解码后总体 GPU 占用变化，检查哪个引擎的计数、多少帧通过、哪一段时间缩短，再把结果与通信计算的 CPU／CUDA 开关关联。软件工作集、CUDA 显式缓冲和媒体显存也各有测量边界。原始基准见 \nolinkurl{docs/data/course-defense/cpu-cuda.csv}。
 
-\checkitem{同一输入运行 CPU、CUDA 基线和 \id{--benchmark}，核对长输入波形、FFT、跨块尾部和比特。详见 \filelink{src/cuda_backend.cu}{cuda_backend.cu}、\filelink{src/noise.hpp}{noise.hpp}。}
+\milestone{M5}{把不同业务接到同一条通信链路}
 
+进入本章先问三件事。发送的是什么字节，接收后怎样证明它们正确，对方还需在什么时刻使用它们。业务设计因此顺着信源、通信帧、接收应用三层展开。对文件是完整重组后才打开，对语音与视频还要照顾压缩质量、节拍和实际播放。
 
-\milestone{M5}{真实文件、语音、视频和直播}
+\section{原文件传输先定交付规则}
 
-\need{有效负载必须从接收样点判决恢复。连续业务要解释编码、分帧、模拟空口、缓冲、音画同步和真实呈现各层。}
+\subsection*{PDF、图像、文本和 WAV 共用的边界}
 
-\section{原文件业务从字节读入到接收预览}
+原文件模式按字节分块。发送一份 30\,130 字节的 PDF，程序把它看成 29 个满载的 1024 字节块以及 434 字节的尾块。通信头写入序号、有效长度和末帧标志，尾块补齐到规定的物理帧长度。这样接收端对每块能执行同一套接收规则，恢复有效字节以后再按 PDF 格式打开页面。PNG、文本和原文件模式的 WAV 也沿这条路线，各自的格式在预览或播放层用于解释数据。
 
-\branch{\id{transferFile()} \callto 每块至多 1024 字节 \callto \id{psk::transmit()} \callto CRC 与顺序检查 \callto 写入恢复文件并核对 SHA-256 \callto 接收预览。}
+CRC 对一帧给出接收判定，序号和长度保护字节的位置与边界。最后还要确认整次提交的字节数和 SHA-256 与实际发送一致，避免「各个已收到的块通过，某块却不在文件中」的情况。程序先用临时输出接收，通过全部校验后才原子提交恢复文件。因此文件业务的成功尺度是完整字节流，一次个别错帧就会使本次输出失效。留档 PDF 实际恢复 30 帧、0 拒帧、哈希一致，接收端打开为单页。代码从 \id{transferFile()} 实际读取进 \id{transmit()}，最终交付的字节取自 \id{Delivery::payload}。源码定位见 \srcloc{src/media.cpp}{102} 和 \srcloc{src/link.cpp}{468}。
 
-一个 PDF 或 PNG 并不对应一种无线调制。源文件内容和格式决定如何解释业务字节，PSK 或 OFDM 决定这些字节形成的位怎样转换为波形。发送端读取原文件，计算发送哈希并填充通信帧。接收端从 FEC 后的有效帧取真实解调负载，按序写入临时文件。若全部帧、总字节数和哈希通过，才提交接收文件。错误通信帧可以增加 BER 与拒帧计数。接收预览读取成功提交的路径。
+\subsection*{离线视频转码为何另验一次画质}
 
-答辩用过的真实 PDF 为 30\,130 字节，分成 30 个通信帧，全部通过校验。文件接收页把校验后的 PDF 交给 Windows PDF 页渲染器。对 WAV，原样收发保留 PCM 与封装，从字节级判断传输完整性。对图片，接收预览解压恢复的 PNG 数据。核心物理层在这三种业务下共用。
+同一个 MP4 用原文件路径发送，源字节和恢复字节应完全一致。选离线 NVENC 转码时，发射输入就是重新编码得到的 MP4。通信 SHA-256 因此核验的是这份压缩文件的原样交付。解码后画面与原片之间的细节变化，可以从缩放和信源编码解释。程序用 FFprobe 确认恢复轨实际尺寸与帧率，使参考画面按相同时间段、尺寸和帧率对齐，再用 PSNR、SSIM 比较画面。播放时 \id{VideoCompare::seek()} 使用原片位置，恢复段带有源时间偏移，短恢复片结束后原片仍能继续到自己的结尾。这解释了为什么比较功能要存入段起点和受检恢复路径。源码定位见 \srcloc{src/media.cpp}{102}、\srcloc{src/video_quality.cpp}{49} 和 \srcloc{src/video_compare.cpp}{204}。
 
-\section{真人麦克风与 PCM 的可比性}
+对齐后，PSNR 用像素均方误差相对峰值衡量失真，例如 8 位样值峰值取 255 时为 \(10\log_{10}(255^2/\mathrm{MSE})\)。SSIM 看局部亮度、对比度和结构的相似程度。错开一帧比较会把物体移动算作失真，所以实际代码先取得恢复帧规格和段起点，再计算两个指标。
 
-独立真人语音实验先采 PCM。本机主测用 48 kHz、16 bit 单声道，即每秒 \(48\,000\times16=768\) kbit 原始样本。采样频率定义时间轴与基带可表示的音频频段，量化位数决定离散样值所需的字节数。FFmpeg 将 PCM 压缩成目标 96 kbit/s、20 ms 帧的 Opus/Ogg。压缩字节再交给 \id{psk::transmit()}，恢复后解码并播放。CRC 和整段 SHA-256 核对压缩数据，PCM 的峰值、有效电平、削顶和与原 PCM 的相关性用于评估信源编码和最终音质。
+\section{真人语音如何从采样点变成通信负载}
 
-示例 Realtek 采到 229\,440 个单声道采样帧，58 个通信帧全部通过 CRC。这个案例的语音有效负载可以通过波形、字节和帧统计三条证据复核。物理声学延迟的取证需要用共同时间基准观测扬声器与麦克风，停止收音到输出恢复 PCM 的墙钟时间属于应用链路。
+说话声经麦克风变成电压，采样后以 PCM 保存。48 kHz、16 bit、单声道每秒产生 \(48\,000\times16=768\) kbit 数据。PCM 一帧在同一个时刻包括所有声道的样值。设备回调的字节块大小可能刚好落在一个采样帧中间，因此采集侧保留剩余字节，下次读取再补成完整 PCM 帧。采集时长等于完整 PCM 帧数除以采样率。
 
-\section{离线转码视频、连续文件和实时输入}
+语音实验用 Opus 的 96 kbit/s 目标和 20 ms 帧把 PCM 变成较小的 Ogg/Opus 字节流。压缩字节进入固定 QPSK-OFDM，接收先核对压缩内容，再还原成可以播放的 PCM。信源编码允许感知失真，所以音质证据来自恢复波形、电平和相关性，通信破坏则用 CRC、SHA-256 和位差定位。真实的 Realtek 单声道试验采到 229\,440 个 PCM 采样帧，约 4.78 秒，58 个通信帧全部通过，Opus 字节哈希一致，恢复 PCM 与原采样的相关系数约 0.9991。记录中的 180.9 ms 从停止采集算到本机恢复 PCM，物理声学延迟要把扬声器和麦克风纳入同一个外部时基。源码定位见 \srcloc{src/audio_capture.cpp}{42} 和 \srcloc{scripts/manual_voice.cpp}{160}。
+
+\section{连续视频为何必须压缩、排队并按时交付}
+
+720p、1080p 和 4K 的档位描述画幅，帧率描述每秒要处理多少画面。以 8 bit、4:2:0 的理想紧凑像素估算，每像素平均 12 bit，3840×2160、120 fps 的原始数据量近 11.94 Gbit/s。帧间预测和其他编码压缩把实际业务负载降到 Mbit/s 量级。连续路径用 NVENC 产生 HEVC／AV1，可选 Opus 与视频按时间戳复用进入 Matroska。之后仍是和 PDF 相同的通信帧接口。一个视频帧的压缩数据可分到多个通信帧，收到的容器才负责把图像和声音组织回各自的轨道。
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw=rulegray,rounded corners=3pt,align=center,text width=27mm,minimum height=12mm,fill=quiet,font=\small},
+  edge/.style={->,accent,thick}
+]
+\node[box] (source) at (0,0) {视频和音频\\由源时钟推进};
+\node[box] (encode) at (3.65,0) {编解码和复用\\压缩字节到达};
+\node[box] (queue) at (7.3,0) {压缩发送队列\\等分帧与交付};
+\node[box] (receive) at (10.95,0) {已校验字节\\进入接收解码};
+\draw[edge] (source) -- (encode);
+\draw[edge] (encode) -- node[above,font=\small] {$R_{\rm in}$} (queue);
+\draw[edge] (queue) -- node[above,font=\small] {$R_{\rm out}$} (receive);
+\end{tikzpicture}
+\end{center}
+
+编码器的字节不断到达，物理层线程计算每帧的调制、信道和判决。程序用 \(n_i/F_s\) 为每帧累加模拟空口时间，并等待实际计算完成。即使多个线程并行，接收字节也要按提交次序交给同一个容器解码器。如果只按计算结束先后交付，先结束的小帧可能跑到前面，容器中的数据和时间戳都会被打乱。编码出数据的节拍、模拟空口容量，以及本机计算和接收侧排空速度共同决定连续任务耗时。源码定位见 \srcloc{src/stream.cpp}{1105} 和 \srcloc{src/stream.cpp}{1588}。
+
+\subsection*{摄像头的输入由设备协商}
+
+选择一个画幅目标时先看设备列表能供什么模式。例如 720p30 需要实际帧是 1280×720，相邻时间戳间隔约为 33.3 ms。代码同时比较可用空间尺寸和实际帧率，将协商结果用于原始采集和编码配置。在实体设备不足时，通过读数指出哪一段降低了规格。接收端的省资源模式可以画 480×270，全分辨率 GPU 模式使用实际解码大小。答辩核对采集帧、编码轨、接收解码面三处，才能说明 1280×720 是否真正沿链路保留。
+
+摄像头与麦克风各有设备时间。程序把逐幅画面的 PTS 和 PCM 样本数放到同一播放基准。输入权限问题、设备启动重试、采集队列覆盖、通信拒帧和播放欠载各在不同位置计数。压力下若见到编码数少于采集数，先查采集协商或输入队列。若解码数已齐而画面较少，接着查预览队列，见 M7。源码定位见 \srcloc{src/camera_capture.cpp}{21}、\srcloc{src/camera_capture.cpp}{164} 和 \srcloc{src/av_playback.cpp}{207}。
+
+\subsection*{直播的输入由实际媒体地址和上游节拍决定}
+
+用户输入直播间链接后，解析器找到可读的直播媒体地址，FFmpeg 根据流的实际轨道读取。程序接到画面和可选音轨后，仍按本地配置编码、分帧、传输和播放。网络读流的抖动发生在发送压缩队列之前，调制错误发生在通信帧层，接收播放欠载发生在更后面。记录这些层的结果可以定位哪一段限制了播放。留档的 B 站接收文件有 635 个 3840×2160 的 120 fps HEVC 视频包。这个证据回答该次本地恢复轨的规格。输入直播清晰度用原始流元数据核对，网络当时是否正常则看对应的取流日志。源码定位见 \srcloc{src/bilibili_live.cpp}{194} 和 \srcloc{src/stream.cpp}{1105}。
+
+\section{码率控制的设计从一道算术题开始}
+
+当输入压缩速率 \(R_{\rm in}\) 高于系统能交付的 \(R_{\rm out}\)，缓存的积压速率约为两者之差。留档一组 1080p60 试验使用 3.5 Mbit/s 的编码目标，固定 BPSK-OFDM、8 MS/s 的实际净空口约 2.01 Mbit/s。长期按这一速率差流入缓存，在吞吐恒定的简化推算下，增加 512 KiB 约需 \(512\times1024\times8/(1.49\times10^6)\approx2.8\) s。真实编码会突发，本机也可能比模拟空口更慢，所以这个数字用于判断增长方向。试验里已处理帧 CRC 为零，发送队列仍达到保护上限。改目标为 1.2 Mbit/s 后，同档同链路收到全部 360 帧，通信 P95 为 169 ms。改变能够稳定进入链路的字节流量，直接消除了这一组条件的持续积压。
+
+自动码率读取最近窗口的满载有效分组，把实际通过校验的位数除以它们的模拟空口时间。码率预算取实测流量的约 80\%，给容器和突发留余量。传 Opus 时另留 120 kbit/s，按百位取整。队列已有压力时还查看本机墙钟排空速度，必要时先降码率。需要比较指定的码率时，可以用手动设置。链路模式、采样率、SNR、回波或 FEC 改动按后续提交帧的快照生效。码率、分辨率等要重新配置编解码的调节在片段边界完成，旧片段排空并验证，新片段才按新的设定接上。源码定位见 \srcloc{src/stream.cpp}{412}、\srcloc{src/stream.cpp}{455}、\srcloc{src/stream.cpp}{1472} 和 \srcloc{src/live_page.cpp}{994}。
+
+\section{为什么双轨播放用音频带动画面}
+
+音频设备实际消耗多少 PCM 样本，可以给出连续的播放时间轴。预缓冲起播后，\id{AvPlayback::poll()} 用 \(t_0+N_{\rm pcm}/48\,000\) 得到音频播放时刻，再取 PTS 已到的视频帧。让视频沿同一时钟呈现，可以避免两条各自独立的定时器逐渐漂移。预缓冲保护短时间数据波动，同时加了一段首播等待。验证时把音频采样连续性、软件音画偏差和物理设备延时分别报告。项目用同一时刻生成的图像闪光和音频脉冲作独立解码核对，软件绝对音画偏差的门限为 80 ms。源码定位见 \srcloc{src/av_playback.cpp}{207}。
+
+\milestone{M6}{给任意业务字节选择一种物理链路}
+
+\section{分帧、纠错和检错分别解决什么}
+
+\id{frameBits()} 用 12 字节头、1024 字节负载区和 4 字节 CRC32 组成一帧。原始保护长度为 1040 字节，即 8320 位。头里包含标识、序号、真实负载长度和末帧标记。Hamming(7,4) 打开时每 4 位数据变成 7 位，整帧共 \(8320\times7/4=14\,560\) 位。按照码字列交织，紧挨着发生的一串位错更可能分散到多个码字，增加单错可纠的机会。在接收侧，先比较解调位和发送编码位得到纠错前 BER，再解交织和纠错。\id{parseFrame()} 最后检查魔术字、预期序号、负载长度及 CRC，认可通过的帧后才交付原始字节。设计把「还能修复多少错误」与「当前这块数据是否可以用」分成两项。源码定位见 \srcloc{src/link.cpp}{74} 和 \srcloc{src/link.cpp}{113}。
+
+用数据 \id{1001} 手算一个码字。按程序的 \(p_1,p_2,d_1,p_4,d_2,d_3,d_4\) 位置顺序，得到 \id{0011001}。若第 6 位翻转成 \id{0011011}，覆盖第 6 位的两组校验同时出错，综合为 \(2+4=6\)，因此把第 6 位翻回。接收程序对整帧执行这项操作之后还要过 CRC，因为同一码字内多位错误可能无法由这套单错规则正确恢复。
+
+调制产生复样点后，信道处理先将平均发射采样功率归一，然后加复衰落、延迟回波和复高斯噪声。设线性采样 SNR 为 \(\gamma_s\)，每路 I、Q 噪声方差为 \(1/(2\gamma_s)\)。同一批样点、种子及归一化信道下，改变复基带采样率使每个点代表的秒数及仿真带宽改变。这解释了文件或视频中的 8、16、24 MS/s 在估算容量时会改变帧发送时间。课堂 M2 的 \(E_b/N_0\) 则从每位能量出发，横轴要跟其模型使用。
+
+\section{为什么保留单载波和两种 OFDM}
 
 \begin{center}
 \small
-\begin{tabular}{@{}p{.16\linewidth}p{.36\linewidth}p{.43\linewidth}@{}}
+\begin{tabular}{@{}p{.16\linewidth}p{.38\linewidth}p{.39\linewidth}@{}}
 \toprule
-业务 & 信源和信源编码 & 通信与接收\\
+方式 & 从业务限制到设计 & 接收机要做的事\\
 \midrule
-离线转码视频 & 文件先经 NVENC 编 HEVC 或 AV1，若有音轨按离线路径转 AAC，生成 MP4。 & MP4 按原文件的字节过程交付，再由 NVDEC 对恢复文件作独立解码验证。\\
-连续本机视频 & FFmpeg 读原片并按媒体时间限速，保留当前段的源起点。 & HEVC／AV1 和可选 Opus 复用到 MKV，持续进入分帧队列，并从已验证负载复位播放器。\\
-摄像头与麦克风 & Qt 协商实际格式。逐画面保存设备 PTS，PCM 按采样帧计数，对原始两轨建共同轨道起点。 & 跟踪采集、编码、解码和预览的实际尺寸与帧率，再从独立计数判定摄像头限档、设备溢出或通信过载。\\
-直播地址 & 直播间链接先解析出可读的真实媒体地址，FFmpeg 解封装后重新编码。 & URL 只是输入，通信链仍从本地重新编码的 MKV 取字节。新档位可以经过受控分段继续接入。\\
+单载波 PSK & 让所有符号排成一条时间序列。两样点每符号并用滚降 0.25 的根升余弦成形，给带宽一个明确口径。 & 同一根升余弦作匹配滤波。由 48 个训练符号估计复增益，补偿再抽样。回波推到相邻符号时会带来符号间干扰。\\
+固定 PSK-OFDM & 分到多条窄带子载波。64 点 IFFT 中 40 条有效载波，四条导频，其余 36 条用同一调制阶数。 & 先去 16 点循环前缀，再 FFT。训练估计各载波复增益，导频校正各块的公共漂移，然后逐载波判决。\\
+自适应 PSK/QAM-OFDM & 回波使某些载波质量好、某些质量差。在每条载波上参考训练、空载波噪声和 1 dB 余量选位宽。 & 发收共用同一分配表。统计计入训练与模拟的可靠反馈开销。调制可达 BPSK、QPSK、8PSK 和 16／64／256QAM。\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-视频编码利用空间与时间上的冗余，把像素转成压缩数据包。硬件 NVENC 接收的帧率、分辨率和码率决定本机传输负载。音频 Opus 将 PCM 压缩成低延迟音轨，项目连续双轨目标为 96 kbit/s。接收还原为 48 kHz 双声道 PCM。音视频压缩引入的失真属于信源编码，物理层在正确交付时保持压缩字节一致，压缩前后画面质量用 PSNR／SSIM 另行测量。
+用 8 MS/s 作直观换算，64 点的载波间隔是 125 kHz，16 点循环前缀是 \(16/(8\times10^6)=2\ \mu\mathrm{s}\)。在符号边界对齐、回波有效长度处于前缀覆盖内时，先复制尾部再在接收端丢掉前缀，会让有效段上的卷积呈循环结构。FFT 因此可以把复杂回波化成每条子载波上的乘法 \(Y_k=H_kX_k+W_k\)。训练已知 \(X_k\)，可求不同载波的 \(H_k\)，随后用一次复数除法恢复近似的 \(X_k\)。幅度很低的载波，除法也会放大噪声，此时选低阶调制比挤入更多比特稳妥。源码定位见 \srcloc{src/link.cpp}{202}、\srcloc{src/link.cpp}{306}、\srcloc{src/link.cpp}{318} 和 \srcloc{src/link.cpp}{336}。
 
-\subsection*{摄像头的尺寸、频率和设备时钟}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.95\linewidth]{ofdm-equalization.pdf}
+\caption{本机重跑的真实二进制文件传输快照。固定 QPSK-OFDM、2 MS/s、采样 SNR 23 dB、回波 0.45。两图是同一通信帧、同一组数据子载波的均衡前后 I/Q，使用同一坐标比例。}
+\label{fig:design-ofdm-iq}
+\end{figure}
 
-设备协商尺寸、真实输入画面、NVENC 编码尺寸、恢复轨尺寸和控件显示大小是不同的观测量。示例若要验收 1280×720，需从设备实际格式和逐帧尺寸开始，按实际 PTS 检查是否接近 30 fps，再比对接收文件与全分辨率预览。省资源路径固定输出 480×270 到 Qt 绘制，用于降低显示处理负载。它和全尺寸 GPU 预览对应不同的测量模式。
+图~\ref{fig:design-ofdm-iq}里，放大或旋转后的复数点分布在参考位置附近的较大区域，M3 讲过的相位判决在这种情况下更易越界。每条载波按估计的 \(H_k\) 补偿之后，点云向四个发送参考点收拢。右图的十字取自本帧实际发送参考。仪器导出这一帧的 FFT 为 64 点、循环前缀 16 点、均衡后 EVM 为 10.41\%，纠错前 0 位错，帧成功交付。不同条件下的 18 组统计用于分析长期体制选择。源码定位见 \srcloc{src/link.cpp}{428} 和 \srcloc{src/signal_report.cpp}{85}。
 
-PCM 一个采样帧同时含所有声道的当前样值。48 kHz 给出每毫秒 48 个采样帧，每 20 ms 960 个帧。设备读取可能一次只返回半个 PCM 采样帧，采集代码保留尾部剩余字节并与下次读数合并。设备溢出、原始采集队列覆盖、接收 PCM 播放欠载各有单独计数。跟踪这些计数可定位故障所在层。
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\node[anchor=south west,inner sep=0] (screen) at (0,0) {\includegraphics[width=.82\linewidth]{signal-instrument.png}};
+\begin{scope}[x={(screen.south east)},y={(screen.north west)}]
+\pointmark{1}{.54}{.862}\pointarrow{.53}{.850}{.391}{.839}
+\pointmark{2}{.139}{.787}\pointarrow{.152}{.778}{.238}{.808}
+\pointmark{3}{.880}{.538}\pointarrow{.865}{.535}{.825}{.454}
+\end{scope}
+\end{tikzpicture}
+\caption{全局仪器原图中的另一次文本自适应 OFDM 试验。①当前业务和链路类型。②本帧 EVM、数据载波与 FFT/CP。③画面显示实际均衡后判决点，16 个参考区域对应这一帧的 16QAM。}
+\label{fig:design-ofdm-ui}
+\end{figure}
 
-\subsection*{实时流的节拍与缓存积压}
+图~\ref{fig:design-ofdm-ui}提供查看真实数据的操作入口。先在①确认具体业务和链路，再在②确认这一帧的子载波调制和 FFT 配置，最后读③的 I/Q 点与参考点。此图来自文本自适应 OFDM，图~\ref{fig:design-ofdm-iq}来自固定 QPSK 的回波实验，两张图用于回答不同问题。一次自适应试验在这里选中 16QAM，反映这次分配表。
 
-复用用 PTS 把媒体包贴在时间轴上。帧重排还涉及 DTS。传输层按压缩字节切块，一个视频帧可跨多个通信帧，一个通信帧也可包含多路轨道相邻的字节。接收端验帧后，容器解析才恢复音视频边界。
+\section{算一次容量就能解释视频为什么积压}
 
-编码器突发可以让输出瞬间快于空口。控制逻辑用通过的满载分组测净空口速率，用真实墙钟测排空速度，持续积压时尽早降低编码目标。自动码率按空口净速率的 80\% 留余量，双轨另扣 120 kbit/s，按 100 kbit/s 量化，并受用户上限和最低 100 kbit/s 限制。调整链路、采样 SNR、回波和纠错对后续通信帧生效。重新配置编码器、分辨率或音轨时排空和校验当前 MKV，新段从同一原片时间轴接续，直播重新接入。
+根升余弦路径的名义带宽按 \((1+0.25)F_s/2\) 估算，OFDM 按 \(40F_s/64\)，项目统一为 \(0.625F_s\)。每帧所占时间由它实际生成的 \(n_i\) 个样点除以 \(F_s\) 得到，训练和循环前缀也消耗这个时间。净空口速率用通过校验的有效位数除以总模拟空口时间，除以名义带宽得到净频谱效率。短尾帧只贡献它真实的有效字节数。编码、解码与线程排队造成的墙钟耗时另计。
 
-\subsection*{接收音频时钟与画面对照}
-
-首包到达、首解码、首绘制和实际显示是不同事件。双轨预缓冲建立后，已播放 PCM 采样帧数 \(N_{\mathrm{pcm}}\) 决定接收时钟
-\[
- t_{\mathrm{audio}}=t_0+\frac{N_{\mathrm{pcm}}}{48\,000}.
-\]
-到期的视频 PTS 才交给显示。独立脚本用闪光、音脉冲与独立解码结果检查内容同步，还核对播放采样帧数、欠载和写入哈希。原片与接收片的拖动以原片时间轴为准，接收段号由源起点和片段时长对应。PSNR／SSIM 要先对齐接收的帧率、尺寸及比较区间，SHA-256 要比较相同层级的压缩流字节。
-
-\checkitem{追踪 \filelink{src/media.cpp}{media.cpp} 的文件完整性、\filelink{src/stream.cpp}{stream.cpp} 的空口与窗口、\filelink{src/av_playback.cpp}{av_playback.cpp} 的实际 PCM 时钟。直播恢复轨的 4K 与 120 fps 说明程序记录的输出档位。原直播输入规格应从输入轨的数据核对。}
-
-
-\milestone{M6}{复基带物理层、纠错与 OFDM}
-
-\need{用同一分帧、发射归一功率、带宽口径和信道条件比较单载波、固定 OFDM 和自适应 OFDM。有效负载、纠错开销和空口时长都要核算。}
-
-\section{字节怎样进入 I/Q}
-
-一帧有 12 字节首部、1024 字节固定负载区和 4 字节 CRC32。头部包括标识、序号、有效长度及末帧标记，短尾部有效数据靠长度字段取回。原始保护长度 1040 字节，即 8320 位。Hamming(7,4) 时每四位变七位，共 14\,560 位。列交织让相邻发生的误码分布到多个码字。接收端先记录纠错前错位，求综合定位单错，再检查帧格式、序号和 CRC32。CRC 校验与哈希用于整段交付的不同层级。
-
-信号在产生样点后以平均发射采样功率归一，受设定回波和衰落影响，再叠加复高斯噪声。设归一信号样点功率为 1，采样 SNR 的线性值为 \(\gamma_s\)，I、Q 每路噪声方差为 \(1/(2\gamma_s)\)。在代码里，保持输入位流、种子和归一信道条件时，增大复基带采样率主要改变模拟空口时间、频率轴和名义带宽。相同样点数回波在秒为单位的延迟也相应改变。
-
-\section{三种波形和接收方式}
+以 1024 字节满帧、开 Hamming、固定 BPSK-OFDM 为例，14\,560 位用 36 条数据载波每块装 36 位，需要 \(\lceil14560/36\rceil=405\) 个数据块。各块 64 样点加 16 点前缀，再加 80 点训练，共 \(405\times80+80=32\,480\) 点。8 MS/s 时每帧约 4.06 ms，8192 位有效负载除以上述时间，理想满载约 2.02 Mbit/s。沿用相同开销换 QPSK，每数据块可装 72 位，得到 \(203\times80+80=16\,320\) 点，理想满载约 4.02 Mbit/s。这个差别来自每个子载波装多少位。上一章 3.5 Mbit/s 视频和约 2.01 Mbit/s 实测空口的积压可以从这里理解。
 
 \begin{center}
 \small
-\begin{tabular}{@{}p{.17\linewidth}p{.37\linewidth}p{.39\linewidth}@{}}
+\begin{tabular}{@{}lrrr@{}}
 \toprule
-方式 & 发送 & 接收及代价\\
+链路 & 通过帧数 / 12 & 净空口速率 / Mbit/s & 净频谱效率 / bit/s/Hz\\
 \midrule
-单载波 PSK & PSK 上采样为每符号 2 点，插入 48 符号训练和保护区，根升余弦成形，滚降 0.25。 & 根升余弦匹配滤波和训练复增益估计，中心抽样判决，多径残留可引起符号间干扰。\\
-固定 PSK-OFDM & 64 点 IFFT，40 条有效子载波中 4 条导频，36 条固定调制的数据子载波，16 点循环前缀。 & 已知块边界去前缀后 FFT，按训练估计各载波复增益并用导频校正公共漂移，最后均衡判决。\\
-自适应 OFDM & 训练、空载波噪声和 1 dB 余量参与逐子载波 SNR 选档。支持 BPSK、QPSK、8PSK 与 16／64／256QAM。 & 本地模型采用可靠反馈，训练和每条数据载波的反馈开销都计空口，接收使用同一调制分配表。\\
+单载波 PSK & 5 & 0.465 & 0.372\\
+固定 QPSK-OFDM & 12 & 1.004 & 0.803\\
+自适应 OFDM & 12 & 2.134 & 1.708\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-若最大多径延迟包含在循环前缀内，且接收按正确符号边界取 64 点，去前缀后的多径结果可按循环卷积处理，频域上得到 \(Y_k=H_kX_k+W_k\)。训练提供 \(X_k\) 以估计 \(H_k\)，导频观测每块的公共复比例。幅度很小的子载波均衡后会放大噪声，自适应可改用较低阶调制。实现中的选档是工程门限，可靠性应结合误码与拒帧读。固定和自适应路线都以模拟中已知的 OFDM 定时边界为基础。
+上表是另一项同条件对照，2 MS/s、25 dB、回波系数 0.45、名义带宽 1.25 MHz。自适应列的 12 帧占 92\,112 点，\((12\times1024\times8)/(92112/2000000)/1250000\approx1.708\)。单载波在同一回波下通过较少，OFDM 的前缀和逐载波均衡此时有利。选择业务格式决定送什么字节，选择固定或自适应决定怎样让波形通过信道。视频的自动码率还可以独立减小进队的压缩字节。三种选择各有自己的可测目标。实验数据见 \nolinkurl{docs/data/1.3.1/m5-m7-acceptance/m6-compare.csv}。
 
-\section{从物理开销算出吞吐，并判断缓存过载}
+\milestone{M7}{为什么要按阶段取证，以及怎样找到少掉的帧}
 
-在本项目带宽口径下，单载波为 \((1+0.25)F_s/2\)，OFDM 为 \(40F_s/64\)，共同的名义带宽是 \(0.625F_s\)。通信帧的模拟空口耗时 \(n_i/F_s\) 包括训练、导频、CP 与适用的反馈。
-\[
- R_{\text{net}}
- =\frac{\sum_i L_{i,\mathrm{valid}}\,8}{\sum_i n_i/F_s},
- \qquad
- \eta_{\text{net}}=\frac{R_{\text{net}}}{0.625F_s}.
-\]
-$L_{i,\mathrm{valid}}$ 是有效的实际字节数，通信失败的帧据实扣除。墙钟吞吐另受计算、缓存和消费者影响。
+\section{用可以复算的图替代凭眼看结果}
 
-固定 BPSK-OFDM 且开 Hamming 时，14\,560 位分配给 36 条数据载波，得到 405 个 80 样点的数据块。加上 80 个训练样点，一帧 32\,480 点，8 MS/s 时用时 4.06 ms，满负荷净空口约 2.02 Mbit/s。实测用 3.5 Mbit/s 的 1080p60 视频输入，8 MS/s 固定 BPSK 通常先填满缓冲，已送达的帧 CRC 可保持零错。该工况将编码目标降到 1.2 Mbit/s 后可恢复全部 360 帧。切换 CPU 或 CUDA 不会改变按本波形计出的这项空口时间。
+全局仪器在课堂分支从 \id{Run} 的原样点取波形。在文件、语音、视频或直播分支，\id{transmit()} 直接记录实际送出与接收的样点、码字参考、判决及均衡前后复数，而后发布只读快照。最多取 2048 个波形点，同一业务最短 250 ms 取一帧，以约束观察成本。所有视图共享业务、序号、采样率和原始 I/Q。画 FFT 时由实样点乘 Hann 窗，并补偿窗的相干增益，所以独立校验程序可用导出的 CSV／JSON 复算频点幅度。课堂眼图以真实判决中心折叠 I 分量。OFDM 则逐子载波看星座、SNR 与 EVM。图~\ref{fig:design-ofdm-ui}的现场读数来自这一机制。源码定位见 \srcloc{src/observation.cpp}{55}、\srcloc{src/observation.cpp}{71} 和 \srcloc{src/signal_panel.cpp}{62}。
 
-同一口径的 2 MS/s、25 dB、回波系数 0.45 工况，单载波、固定 QPSK-OFDM、自适应 OFDM 的 12 帧试验分别交付 5、12、12 帧。净频谱效率分别为 0.372、0.803、1.708 bit/s/Hz。自适应列用 92\,112 个实测模拟样点核算。多径环境可优先对照 OFDM 均衡，链路容量变化时再看采用固定调制、自适应调制或调视频码率后的实际结果。
+\section{解码出 180 帧，为何绘制只计到 116}
 
-\checkitem{回到 \filelink{src/link.cpp}{link.cpp}，依次检查 \id{frameBits()}、\id{singleCarrier()} 或 \id{ofdm()}、\id{parseFrame()}。用原始 CSV 验证通过帧数、样点数与净频谱效率，再用流报告追帧级 P95 和拥塞位置。}
+先固定同一段 6 秒录像、30 fps、同一通信设置。收到文件经 FFprobe 独立核对 180 帧，CRC 拒帧是 0，收发 SHA-256 一致。这样就确定帧已经完整到达解码之后。应用自己的旧离屏观察只绘制 116 帧。图~\ref{fig:design-drop}把接收解码、实际绘制和预览丢弃三个计数放在同一坐标，恰好 \(180-116=64\)。再比较可见窗口的空缓存配对实验，修复前 111 帧、丢 69，修复后 180 帧、丢 0。旧离屏和可见空缓存条件各自标注，数值不互相替代。
 
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.94\linewidth]{preview-boundaries.pdf}
+\caption{同一录像的分层实测。三轮文件的包、CRC 和 SHA-256 判定一致，变化出现在有界预览队列和绘制层。}
+\label{fig:design-drop}
+\end{figure}
 
-\milestone{M7}{真实信号仪器、显示与验收}
+\id{PlaybackBuffer::update()} 的纯视频上限是 48 帧，满了淘汰最旧帧以限制持续积压和画面滞后。旧省资源解码在 NVDEC 后用 \id{scale\_cuda}，空缓存首次启动会延迟并集中交付后续帧。可见窗口配对首解码由约 4173 ms 缩到 441 ms。修复把省资源缩放交给 NVDEC 的内置输出，达到稳定交付的同时，保留 480×270 这一预览档。在这组冷启动样本中，受压位置从源头解除，预览没有再淘汰帧。平均帧率、通信吞吐相同的两个方案，开始时的突发仍可能不同，故需留现场帧序和队列计数。源码定位见 \srcloc{src/stream.cpp}{605}、\srcloc{src/live_page.cpp}{116} 和 \srcloc{src/live_page.hpp}{64}。
 
-\need{仪器观察仿真中的实际样点，显示验收分开核对解码尺寸、画面内容、提交与物理刷新。记录可再读、可独立复算。}
+\section{怎样从接收实图看出优化意义}
 
-\section{每类业务在哪里取样}
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\node[anchor=south west,inner sep=0] (screen) at (0,0) {\includegraphics[width=.8\linewidth]{live-receiver.png}};
+\begin{scope}[x={(screen.south east)},y={(screen.north west)}]
+\pointmark{1}{.58}{.77}\pointarrow{.585}{.744}{.621}{.645}
+\pointmark{2}{.832}{.21}\pointarrow{.817}{.231}{.768}{.31}
+\end{scope}
+\end{tikzpicture}
+\caption{归档的实际接收测试图。①斜线易看出缩放后的锯齿或断续。②交错格纹更容易暴露小图放大造成的细节损失。这张图用于解释画质观察位置。}
+\label{fig:design-live-receiver}
+\end{figure}
 
-Qt 顶层开同一个仪器。课堂链路的快照取自 \id{Run} 中实际七个通带节点，以及实际判决时刻和参考符号。真实文件传输、语音、连续视频和直播，从 \id{transmit()} 中取发送、信道输出、接收节点及判决。快照每业务至少间隔 250 ms，波形最多 2048 样点，单载波最多 512 个判决，OFDM 最多 12 个数据块的决策样本。冻结保留已有样点，关闭停止采集。
+全尺寸路线使用 NVDEC 解出完整 NV12 帧，\id{NativePreview::submit()} 把真实 GPU 图像面交给 D3D11。渲染器将亮度、色度按视口重新采样，再交给 DXGI 呈现。图~\ref{fig:design-live-receiver}说明为什么测试源要有易辨识的高频结构。把已经缩小的小图拉满窗口时，色条可能仍清楚，细小交错格纹和连续斜线更能反映是否保留原有信息。桌面可见的 4K120 验收另用带编号和细节条纹的源，逐画面取样证实新内容。
 
-仪器双边 FFT 对实际 I/Q 加 Hann 窗，并用窗口的相干增益补偿。幅度 dB 采用 \(20\log_{10}\) 相对单位幅值。眼图沿接收的真实判决时刻对齐。OFDM 使用去 CP 的 FFT 输入、子载波 SNR、实际调制阶数和均衡前后 EVM，读取每一条载波的状态。导出包含源采样率、原始 I/Q、参考和实际判决数据，可独立验证图表与数值。
+在留档的 120 秒双轨高刷实测中，解码面 3840×2160，显示目标 2560×1440，显示活动模式约 180.08 Hz。DXGI 桌面独立读到顺序正确的 14\,400 个不同编号，实际约 120.007 个不同画面每秒。软件音轨播放 5\,760\,000 个 PCM 采样帧、零欠载。解码尺寸、显示器模式和实际新画面速率分别给出不同证据。4K 活动显示模式和物理像素刷新须由相应设备与外部共时钟仪器验证。源码定位见 \srcloc{src/native_preview.cpp}{534} 和 \srcloc{scripts/display_probe.cpp}{32}。
 
-\section{怎样证明 4K 解码和高刷画面都是真的}
+\chapter*{答辩复习与数据复查}
+\addcontentsline{toc}{chapter}{答辩复习与数据复查}
+\markboth{答辩复习与数据复查}{}
 
-全分辨率路径对已校验的接收 MKV 解析视频块，NVDEC 产生全尺寸 NV12，在 GPU 上把亮度与色度平面交给 D3D11。着色器按目标窗口做缩放与颜色转换，DXGI 提交。验证应把下列数值分开。
+\section{用三张图串起程序设计}
+
+\begin{enumerate}
+ \item 从图~\ref{fig:design-bpsk}指到第一处真实判决点，解释 40 点为何是一位、带通为何在 1 kHz、低通为何放在混频之后。接着用图~\ref{fig:design-dsb}判断有限帧、周期谱线和随机 PSD 的问题各在问什么。
+ \item 从图~\ref{fig:design-ofdm-iq}指到均衡后的四个参考点，用帧开销算出 8 MS/s 固定 BPSK 约 2.02 Mbit/s，说明为什么某组 3.5 Mbit/s 视频会积压，以及降码率、升阶和改变采样率各动了哪一个量。
+ \item 从图~\ref{fig:design-drop}的 180、116、64 三个数出发，逐层问 CRC、文件哈希、解码和呈现各测了什么。再看原生画面，分清解码 4K、窗口 2K 和每秒显示不同画面数这三个条件。
+\end{enumerate}
+
+\section{图与数字怎样复查}
+
+六张带函数标注的曲线由实际导出的 \id{--course-waveforms 3199}、\id{--sweep}、\id{--sync}、固定 OFDM 二进制文件快照及留档预览数据绘制。截图来自项目已归档的通带界面、仪器和测试画面，编号是本讲义添加的。时间波形由当前已构建的程序重跑，CUDA 稳态、真人语音和两分钟桌面结果引用留档，工况按各自报告解释。
 
 \begin{itemize}
- \item 3840×2160 表示接收解码面尺寸，2560×1440 表示本机显示目标，180.08 Hz 表示该场景的显示活动刷新率。
- \item 在留档的双轨桌面试验，120 秒顺序读到 14\,400 个不同编号，平均约 120.007 个不同画面每秒。细密条纹验证原尺寸缩放保留细节。独立显示器的物理 4K 输出需要记录对应的实际模式证据。
- \item 应用画面计数、桌面复制读取的编号和显示器发光都属于不同的测量层。截图或取证可走独立读回路径。
+ \item 课堂曲线、同步和 CUDA。课程参数见《项目实施指导书》。\par
+ \nolinkurl{docs/data/1.1.1/sync.csv}，\nolinkurl{docs/data/course-defense/cpu-cuda.csv}
+ \item 文件、语音及三种链路的有效位与样点。\par
+ \nolinkurl{docs/data/course-defense/real-media.json}\par
+ \nolinkurl{docs/data/1.3.1/hardware/manual-voice-confirmed.json}\par
+ \nolinkurl{docs/data/1.3.1/m5-m7-acceptance/m6-compare.csv}
+ \item 真实录像的冷启动与全尺寸桌面检查。\par
+ \nolinkurl{docs/data/course-defense/preview-window-recheck.json}\par
+ \nolinkurl{docs/data/1.3.1/native-4k120-desktop.json}
 \end{itemize}
-
-\section{实际复盘 解码 180 帧而界面只画了 116 帧}
-
-原屏幕录制截取 6 秒，30 fps。接收文件由 FFprobe 独立复解码出 180 帧，CRC 拒帧为零，接收 SHA-256 一致。原离屏省资源路径实际绘制 116 帧。48 帧保留容量的预览队列满时淘汰队首，丢弃计数为 64。冷启动阶段 \id{scale\_cuda} 参与后置缩放，启动延迟积累了一批画面，随后短时间集中交付。可见窗口的空缓存复测同样证明了预览队列超出瞬时处理量。
-
-将省资源缩放移到 NVDEC 内置路径后，HEVC 与 AV1 的现场短测各顺序绘制 180 帧，队列丢弃为零。同源 30 秒绘制 900 帧。这个例子在代码里先检查 \id{streamVideo()} 的有效负载和解码项，再看 \id{PlaybackBuffer::update()} 的丢弃计数，与 \id{StreamDisplay} 的实际绘制／提交分别对齐。
-
-\section{答辩时的断点和测量顺序}
-
-\small
-\begin{tabular}{@{}p{.19\linewidth}p{.38\linewidth}p{.36\linewidth}@{}}
-\toprule
-业务 & 先跟这些函数 & 记下这些证据\\
-\midrule
-基础通带与同步 & \id{startRun()}、\id{simulate()}、\id{designFir()}、\id{acquire()}、\id{recover()} & 采样率和 \(T\)、七节点、判决中心、频谱类型、误码与失锁\\
-文件和真人语音 & \id{transferFile()}、\id{transmit()}、\id{parseFrame()} & 交付负载、FEC 前错位、CRC、整文件或 PCM 的哈希\\
-连续文件、摄像头和直播 & \id{startSegment()}、\id{streamVideo()}、\id{AvPlayback::poll()} & 实际源、PTS、空口和墙钟、帧数、码率、音画偏差\\
-仪器和全尺寸预览 & \id{SignalMonitor::publish()}、\id{NativePreview::submit()} & I/Q 复算、物理层判决、解码尺寸、呈现计数、桌面编号\\
-\bottomrule
-\end{tabular}
-\normalsize
-
-\begin{WalkCode}
-.\build.ps1 -BuildDir build/guide-cuda -CudaCompiler (Get-Command nvcc.exe).Source
-ctest --test-dir build/guide-cuda --output-on-failure
-.\build\guide-cuda\psklab_check.exe --course-waveforms 3199
-.\build\guide-cuda\psklab_check.exe --filters
-.\build\guide-cuda\psklab_check.exe --sync
-.\build\guide-cuda\psklab_check.exe --compare
-.\build\guide-cuda\psklab_check.exe --benchmark
-\end{WalkCode}
-
-持续视频取证还需要以同源的 \id{verify-av.ps1}、\id{verify-signal.ps1}、\id{verify-preview.ps1} 配对复验软件计时、仪器开关和实际显示。软件音画偏差 P95 的项目门限为 80 ms。五分钟 720p60 与两分钟 4K120 的留档分别包含各自的源、设备、轨道、预览环境和硬件配置。屏幕、扬声器输出的物理端到端测量需用外部共同时间基准。
-
-\section{与本科课设及留档数据对照}
-
-本讲义采用教师原指导书与项目实施指导书的 M0–M7 顺序。可在项目的 \nolinkurl{docs/data/} 下查阅以下原始数据。
-
-\begin{itemize}
- \item 相位、频偏、帧起点和失锁例。 \nolinkurl{1.1.1/sync.csv}
- \item CPU／CUDA 稳态计时与真实业务恢复。 \nolinkurl{course-defense/cpu-cuda.csv}，\nolinkurl{course-defense/real-media.json}
- \item 三种调制链路的有效帧数与空口样点。 \nolinkurl{1.3.1/m5-m7-acceptance/m6-compare.csv}
- \item 高刷全尺寸桌面记录与录像冷启动复测。 \nolinkurl{1.3.1/native-4k120-desktop.json}，\nolinkurl{course-defense/preview-window-recheck.json}
-\end{itemize}
-
-下一个部分收录逐文件全部源代码，原始行号与本版本源文件一致，阅读条目按同一模块排序。

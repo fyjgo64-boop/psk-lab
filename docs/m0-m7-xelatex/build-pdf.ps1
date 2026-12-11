@@ -1,17 +1,23 @@
 param(
     [string]$Python = 'python',
     [string]$XeLaTeX = 'xelatex',
-    [string]$OutputFile = 'docs/PSK_Lab_M0-M7_带注释源码与通信原理.pdf'
+    [string]$OutputFile,
+    [switch]$DesignOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $labRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+if (-not $OutputFile) {
+    $OutputFile = if ($DesignOnly) { 'docs/PSK_Lab_M0-M7_程序设计与通信原理.pdf' }
+        else { 'docs/PSK_Lab_M0-M7_带注释源码与通信原理.pdf' }
+}
 $labOutput = [IO.Path]::GetFullPath([IO.Path]::Combine($labRoot, $OutputFile))
 if ($labRoot -notlike 'D:\*' -or $labOutput -notlike 'D:\*') {
     throw 'Keep the XeLaTeX inputs and build output on D:.'
 }
 
-$labWork = Join-Path $labRoot '.local/m0-m7-xelatex/build'
+$labWork = Join-Path $labRoot $(if ($DesignOnly) { '.local/m0-m7-xelatex/design' }
+    else { '.local/m0-m7-xelatex/build' })
 New-Item -ItemType Directory -Path $labWork -Force | Out-Null
 $env:TEMP = $labWork
 $env:TMP = $labWork
@@ -20,11 +26,20 @@ $env:MIKTEX_USERCONFIG = (New-Item -ItemType Directory -Path (Join-Path $labWork
 $env:MIKTEX_LOG_DIR = (New-Item -ItemType Directory -Path (Join-Path $labWork 'miktex-log') -Force).FullName
 $env:PYTHONUTF8 = '1'
 
-& $Python -B (Join-Path $PSScriptRoot 'generate_listings.py') (Join-Path $labWork 'source-listings.tex')
-if ($LASTEXITCODE -ne 0) { throw 'The annotated source index could not be rendered.' }
+if (-not $DesignOnly) {
+    & $Python -B (Join-Path $PSScriptRoot 'generate_listings.py') (Join-Path $labWork 'source-listings.tex')
+    if ($LASTEXITCODE -ne 0) { throw 'The annotated source index could not be rendered.' }
+}
+$edition = if ($DesignOnly) { '\designonlytrue' } else { '\designonlyfalse' }
+Set-Content -LiteralPath (Join-Path $labWork 'edition.tex') -Value $edition -Encoding utf8
 
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'main.tex'), (Join-Path $PSScriptRoot 'theory.tex') -Destination $labWork
-Copy-Item -LiteralPath (Join-Path $labRoot 'docs/PSK_Lab_课设波形图.pdf') -Destination (Join-Path $labWork 'course-waveforms.pdf')
+$labFigures = (New-Item -ItemType Directory -Path (Join-Path $labWork 'figures') -Force).FullName
+Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'figures') -File -Filter '*.pdf' |
+    Copy-Item -Destination $labFigures
+foreach ($screen in 'fir-ui.png', 'signal-instrument.png', 'live-receiver.png') {
+    Copy-Item -LiteralPath (Join-Path $labRoot "docs/figures/$screen") -Destination $labFigures
+}
 Push-Location -LiteralPath $labWork
 try {
     for ($pass = 1; $pass -le 2; $pass++) {

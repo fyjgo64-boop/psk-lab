@@ -7,6 +7,7 @@
 \usepackage{graphicx,booktabs,array}
 \usepackage{fvextra}
 \usepackage{fancyhdr}
+\usepackage{tikz}
 \usepackage[unicode,bookmarksnumbered,pdfencoding=auto]{hyperref}
 
 \setmainfont{Cambria}
@@ -19,7 +20,7 @@
 \emergencystretch=1.5em
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{5pt plus 1pt}
-\setcounter{tocdepth}{1}
+\setcounter{tocdepth}{2}
 \setcounter{secnumdepth}{-1}
 \makeatletter
 \renewcommand{\@pnumwidth}{2.2em}
@@ -33,7 +34,7 @@
 \definecolor{quiet}{HTML}{F0F5F6}
 \color{ink}
 \hypersetup{
-  pdftitle={PSK Lab M0–M7 带注释源码与通信原理},
+  pdftitle={PSK Lab M0–M7 程序设计与通信原理},
   pdfsubject={数字通信计算机仿真课程设计},
   colorlinks=true,linkcolor=accent,urlcolor=accent
 }
@@ -51,15 +52,27 @@
 \renewcommand{\headrulewidth}{0.35pt}
 \fancypagestyle{plain}{\fancyhf{}\fancyfoot[R]{\small\thepage}\renewcommand{\headrulewidth}{0pt}}
 \renewcommand{\chaptermark}[1]{\markboth{#1}{}}
+\graphicspath{{figures/}}
 
+\newif\ifdesignonly
+\InputIfFileExists{edition.tex}{}{}
 \newcommand{\id}[1]{\texttt{#1}}
-\newcommand{\filelink}[2]{\hyperlink{src:#1}{\nolinkurl{#2}}}
+\newcommand{\filelink}[2]{\ifdesignonly\nolinkurl{#2}\else\hyperlink{src:#1}{\nolinkurl{#2}}\fi}
+\newcommand{\srcloc}[2]{\filelink{#1}{#1}\textcolor{muted}{\small :#2}}
 \newcommand{\milestone}[2]{\chapter{\texorpdfstring{#1\quad #2}{#1\space #2}}\label{theory:#1}}
 \newcommand{\sourcechapter}[2]{\chapter{\texorpdfstring{#1\quad #2}{#1\space #2}}\label{list:#1}}
 \newcommand{\need}[1]{\textbf{验收要求}\quad #1\par}
 \newcommand{\branch}[1]{\textbf{调用路线}\quad #1\par}
 \newcommand{\checkitem}[1]{\textbf{怎样核验}\quad #1\par}
 \newcommand{\callto}{\ensuremath{\;\longrightarrow\;}}
+\newcommand{\pointmark}[3]{%
+  \node[circle,fill=accent,text=white,draw=white,line width=.45pt,
+    minimum size=15pt,inner sep=0pt,font=\small\bfseries] at (#2,#3) {#1};%
+}
+\newcommand{\pointarrow}[4]{%
+  \draw[->,accent,line width=1.1pt,preaction={draw,white,line width=2.1pt}]
+    (#1,#2) -- (#3,#4);%
+}
 \newcommand{\codefile}[5]{%
   \clearpage\hypertarget{src:#1}{}\section*{#2}%
   \addcontentsline{toc}{section}{\texorpdfstring{\protect\nolinkurl{#1}}{\detokenize{#1}}}%
@@ -94,24 +107,26 @@
   \vspace*{23mm}
   {\Large\color{accent}PSK Lab\par}
   \vspace{7mm}
-  {\fontsize{31}{45}\selectfont\bfseries M0–M7 带注释源码\\[2mm]与通信原理\par}
+  {\fontsize{31}{45}\selectfont\bfseries M0–M7 程序设计\\[2mm]与通信原理\par}
   \vspace{6mm}
   {\large 数字通信计算机仿真课程设计\par}
   \vspace{20mm}
   \textcolor{rulegray}{\rule{\linewidth}{1pt}}\par
   \vspace{5mm}
-  {\large 通带 PSK、复基带 OFDM 与真实音视频收发\par}
+  {\large 从比特和波形开始，读懂真实文件和音视频链路\par}
   \vspace{3mm}
-  从需求和调用入口追到 DSP 运算、通信帧与接收结果。\par
+  用本机仿真波形、仪器截图和实测计数解释设计选择。\par
   \vspace{2mm}
-  软件版本 1.3.1。第二部分收录工作区中的完整源码和验证脚本。\par
+  软件版本 1.3.1。\ifdesignonly\space 设计正文，适合复习及答辩。\else\space 完整参考本附带逐行源码与注释。\fi\par
   \vfill
   {\small 源码阅读与课程答辩\hfill XeLaTeX\par}
 \end{titlepage}
 \tableofcontents
 \mainmatter
-\part{从业务到 DSP 和通信链路}
+\ifdesignonly\else\part{从业务到程序设计与通信原理}\fi
 \input{theory.tex}
-\part{按 M0–M7 排列的完整源码清单}
-\input{source-listings.tex}
+\ifdesignonly\else
+  \part{附录 完整源码与注释}
+  \input{source-listings.tex}
+\fi
 \end{document}
