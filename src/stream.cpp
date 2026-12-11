@@ -724,9 +724,11 @@ QJsonObject TimestampStats::json() const
 CaptureFrames::CaptureFrames(int targetFps, bool synchronizeDevices, qint64 durationUs)
     : targetFps_(targetFps), synchronizeDevices_(synchronizeDevices), durationUs_(durationUs)
 {
-    // Cover the same scheduling interval for both capture tracks. The byte cap
-    // still bounds queues for large camera formats.
-    stats_.videoQueueLimit = synchronizeDevices_ ? std::max(8, targetFps_ * audioBufferMs / 1000 + 2) : 8;
+    // A cold encoder can take longer than eight 30 fps frames to read its first input.
+    // Reserve half a second for raw input. submit() still enforces the 64 MiB ceiling.
+    constexpr int rawStartupMs = 500;
+    const int reserveMs = synchronizeDevices_ ? audioBufferMs : rawStartupMs;
+    stats_.videoQueueLimit = std::max(8, targetFps_ * reserveMs / 1000 + 2);
     session_.start();
 }
 
@@ -1230,7 +1232,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         }
         decoderInput.closeParentReader();
     }
-    if (avCapture && !encoderInput.prepare()) {
+    // Raw BGRA and multiplexed A/V both need a synchronous FFmpeg stdin on Windows.
+    if (request.capture && !encoderInput.prepare()) {
         report.message = QStringLiteral("无法创建编码器输入管道（Win32 %1）。").arg(encoderInput.errorCode());
         terminate(decoder);
         return result;
@@ -1255,8 +1258,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         return result;
     }
     encoderOutput.closeParentWriter();
+    if (request.capture) encoderInput.closeParentReader();
     if (avCapture) {
-        encoderInput.closeParentReader();
         const auto header = rawAvHeader(QSize(width, media.videoHeight), media.videoFps,
                                         request.captureAudioRate, request.captureAudioChannels);
         if (!encoderInput.write(header.constData(), header.size())) {
@@ -1399,14 +1402,9 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             const bool durationReached = captureLimit > 0 && (!request.audio ? result.capturedFrames >= captureLimit
                 : !deviceClockCapture && firstCaptureNs > 0 && now - firstCaptureNs >= captureDurationNs);
             if (!captureSealed && ((stopNs != 0 && !drainingDevices) || durationReached || request.capture->sealed())) {
-                if (request.audio) {
-                    request.capture->seal();
-                    captureSealed = true;
-                } else {
-                    request.capture->close();
-                    encoder.closeWriteChannel();
-                    captureClosed = true;
-                }
+                if (request.audio) request.capture->seal();
+                else request.capture->close(); // Stop at the requested frame count, preserving pending pipe writes.
+                captureSealed = true;
             }
             if (!captureClosed && encoder.state() != QProcess::NotRunning && encoderInput.bytesToWrite() < captureBytes) {
                 auto sample = request.capture->take(request.audio);
@@ -1873,8 +1871,10 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             {"decoder_pipe_error_code", static_cast<qint64>(decoderInput.errorCode())},
             {"idle_ms", result.wallMs - ms(lastActivityNs)}
         };
-        if (deviceClockCapture) {
+        if (request.capture) {
             result.codecFailure.insert(QStringLiteral("encoder_input_close_requested"), captureClosed);
+            result.codecFailure.insert(QStringLiteral("encoder_input_pending_bytes"), encoderInput.bytesToWrite());
+            result.codecFailure.insert(QStringLiteral("encoder_input_written_bytes"), encoderInput.writtenBytes());
             result.codecFailure.insert(QStringLiteral("encoder_pipe_error_code"), static_cast<qint64>(encoderInput.errorCode()));
             result.codecFailure.insert(QStringLiteral("encoder_stderr_tail"), QString::fromLocal8Bit(txLog.tail));
             result.codecFailure.insert(QStringLiteral("decoder_stderr_tail"), QString::fromLocal8Bit(rxLog.tail));
