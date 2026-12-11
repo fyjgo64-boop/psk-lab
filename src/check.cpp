@@ -135,6 +135,18 @@ void courseWaveforms()
     Configuration config;
     const auto run = simulate(config);
     const auto noise = channelNoise(run);
+    for (const auto node : {Node::mixed, Node::rxLowPass}) {
+        const auto& iq = run.nodes[static_cast<std::size_t>(node)];
+        auto real = iq;
+        for (auto& sample : real) sample.imag(0);
+        const auto single = spectrum(iq, config.sampleRate, false, Backend::cpu);
+        const auto both = spectrum(real, config.sampleRate, true, Backend::cpu);
+        const auto half = both.hz.size() / 2;
+        for (std::size_t k = 0; k <= half; ++k) {
+            const double expected = both.amplitude[(half + k) % (2 * half)] * (k && k < half ? 2 : 1);
+            require(std::abs(single.amplitude[k] - expected) < 1e-12, "one-sided spectrum must match displayed I");
+        }
+    }
     for (std::size_t i = 0; i < noise.size(); ++i) {
         require(std::abs(noise[i] + run.nodes[2][i] - run.nodes[3][i]) < 1e-12,
                 "course AWGN trace must match the channel samples");

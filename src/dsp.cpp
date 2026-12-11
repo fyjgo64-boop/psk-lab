@@ -283,6 +283,10 @@ Spectrum spectrum(const Signal& signal, double sampleRate, bool complexInput,
         length *= 2;
     }
     auto data = signal;
+    // A one-sided plot represents the displayed I trace, including after complex mixing.
+    if (!complexInput) {
+        for (auto& sample : data) sample.imag(0);
+    }
     data.resize(length);
     fft(data, false, backend);
     const std::size_t bins = complexInput ? length : length / 2 + 1;

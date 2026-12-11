@@ -4,10 +4,14 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 
 enum class VideoCodec { passthrough, hevc, av1 };
+
+// Empty optional outputs are ignored. Read-only inputs may refer to the same file.
+bool checkOutputPaths(const QStringList& inputs, const QStringList& outputs);
 
 struct MediaRequest {
     QString input;

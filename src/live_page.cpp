@@ -1210,10 +1210,18 @@ void LivePage::exportReport()
     const auto file = QFileDialog::getSaveFileName(this, QStringLiteral("导出连续实验测量"), result_.media.output + QStringLiteral(".json"),
         QStringLiteral("JSON 文件 (*.json)"), nullptr, fileOptions);
     if (file.isEmpty()) return;
+    QStringList protectedFiles{request_.media.input, result_.media.output};
+    for (const auto& segment : segments_) protectedFiles << segment.toObject().value("output").toString();
+    const bool includeQuality = quality_.error.isEmpty() && quality_.frames > 0;
+    const auto qualityPath = includeQuality ? file + QStringLiteral(".quality.json") : QString{};
+    if (!checkOutputPaths(protectedFiles, {file, qualityPath})) {
+        status_(QStringLiteral("测量文件不能覆盖源片或接收片。"));
+        return;
+    }
     QSaveFile output(file);
     const auto document = QJsonDocument(runReport()).toJson();
-    const bool ok = output.open(QIODevice::WriteOnly) && output.write(document) == document.size() && output.commit();
-    if (ok && quality_.error.isEmpty() && quality_.frames > 0) writeQualityReport(file + QStringLiteral(".quality.json"), quality_);
+    const bool ok = output.open(QIODevice::WriteOnly) && output.write(document) == document.size() && output.commit()
+        && (!includeQuality || writeQualityReport(qualityPath, quality_));
     status_(ok ? QStringLiteral("连续链路测量已导出  %1").arg(file) : QStringLiteral("导出测量失败"));
 }
 

@@ -288,7 +288,7 @@ void Window::exportCsv()
         write("equiprobable_bpsk", "normalized_power_per_hz", study.randomBpskPsd, static_cast<int>(psk::Psk::bpsk));
     } else if (page_ == 1) {
         const auto& cfg = sweep_.config;
-        out << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms,seed,psk_order,fir_order,filter_method,bandwidth,phase_deg,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols\n";
+        out << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms,seed,psk_order,fir_order,filter_method,bandwidth,phase_deg,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols,course_window_target\n";
         for (const auto& p : sweep_.points) {
             out << p.sampleRate << ',' << p.ebN0Db << ',' << p.bits << ',' << p.errors << ',' << p.ber << ',';
             if (p.errors == 0) out << p.zeroErrorUpper95;
@@ -299,7 +299,7 @@ void Window::exportCsv()
                 << ',' << cfg.channel.phaseDegrees << ',' << cfg.channel.frequencyHz << ',' << cfg.channel.delaySymbols
                 << ',' << cfg.channel.clockPpm << ',' << cfg.channel.echoGain << ',' << cfg.channel.echoSamples << ','
                 << cfg.channel.fadeDepth << ',' << cfg.recoverSync << ',' << (cfg.backend == psk::Backend::cuda ? "CUDA" : "CPU")
-                << ',' << cfg.channel.frameDelaySymbols << '\n';
+                << ',' << cfg.channel.frameDelaySymbols << ',' << cfg.courseWindowTarget << '\n';
         }
     } else {
         const auto& run = observations_.run;

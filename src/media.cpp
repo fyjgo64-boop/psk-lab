@@ -16,8 +16,39 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <filesystem>
 #include <optional>
 #include <stdexcept>
+
+bool checkOutputPaths(const QStringList& inputs, const QStringList& outputs)
+{
+    const auto key = [](const QFileInfo& file) {
+        const auto canonical = file.canonicalFilePath();
+        if (!canonical.isEmpty()) return canonical;
+        // Also resolve junctions for files that have not yet been created.
+        const auto parent = file.dir().canonicalPath();
+        return parent.isEmpty() ? QDir::cleanPath(file.absoluteFilePath()) : QDir(parent).filePath(file.fileName());
+    };
+    auto protectedPaths = inputs;
+    for (const auto& path : outputs) {
+        if (path.isEmpty()) continue;
+        const QFileInfo target(path);
+        const auto name = key(target);
+        for (const auto& previous : protectedPaths) {
+            if (previous.isEmpty()) continue;
+            const QFileInfo other(previous);
+            std::error_code ec;
+            if (name.compare(key(other), Qt::CaseInsensitive) == 0
+                || (target.exists() && other.exists()
+                    && std::filesystem::equivalent(target.filesystemFilePath(), other.filesystemFilePath(), ec))) {
+                qWarning("Refusing conflicting input, output or diagnostic paths.");
+                return false;
+            }
+        }
+        protectedPaths.append(path);
+    }
+    return true;
+}
 
 namespace {
 
@@ -111,7 +142,7 @@ MediaResult transferFile(const MediaRequest& request, const TransferProgress& pr
         result.message = QStringLiteral("请选择可读取的发送文件与接收文件路径。");
         return result;
     }
-    if (source.canonicalFilePath().compare(destination.canonicalFilePath(), Qt::CaseInsensitive) == 0) {
+    if (!checkOutputPaths({request.input}, {request.output})) {
         result.message = QStringLiteral("请为接收文件选择另一个路径。");
         return result;
     }
@@ -258,6 +289,7 @@ MediaResult transferFile(const MediaRequest& request, const TransferProgress& pr
 
 bool writeMediaReport(const QString& filename, const MediaRequest& request, const MediaResult& result)
 {
+    if (!checkOutputPaths({request.input, request.output}, {filename})) return false;
     const auto& cfg = request.link;
     const double airSeconds = result.samples / cfg.sampleRate;
     const double netBits = result.written ? result.recoveredBytes * 8.0 : 0.0;

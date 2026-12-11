@@ -1134,7 +1134,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         || (request.liveInput && (request.repeatFile || request.capture || (!bilibiliInput && !validLiveSource(media.input))))
         || (request.capture && request.audio && (request.captureAudioRate < 8000 || request.captureAudioChannels < 1))
         || (!request.capture && !request.liveInput
-            && (!source.isFile() || source.canonicalFilePath().compare(target.canonicalFilePath(), Qt::CaseInsensitive) == 0))) {
+            && (!source.isFile() || !checkOutputPaths({media.input}, {media.output})))) {
         report.message = QStringLiteral("请选择有效的视频输入、MKV 接收路径和视频参数。");
         return result;
     }

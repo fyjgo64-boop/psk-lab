@@ -99,6 +99,7 @@ int fileExperiment(const QStringList& arguments)
         request.instrument = std::make_shared<psk::SignalMonitor>();
         request.instrument->setActive(true);
     }
+    if (!checkOutputPaths({request.input}, {request.output, request.output + QStringLiteral(".json"), instrumentFile})) return 2;
     const auto result = transferFile(request);
     if (!writeMediaReport(request.output + QStringLiteral(".json"), request, result)) return 3;
     if (request.instrument) {
@@ -176,6 +177,12 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
 #ifndef PSKLAB_QT_MULTIMEDIA
     if (microphoneGapMs) return 2;
 #endif
+    const auto& output = request.media.output;
+    const bool fileInput = !cameraInput && !syntheticInput && !request.liveInput;
+    if (!checkOutputPaths(fileInput ? QStringList{request.media.input} : QStringList{},
+            {output, output + QStringLiteral(".json"), instrumentFile, paintTrace, nativeTrace, request.previewDecodeTrace,
+             request.avTiming ? output + QStringLiteral(".av-timing.csv") : QString{},
+             flag("preview") && !cameraInput && !request.metricsOnly ? output + QStringLiteral(".png") : QString{}})) return 2;
     request.hardwareInput = flag("gpu-input") && !cameraInput && !syntheticInput;
     request.repeatFile = flag("loop");
     if (syntheticInput) {
@@ -493,6 +500,7 @@ int main(int argc, char** argv)
 #endif
     if (arguments.value(1) == QStringLiteral("--live")) return liveExperiment(app, arguments);
     if (arguments.value(1) == QStringLiteral("--quality") && arguments.size() == 5) {
+        if (!checkOutputPaths({arguments.at(2), arguments.at(3)}, {arguments.at(4)})) return 2;
         const auto result = measureQuality(arguments.at(2), arguments.at(3), QFileInfo(arguments.at(4)).absolutePath());
         return writeQualityReport(arguments.at(4), result) && result.error.isEmpty() ? 0 : 1;
     }

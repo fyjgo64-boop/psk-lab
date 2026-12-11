@@ -54,9 +54,11 @@ VideoQuality measureQuality(const QString& source, const QString& received, cons
     if (ffmpeg.isEmpty() || ffprobe.isEmpty() || !QFileInfo(source).isFile() || !QFileInfo(received).isFile()) {
         return {QStringLiteral("画质测量需要源视频、已恢复视频以及本机 FFmpeg/ffprobe。")};
     }
+    const auto referencePath = QFileInfo(source).absoluteFilePath();
+    const auto recoveredPath = QFileInfo(received).absoluteFilePath();
     const auto probe = run(ffprobe, {QStringLiteral("-v"), QStringLiteral("error"), QStringLiteral("-select_streams"),
         QStringLiteral("v:0"), QStringLiteral("-show_entries"), QStringLiteral("stream=width,height,avg_frame_rate,r_frame_rate"),
-        QStringLiteral("-of"), QStringLiteral("json"), received}, workingDirectory, cancelled);
+        QStringLiteral("-of"), QStringLiteral("json"), recoveredPath}, workingDirectory, cancelled);
     if (!probe.ok) return {QString::fromUtf8(probe.diagnostics).trimmed()};
     const auto streams = QJsonDocument::fromJson(probe.output).object().value(QStringLiteral("streams")).toArray();
     if (streams.isEmpty()) return {QStringLiteral("恢复文件中没有可比较的视频流。")};
@@ -67,15 +69,17 @@ VideoQuality measureQuality(const QString& source, const QString& received, cons
     if (fps.isEmpty() || fps == QStringLiteral("0/0")) fps = format.value(QStringLiteral("r_frame_rate")).toString();
     const QRegularExpression ratio(QStringLiteral("^[1-9][0-9]{0,8}/[1-9][0-9]{0,8}$"));
     if (width < 1 || height < 1 || !ratio.match(fps).hasMatch()) return {QStringLiteral("恢复视频的分辨率或帧率不可用。")};
+    // Round both clocks to a frame tick before framesync. MKV's 33 ms and 1/30 s
+    // must select the same frame. Preserve gaps instead of numbering frames anew.
     const auto filters = QStringLiteral(
-        "[0:v]fps=%1,scale=%2:%3,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[refp][refs];"
-        "[1:v]format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[rxp][rxs];"
+        "[0:v]fps=%1,scale=%2:%3,format=yuv420p,setpts=PTS-STARTPTS,settb=1/(%1),split=2[refp][refs];"
+        "[1:v]format=yuv420p,setpts=PTS-STARTPTS,settb=1/(%1),split=2[rxp][rxs];"
         "[rxp][refp]psnr=shortest=1[p];[rxs][refs]ssim=shortest=1[s]").arg(fps).arg(width).arg(height);
     QStringList arguments{QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("info"),
         QStringLiteral("-nostdin"), QStringLiteral("-progress"), QStringLiteral("pipe:1"), QStringLiteral("-nostats")};
     if (sourceOffsetUs > 0) arguments << QStringLiteral("-ss") << QString::number(sourceOffsetUs / 1e6, 'f', 6);
     arguments += {
-        QStringLiteral("-i"), source, QStringLiteral("-i"), received, QStringLiteral("-filter_complex_threads"), QStringLiteral("2"),
+        QStringLiteral("-i"), referencePath, QStringLiteral("-i"), recoveredPath, QStringLiteral("-filter_complex_threads"), QStringLiteral("2"),
         QStringLiteral("-filter_complex"), filters, QStringLiteral("-map"), QStringLiteral("[p]"), QStringLiteral("-map"),
         QStringLiteral("[s]"), QStringLiteral("-f"), QStringLiteral("null"), QStringLiteral("-")};
     const auto compare = run(ffmpeg, arguments, workingDirectory, cancelled);
