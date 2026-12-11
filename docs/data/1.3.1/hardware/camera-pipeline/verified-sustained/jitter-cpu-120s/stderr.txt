@@ -1,0 +1,1 @@
+FT_New_Face failed with index 0 : 2

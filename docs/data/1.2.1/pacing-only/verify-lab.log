@@ -1,0 +1,46 @@
+Internal ctest changing into directory: D:/ChatGPT/数字通信系统仿真平台/build/av-release
+Test project D:/ChatGPT/数字通信系统仿真平台/build/av-release
+    Start 1: dsp_and_link
+1/1 Test #1: dsp_and_link .....................   Passed    0.33 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.34 sec
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+Running warmup for 2 s.
+Running short-360p30 for 8 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+short-360p30: pass, frames 240/240/240, SHA256 True
+Running short-720p60 for 8 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+short-720p60: pass, frames 480/480/480, SHA256 True
+Running short-1080p60 for 8 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+short-1080p60: pass, frames 480/480/480, SHA256 True
+Running short-2160p60 for 8 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+short-2160p60: pass, frames 480/480/480, SHA256 True
+Running short-2160p120 for 20 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+short-2160p120: pass, frames 2400/2400/2400, SHA256 True
+Running comparison-single for 5 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+comparison-single: pass, frames 150/150/150, SHA256 True
+Running comparison-fixed for 5 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+comparison-fixed: pass, frames 150/150/150, SHA256 True
+Running comparison-adaptive for 5 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+comparison-adaptive: pass, frames 150/150/150, SHA256 True
+Running rejected-channel for 3 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+rejected-channel: pass, frames 90/0/0, SHA256 False
+Running synthetic-capture for 12 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+synthetic-capture: pass, frames 360/360/360, SHA256 True
+Running sustained-720p60 for 300 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+sustained-720p60: pass, frames 18000/18000/18000, SHA256 True
+Running sustained-2160p120-fixed for 120 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+sustained-2160p120-fixed: fail, frames 10025/9957/9957, SHA256 False

@@ -1,0 +1,17 @@
+{
+    "programs": [
+
+    ],
+    "stream_groups": [
+
+    ],
+    "streams": [
+        {
+            "codec_name": "av1",
+            "width": 3840,
+            "height": 2160,
+            "r_frame_rate": "120/1",
+            "nb_read_packets": "2400"
+        }
+    ]
+}

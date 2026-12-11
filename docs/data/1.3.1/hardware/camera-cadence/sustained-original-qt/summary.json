@@ -1,0 +1,25 @@
+{
+  "case": "capture-jitter-120s",
+  "build": "final-acceptance-cuda",
+  "app_sha256": "197a2b2fd2a30c33a8c88bab6371b32259df48b7c8d23d9b3451614760ef00d1",
+  "expected_video_frames": 3600,
+  "expected_pcm_frames": 5760000,
+  "capture_fps": 30,
+  "timestamp_fps": null,
+  "peak_rate_window_fps": null,
+  "video_last_pts_ms": 13833,
+  "queue_peak": 2,
+  "packet_p95_ms": 33,
+  "software_av_p95_ms": 16,
+  "pass": false,
+  "checks": {
+    "application": false,
+    "frame_count": false,
+    "frame_loss": false,
+    "source_clock": false,
+    "timestamps": false,
+    "audio": false,
+    "communication": true,
+    "output_scope": false
+  }
+}

@@ -1,0 +1,7 @@
+Signal ui verified.
+usage: verify-signal.py [-h] {ui,snapshot} ...
+verify-signal.py: error: unrecognized arguments: - - r e j e c t e d
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+Running continuous-smoke for 5 s.
+Parameter 'NoTypeInformation' is obsolete. This parameter is obsolete and has no effect. The default behavior is to not include type information. Use -IncludeTypeInformation to include type information.
+continuous-smoke pass=False, painted=150, P95=47 ms, rendered snapshots=19.

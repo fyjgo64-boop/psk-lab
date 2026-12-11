@@ -1,0 +1,17 @@
+{
+    "backend_override": "",
+    "devices": [
+    ],
+    "microphones": [
+        {
+            "default": false,
+            "name": "麦克风 (Steam Streaming Microphone)"
+        },
+        {
+            "default": true,
+            "name": "麦克风阵列 (Realtek(R) Audio)"
+        }
+    ],
+    "qt_platform": "offscreen",
+    "version": "1.3.1"
+}

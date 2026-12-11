@@ -195,6 +195,7 @@ void measureDecisions(Run& run, const Signal& symbols, std::size_t firstData)
     }
     const auto count = run.constellation.size();
     gain /= static_cast<double>(count);
+    run.decisionGain = gain;
     if (std::abs(gain) > 1e-10) {
         double error = 0;
         for (std::size_t i = 0; i < count; ++i) error += std::norm(run.constellation[i] - gain * symbols[i + firstData]);

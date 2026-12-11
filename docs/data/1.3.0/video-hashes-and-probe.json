@@ -1,0 +1,70 @@
+[
+  {
+    "Case": "720p60-off",
+    "Source": "input-720p60.mp4",
+    "SourceSHA256": "F3929C3125C74CEDC869DAE0FCF057AA782C5227F0B5C425FFBD2E0C4E331999",
+    "OutputSHA256": "549720F8289BE557F73AE53E8C892CB77FE368F1F2AC023A17D713F8E648FE61",
+    "TransmissionSHA256": "549720f8289be557f73ae53e8c892cb77fe368f1f2ac023a17d713f8e648fe61",
+    "ReceivedSHA256": "549720f8289be557f73ae53e8c892cb77fe368f1f2ac023a17d713f8e648fe61",
+    "Probe": [
+      {
+        "codec_name": "hevc",
+        "width": 1280,
+        "height": 720,
+        "r_frame_rate": "60/1",
+        "nb_read_packets": "18000"
+      }
+    ]
+  },
+  {
+    "Case": "720p60-on",
+    "Source": "input-720p60.mp4",
+    "SourceSHA256": "F3929C3125C74CEDC869DAE0FCF057AA782C5227F0B5C425FFBD2E0C4E331999",
+    "OutputSHA256": "F17A965CB4D731C95E6A94EB83B3C73F76D3BB3CBFF1D2EF8F90B05542183A6D",
+    "TransmissionSHA256": "f17a965cb4d731c95e6a94eb83b3c73f76d3bb3cbff1d2ef8f90b05542183a6d",
+    "ReceivedSHA256": "f17a965cb4d731c95e6a94eb83b3c73f76d3bb3cbff1d2ef8f90b05542183a6d",
+    "Probe": [
+      {
+        "codec_name": "hevc",
+        "width": 1280,
+        "height": 720,
+        "r_frame_rate": "60/1",
+        "nb_read_packets": "18000"
+      }
+    ]
+  },
+  {
+    "Case": "2160p120-off",
+    "Source": "input-2160p120.mp4",
+    "SourceSHA256": "CCF47358EAB342892DE4C1FDB86E7D982BB22E0213DB7B843A3A68387148F64E",
+    "OutputSHA256": "7DF58EFBDC324FAA40716FCE696FCE19A591BD0035EDB2A40CD865BE3012838D",
+    "TransmissionSHA256": "7df58efbdc324faa40716fce696fce19a591bd0035edb2a40cd865be3012838d",
+    "ReceivedSHA256": "7df58efbdc324faa40716fce696fce19a591bd0035edb2a40cd865be3012838d",
+    "Probe": [
+      {
+        "codec_name": "av1",
+        "width": 3840,
+        "height": 2160,
+        "r_frame_rate": "120/1",
+        "nb_read_packets": "14400"
+      }
+    ]
+  },
+  {
+    "Case": "2160p120-on",
+    "Source": "input-2160p120.mp4",
+    "SourceSHA256": "CCF47358EAB342892DE4C1FDB86E7D982BB22E0213DB7B843A3A68387148F64E",
+    "OutputSHA256": "C14E6AAB0CA336D63F820EA3991A2548F3740DC7CDE92A8C97001FC57F018021",
+    "TransmissionSHA256": "c14e6aab0ca336d63f820ea3991a2548f3740dc7cde92a8c97001fc57f018021",
+    "ReceivedSHA256": "c14e6aab0ca336d63f820ea3991a2548f3740dc7cde92a8c97001fc57f018021",
+    "Probe": [
+      {
+        "codec_name": "av1",
+        "width": 3840,
+        "height": 2160,
+        "r_frame_rate": "120/1",
+        "nb_read_packets": "14400"
+      }
+    ]
+  }
+]

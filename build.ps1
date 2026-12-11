@@ -125,7 +125,10 @@ if (($Deploy -or $Package) -and -not $CoreOnly) {
         }
     }
     if ($Package) {
-        $labRelease = if ($PackageLabel) { "1.1.1-$PackageLabel" } else { '1.1.1' }
+        $labVersion = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $labSource 'CMakeLists.txt')),
+            'project\(PSKLab VERSION ([0-9.]+)').Groups[1].Value
+        if (-not $labVersion) { throw 'Could not read the PSK Lab version from CMakeLists.txt.' }
+        $labRelease = if ($PackageLabel) { "$labVersion-$PackageLabel" } else { $labVersion }
         $labPortable = Join-Path $labBuild "portable\$labRelease\PSKLab"
         & cmake --install $labBuild --prefix $labPortable
         if ($LASTEXITCODE -ne 0) { throw 'Staging the portable application failed.' }
@@ -137,7 +140,8 @@ if (($Deploy -or $Package) -and -not $CoreOnly) {
         Copy-Item -LiteralPath (Join-Path $labSource 'README.md') -Destination $labPortable -Force
         Copy-Item -LiteralPath (Join-Path $labSource 'docs') -Destination $labPortable -Recurse -Force
         Copy-Item -LiteralPath (Join-Path $labSource 'scripts\install.ps1') -Destination (Join-Path $labPortable 'Install.ps1') -Force
-        & tar.exe -a -cf (Join-Path $labBuild "PSKLab-$labRelease-Windows-x64.zip") -C (Split-Path $labPortable) PSKLab
+        # Mark UTF-8 entry names so the Chinese reports extract on any Windows code page.
+        & tar.exe -a --options zip:hdrcharset=UTF-8 -cf (Join-Path $labBuild "PSKLab-$labRelease-Windows-x64.zip") -C (Split-Path $labPortable) PSKLab
         if ($LASTEXITCODE -ne 0) { throw 'Creating the portable ZIP failed.' }
     }
 }

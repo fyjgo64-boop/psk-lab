@@ -1,0 +1,25 @@
+{
+  "case": "camera-cadence-cpu",
+  "build": "camera-cadence-cpu",
+  "app_sha256": "1a60f6a37ac29ded36758ca957f134d0d52a528c3cec92ef5adc37e0d2c47a2c",
+  "expected_video_frames": 242,
+  "expected_pcm_frames": 384000,
+  "capture_fps": 30.333666084458258,
+  "timestamp_fps": 30.126510275668103,
+  "peak_rate_window_fps": 30.126511913577726,
+  "video_last_pts_ms": 4747,
+  "queue_peak": 2,
+  "packet_p95_ms": 32,
+  "software_av_p95_ms": 7,
+  "pass": false,
+  "checks": {
+    "application": false,
+    "frame_count": false,
+    "frame_loss": false,
+    "source_clock": false,
+    "timestamps": false,
+    "audio": false,
+    "communication": true,
+    "output_scope": true
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "Attempt": "IPv4 127.0.0.1 dynamic port UDP bind/send/receive",
+  "Passed": false,
+  "Type": "SocketException",
+  "Message": "由于连接方在一段时间后没有正确答复或连接的主机没有反应，连接尝试失败。",
+  "NativeErrorCode": 10060,
+  "SocketErrorCode": "TimedOut"
+}

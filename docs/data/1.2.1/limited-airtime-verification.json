@@ -1,0 +1,14 @@
+{
+  "IntegrityAndBackpressurePassed": true,
+  "RealtimeExpected": false,
+  "RealtimeObserved": false,
+  "Sha256": "b5b8fe181055253f5c5e689772d5b92851e16d8a89538185741f56f97866f8f9",
+  "Reason": "8 MS/s bounds the simulated air rate below the requested 8 Mbit/s video bitrate.",
+  "Track": {
+    "codec_name": "av1",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "120/1",
+    "nb_read_packets": "480"
+  }
+}

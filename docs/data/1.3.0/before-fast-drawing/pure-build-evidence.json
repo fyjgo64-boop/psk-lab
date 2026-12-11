@@ -1,0 +1,7 @@
+{
+  "RecordedAt": "2026-12-11T02:15:52.7852666+08:00",
+  "Candidate": "PSK Lab 1.3.0 with half-frame preview polling",
+  "PureBenchmarkAppSHA256": "D7DC844A609350D5D6F1D00B23D32839E9BD513D077CD286BC68D466A991BB45",
+  "RoutineSourceSHA256": "F3929C3125C74CEDC869DAE0FCF057AA782C5227F0B5C425FFBD2E0C4E331999",
+  "CoverageAppDir": "build/signal-release"
+}

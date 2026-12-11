@@ -1,0 +1,17 @@
+Running file-fixed (8 s).
+Signal snapshot verified.
+file-fixed pass=True, picture=240, audio=384000, marker P95=33.8119999999999 ms.
+Running file-single (8 s).
+Signal snapshot verified.
+file-single pass=True, picture=240, audio=384000, marker P95=26.895 ms.
+Running file-adaptive (8 s).
+Signal snapshot verified.
+file-adaptive pass=True, picture=240, audio=384000, marker P95=34.6869999999999 ms.
+Running synthetic-capture (12 s).
+Signal snapshot verified.
+synthetic-capture pass=True, picture=360, audio=576000, marker P95=68.3119999999999 ms.
+Running rejected-channel (3 s).
+Signal snapshot verified.
+rejected-channel pass=True, picture=0, audio=0, marker P95= ms.
+Running missing-track (3 s).
+missing-track pass=True, picture=0, audio=0, marker P95= ms.

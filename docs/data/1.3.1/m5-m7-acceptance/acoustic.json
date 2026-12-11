@@ -1,0 +1,107 @@
+{
+  "capture_exit": 0,
+  "device": {
+    "captured_frames": 91200,
+    "input": "麦克风阵列 (Realtek(R) Audio)",
+    "input_format_supported": true,
+    "output": "扬声器 (Realtek(R) Audio)",
+    "output_format_supported": true,
+    "permission": "granted",
+    "play_requested_ms": 447.8086,
+    "play_volume": 0.1,
+    "record_channels": 1,
+    "record_limit_ms": 2200,
+    "reference_frequency_hz": [
+      773,
+      997,
+      1297
+    ],
+    "sample_rate": 48000,
+    "sink_error": 0,
+    "sink_processed_ms": 1200,
+    "source_error": 0
+  },
+  "acoustic": {
+    "envelope_correlation": 0.10918496824901974,
+    "estimated_start_ms_on_pcm_timeline": 510.0,
+    "quiet_rms_dbfs": -96.66296766522699,
+    "capture_rms_dbfs": -79.07442257344448,
+    "capture_peak_dbfs": -56.157595177235635,
+    "tones": [
+      {
+        "expected_hz": 773,
+        "dominant_hz": 180.0,
+        "rms_dbfs": -73.93721921961765,
+        "known_tone_power_fraction": 2.936570536168587e-06
+      },
+      {
+        "expected_hz": 997,
+        "dominant_hz": 1995.0,
+        "rms_dbfs": -94.66875267837563,
+        "known_tone_power_fraction": 0.0006890563211161759
+      },
+      {
+        "expected_hz": 1297,
+        "dominant_hz": 2595.0,
+        "rms_dbfs": -94.5928807631513,
+        "known_tone_power_fraction": 0.0014798709529929529
+      }
+    ],
+    "offset_from_app_play_request_ms": 62.19139999999999
+  },
+  "encode_ms": 83.49599997745827,
+  "link": {
+    "corrected_words": 0,
+    "fec": true,
+    "frame_compute_p95_ms": 0.8114,
+    "frames": 11,
+    "link_sample_rate_hz": 2000000,
+    "link_samples": 179520,
+    "link_wall_ms": 8.455,
+    "mode": "fixed QPSK-OFDM",
+    "rejected_frames": 0,
+    "rx_bytes": 11262,
+    "sample_snr_db": 25,
+    "seed": 3199,
+    "tx_bytes": 11262,
+    "wire_bit_errors": 0,
+    "wire_bits": 160160,
+    "encoded_opus_sha256": "c745c5b5968c32edd3d39a72f640800454ba9c5906b013e8ee2bb9fbd4c32717",
+    "recovered_opus_sha256": "c745c5b5968c32edd3d39a72f640800454ba9c5906b013e8ee2bb9fbd4c32717",
+    "ber_before_fec": 0.0,
+    "payload_bit_errors_after_fec": 0
+  },
+  "decode_ms": 69.82920004520565,
+  "recovery": {
+    "envelope_correlation": 0.11238855400454562,
+    "estimated_start_ms_on_pcm_timeline": 510.0,
+    "quiet_rms_dbfs": -96.0583686160818,
+    "capture_rms_dbfs": -82.21490793527568,
+    "capture_peak_dbfs": -59.182948683848615,
+    "tones": [
+      {
+        "expected_hz": 773,
+        "dominant_hz": 180.0,
+        "rms_dbfs": -77.22575611833403,
+        "known_tone_power_fraction": 1.8609769872023554e-05
+      },
+      {
+        "expected_hz": 997,
+        "dominant_hz": 1995.0,
+        "rms_dbfs": -94.6786398649318,
+        "known_tone_power_fraction": 0.0007483797221100998
+      },
+      {
+        "expected_hz": 1297,
+        "dominant_hz": 2595.0,
+        "rms_dbfs": -94.59652162810033,
+        "known_tone_power_fraction": 0.0008227289443750618
+      }
+    ],
+    "decoded_frames": 91200,
+    "pcm_correlation": 0.9785366681647311
+  },
+  "verdict": "FAIL",
+  "latency_scope": "Application playback-request to matched PCM offset and core compute. No calibrated physical latency.",
+  "criteria": "Both envelope scores >= 0.65, each expected-band power fraction >= 0.30, pcm R >= 0.90, peak < -0.1 dBFS, identical Opus bytes."
+}

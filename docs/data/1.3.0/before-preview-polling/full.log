@@ -1,0 +1,6 @@
+Running warmup for 4 s.
+warmup pass=True, painted=120, P95=46 ms, rendered snapshots=0.
+Signal ui verified.
+Running continuous-smoke for 5 s.
+continuous-smoke pass=False, painted=150, P95=47 ms, rendered snapshots=19.
+Running 720p60-off for 300 s.

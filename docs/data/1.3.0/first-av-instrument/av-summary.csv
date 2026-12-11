@@ -1,0 +1,16 @@
+"Case","Pass","Exit","Seconds","Source","Platform","Sink","VideoEncoded","VideoDecoded","VideoPainted","VideoFps","VideoQueueDrops","AudioDecodedSamples","AudioPlayedSamples","AudioGapSamples","AudioOverlapSamples","AudioDroppedSamples","AudioUnderruns","AudioSilenceSamples","WallSeconds","PacketErrors","Packets","WireErrors","WallMbps","AirMbps","FirstPaintMs","PacketP95Ms","PacketPeakMs","PaintSkewP95Ms","MarkerSkewP95Ms","PresentationOffsetP95Ms","MarkerPairs","HostPeakMiB","VRAMPeakMiB","MkvSha256","PcmSha256","SignalSnapshotVerified","Status"
+"file-fixed","False","0","8","file","offscreen","paced-null","240","240","240","29.04860354004028","0","384000","384000","0","0","0","16","0","8.3302695","0","1006","0","0.9073838487458299","1.841585779441001","676.9342","47","64.4193","53","35.22900000000027","818.351","8","373.61328125","3709.953125","True","True","True","已从解调数据恢复 240 帧画面和 384000 个 PCM 采样帧，CRC32 与 SHA-256 校验通过。"
+"file-single","True","0","8","file","offscreen","paced-null","240","240","240","29.982496996042336","0","384000","384000","0","0","0","0","0","8.3272228","0","1004","0","0.9077158353442879","2.049166426292652","651.0602","35","62.0628","34","30.041000000000167","565.442","8","370.48828125","3710.703125","True","True","True","已从解调数据恢复 240 帧画面和 384000 个 PCM 采样帧，CRC32 与 SHA-256 校验通过。"
+"file-adaptive","False","0","8","file","offscreen","paced-null","240","240","240","28.24894349542309","0","384000","384000","0","0","0","19","0","8.3455936","0","1005","16","0.9057177191086803","6.870655819660955","723.6312","31","35.0246","45","75.72900000000027","1070.659","8","376.671875","3710.703125","True","True","True","已从解调数据恢复 240 帧画面和 384000 个 PCM 采样帧，CRC32 与 SHA-256 校验通过。"
+"synthetic-capture","False","0","12","capture","offscreen","paced-null","360","360","360","28.610852344945858","0","576000","576000","0","0","0","27","48","12.1821406","0","233","0","0.057898527291664975","0.7419506858537406","561.5217","33","34.7794","47","134.5","994.148","12","372.9296875","3694.203125","True","True","True","已从解调数据恢复 360 帧画面和 576000 个 PCM 采样帧，CRC32 与 SHA-256 校验通过。"
+"rejected-channel","True","1","3","file","offscreen","paced-null","90","0","0","0","0","0","0","0","0","0","0","0","3.2942822","384","384","2640829","0","0","0","39","59.1807","0",,,,"342.91796875","3696.203125",,,"True","接收流解码中断
+[in#0 @ 00000222832fa680] EBML header parsing failed
+[in#0 @ 00000222f6602080] Error opening input: Invalid data found when processing input
+Error opening input file pipe:0.
+Error opening input files: Invalid data found when processing input"
+"missing-track","True","1","3","file","offscreen","paced-null","0","0","0","0","0","0","0","0","0","0","0","0","0.17048929999999998","0","0","0","0","0","0","0","0","0",,,,"284.453125","3521.40625",,,"True","NVENC 编码失败
+Stream map '' matches no streams.
+To ignore this, add a trailing '?' to the map.
+Failed to set value '0:a:0' for option 'map': Invalid argument
+Error parsing options for output file pipe:1.
+Error opening output files: Invalid argument"

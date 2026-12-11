@@ -66,6 +66,7 @@ struct Run {
     Bits sent;
     Bits received;
     Signal constellation;
+    Complex decisionGain{};
     std::vector<double> decisionSample;
     SyncResult sync;
     std::string recoveredId;

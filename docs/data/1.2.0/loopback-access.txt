@@ -1,0 +1,16 @@
+Windows restricted executor, 2026-12-11 local time
+
+UDP
+  Receiver bound to 127.0.0.1 on an ephemeral port.
+  Sender reported 15 bytes sent to the same port.
+  ReceiveAsync().Wait(750) returned False.
+
+TCP
+  Listener started on 127.0.0.1 on an ephemeral port.
+  TcpClient.ConnectAsync to that port failed.
+  Socket error: 以一种访问权限不允许的方式做了一个访问套接字的尝试。
+
+The A/V UDP relay test reported Error opening input: I/O error.
+See udp-live-source.mkv.json for the application result.
+The approval request for an out-of-sandbox run of verify-av.ps1 -LiveFixture
+failed to start (approval request failed).

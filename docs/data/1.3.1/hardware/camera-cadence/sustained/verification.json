@@ -1,0 +1,25 @@
+{
+  "case": "capture-jitter-120s",
+  "build": "camera-cadence-cuda",
+  "app_sha256": "84c7723bb245fc3d1b4f31c998f3e1c5afc77a217fb4942ad3932e327846c476",
+  "expected_video_frames": 3600,
+  "expected_pcm_frames": 5760000,
+  "capture_fps": 30,
+  "timestamp_fps": 30,
+  "peak_rate_window_fps": 30,
+  "video_last_pts_ms": 16133,
+  "queue_peak": 2,
+  "packet_p95_ms": 32,
+  "software_av_p95_ms": 17,
+  "pass": false,
+  "checks": {
+    "application": false,
+    "frame_count": false,
+    "frame_loss": false,
+    "source_clock": false,
+    "timestamps": false,
+    "audio": false,
+    "communication": true,
+    "output_scope": false
+  }
+}

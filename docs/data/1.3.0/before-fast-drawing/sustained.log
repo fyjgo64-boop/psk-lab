@@ -1,0 +1,7 @@
+Running warmup for 4 s.
+warmup pass=True, painted=120, P95=46 ms, rendered snapshots=0.
+Running 720p60-off for 300 s.
+720p60-off pass=True, painted=18000, P95=33 ms, rendered snapshots=0.
+Running 720p60-on for 300 s.
+720p60-on pass=False, painted=15153, P95=33 ms, rendered snapshots=1165.
+Running 2160p120-off for 120 s.

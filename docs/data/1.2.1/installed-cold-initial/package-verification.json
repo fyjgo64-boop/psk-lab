@@ -1,0 +1,46 @@
+{
+  "Archive": "PSKLab-1.2.1-M5-AV-Windows-x64.zip",
+  "ArchiveBytes": 277398677,
+  "ArchiveSHA256": "E3BB8D3E2C1302CE63338BCC67F4C9F97E47629A274121611336D66B56A91016",
+  "InstalledFiles": 1655,
+  "InstalledEntrySHA256": {
+    "PSKLab.exe": "9A29264B8C123800B0C3189BC5C071ED4653709982202B627059FB8200905BC1",
+    "psklab_display_probe.exe": "67629DAD9AC298789373BFD30092A3247E7E5BFB8D188CD77250E890846E068A",
+    "README.md": "47B8A525657FF181158951DA4EA817294C53137715A9A4B97FB0A0C74B6C834C",
+    "scripts/verify-av.ps1": "1A54CE7AF7F9F796D8920E8E2895AA142D638A935D77ECDB3E4F72ABA91EAF12",
+    "scripts/verify-av.py": "12744BAE4B0B0ED0C319AB9BBFF7A45B5EDA7F8A191E332C651C08E64B9391FE",
+    "docs/项目实施指导书.md": "B7A2534703F4C51172F077639A830B44E06155BF0CFD6019DFFDF7B3ACDE0675",
+    "docs/实验报告.md": "FDE56B6E923C80A7F6019C8CE8AA9935296ED58A75FBDA37114B449C74D54D8D",
+    "docs/PSK_Lab_课程设计报告.docx": "39B9AC747FAB582A4F66D062DA48DCD28451BF96E06535652CAB05E50EBF127F",
+    "docs/data/1.2.0/av-summary.csv": "1A4DE06DEBC71B70B9C127448EA18278E32AE7A5859CD27D4FBFEBB90AD4AAA7",
+    "docs/data/1.2.1/video-summary.csv": "5E78C794FAEEC89A7AC86A34BB84854C80DD9C37EE4843386FB470B76177A1BB",
+    "docs/data/1.2.1/timing-and-video-verification.json": "EE004F20261AD2B4E7CC2A1DFB66B58B7FB4B557C24E5A24B6FD787540C19B45"
+  },
+  "InstalledTextVerified": true,
+  "InstalledTextSHA256": "691A0C9DC4F190BE74FD38665BA4ECA3C291A9D91F860CC16513C2AB832D33D1",
+  "InstalledAvFixturePassed": false,
+  "QtPlatform": "offscreen",
+  "Version": "1.2.1",
+  "InstalledPure4k120": {
+    "Passed": true,
+    "Exit": 0,
+    "Encoded": 2400,
+    "Decoded": 2400,
+    "Painted": 2400,
+    "PacketP95Ms": 49,
+    "PacketPeakMs": 101.046,
+    "SenderQueuePeakBytes": 91658,
+    "SHA256": "7773f8e5d7c8e27e0f62103c042733f6a036cf84832ace54570df389737f4885",
+    "FfprobeTrack": {
+      "codec_name": "av1",
+      "width": 3840,
+      "height": 2160,
+      "r_frame_rate": "120/1",
+      "nb_read_packets": "2400"
+    },
+    "Status": "连续流已从解调数据恢复，NVDEC 解码 2400 帧，CRC32 与 SHA-256 校验通过。"
+  },
+  "InstalledAvSummary": "installed-av/av-summary.csv",
+  "InstalledAvError": "The installed A/V fixture did not meet all acceptance criteria.",
+  "VerifiedAt": "2026-12-11T01:29:28.4407654+08:00"
+}

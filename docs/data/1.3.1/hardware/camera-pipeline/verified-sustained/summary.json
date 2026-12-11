@@ -1,0 +1,60 @@
+[
+  {
+    "case": "jitter-cpu-120s",
+    "backend": "CPU",
+    "codec": "hevc",
+    "duration_s": 120,
+    "expected_video_frames": 3600,
+    "expected_pcm_frames": 5760000,
+    "exit_code": 0,
+    "checks": {
+      "passed_playback": true,
+      "complete_pictures": true,
+      "zero_picture_loss": true,
+      "capture_window": true,
+      "picture_pts": true,
+      "complete_pcm": true,
+      "continuous_pcm": true,
+      "communication": true,
+      "clean_pipe_close": true,
+      "output_scope": true,
+      "independent_av": true,
+      "packet_pts_and_dts": true
+    },
+    "first_picture_ms": 53.01280000000003,
+    "pcm_queue_peak_frames": 31560,
+    "video_last_pts_ms": 119967,
+    "packet_p95_ms": 32,
+    "audio_video_p95_ms": 14,
+    "passed": true
+  },
+  {
+    "case": "jitter-cuda-120s",
+    "backend": "CUDA",
+    "codec": "hevc",
+    "duration_s": 120,
+    "expected_video_frames": 3600,
+    "expected_pcm_frames": 5760000,
+    "exit_code": 0,
+    "checks": {
+      "passed_playback": true,
+      "complete_pictures": true,
+      "zero_picture_loss": true,
+      "capture_window": true,
+      "picture_pts": true,
+      "complete_pcm": true,
+      "continuous_pcm": true,
+      "communication": true,
+      "clean_pipe_close": true,
+      "output_scope": true,
+      "independent_av": true,
+      "packet_pts_and_dts": true
+    },
+    "first_picture_ms": 88.9358,
+    "pcm_queue_peak_frames": 31560,
+    "video_last_pts_ms": 119967,
+    "packet_p95_ms": 33,
+    "audio_video_p95_ms": 16,
+    "passed": true
+  }
+]

@@ -1,0 +1,62 @@
+{
+  "test_date_local": "2026-12-11",
+  "software_version": "1.3.1",
+  "acoustic": {
+    "trial_result": "FAIL",
+    "realtek_endpoint_io": "PASS",
+    "opus_and_fixed_ofdm_recovery": "PASS",
+    "estimate_of_acoustic_latency_valid": false,
+    "capture_duration_limit_ms": 2200,
+    "raw_recording_retained": false
+  },
+  "udp_live": {
+    "trial_result": "FAIL",
+    "socket_probe_native_error": 10060,
+    "approved_session_retry": "BLOCKED",
+    "retry_dispatch_error": "approval request failed"
+  },
+  "camera": {
+    "trial_result": "BLOCKED",
+    "pnp_name": "Integrated Camera",
+    "pnp_manufacturer": "Realtek",
+    "pnp_status": "Started",
+    "qt_video_devices": 0,
+    "safe_scene_confirmed": false,
+    "device_open_attempted": false,
+    "capture_fps": null,
+    "capture_resolution": null
+  },
+  "physical_av_and_end_to_end": {
+    "trial_result": "BLOCKED",
+    "shared_external_timebase_available": false
+  },
+  "native_preview_and_display": {
+    "trial_result": "BLOCKED",
+    "dispatch_error": "approval request failed",
+    "probe_executed": false,
+    "current_screen_resolution": null,
+    "visible_preview_fps": null,
+    "observed_desktop_markers": null
+  },
+  "windows_restart_first_run": {
+    "trial_result": "BLOCKED",
+    "new_offscreen_process_startup": "PASS",
+    "windows_boot_age_seconds_at_first_process": 324700.718,
+    "windows_restarted": false
+  },
+  "word_native_pagination_and_pdf": {
+    "trial_result": "BLOCKED",
+    "dispatch_error": "approval request failed",
+    "native_export_attempt_executed": false,
+    "native_pages": null,
+    "layout_preview_pages": 16
+  },
+  "git_release": {
+    "trial_result": "BLOCKED",
+    "git_metadata_access": "read-only",
+    "head": "d654fa1d8934db43e3c22a8c20ac1f0fc1bd8d30",
+    "local_origin_main_tracking": "d654fa1d8934db43e3c22a8c20ac1f0fc1bd8d30",
+    "release_tag": "v1.3.1",
+    "local_release_tag_exists": false
+  }
+}

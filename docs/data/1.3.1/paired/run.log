@@ -1,0 +1,15 @@
+Running pair-1-off (8 s).
+pair-1-off pass=True, picture=240, audio=384000, marker P95=30.6450000000004 ms.
+Running pair-1-on (8 s).
+Signal snapshot verified.
+pair-1-on pass=True, picture=240, audio=384000, marker P95=32.895 ms.
+Running pair-2-on (8 s).
+Signal snapshot verified.
+pair-2-on pass=True, picture=240, audio=384000, marker P95=34.0619999999999 ms.
+Running pair-2-off (8 s).
+pair-2-off pass=True, picture=240, audio=384000, marker P95=28.2079999999996 ms.
+Running pair-3-off (8 s).
+pair-3-off pass=True, picture=240, audio=384000, marker P95=26.8539999999998 ms.
+Running pair-3-on (8 s).
+Signal snapshot verified.
+pair-3-on pass=True, picture=240, audio=384000, marker P95=25.4160000000002 ms.

@@ -1,4 +1,7 @@
 #include "live_page.hpp"
+#include "av_container.hpp"
+#include "av_playback.hpp"
+#include "native_preview.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -10,13 +13,16 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTextStream>
 #include <QTimer>
 #include <QtConcurrentRun>
 
@@ -27,11 +33,29 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+
+#ifdef Q_OS_WIN
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace {
 
 constexpr auto fileOptions = QFileDialog::DontUseNativeDialog;
 constexpr double mib = 1048576.0;
+
+qint64 paintClockTicks()
+{
+#ifdef Q_OS_WIN
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return now.QuadPart;
+#else
+    return 0;
+#endif
+}
 
 QPushButton* liveButton(const QString& text)
 {
@@ -51,32 +75,102 @@ QLabel* liveLabel(const QString& text, const char* style = "muted")
 
 int previewPollIntervalMs(int fps)
 {
-    // Poll faster at high frame rates so timer jitter does not limit queue consumption.
-    return std::max(4, (fps > 60 ? 500 : 1000) / std::max(1, fps));
+    // Leave another polling opportunity in each frame period when the GUI is busy drawing.
+    return std::max(4, 500 / std::max(1, fps));
 }
 
-void PlaybackBuffer::update(QImage image, const StreamResult& stats)
+void PreviewCadence::reset(int fps)
+{
+    periodNs_ = fps > 0 ? 1000000000LL / fps : 0;
+    prefillFrames_ = static_cast<std::size_t>(std::max(2, fps / 6 + (fps % 6 != 0)));
+    idealNextNs_ = -1;
+    earliestNextNs_ = 0;
+}
+
+bool PreviewCadence::ready(qint64 nowNs, std::size_t queued, bool finished) const
+{
+    return idealNextNs_ < 0 ? finished || queued >= prefillFrames_ : nowNs >= std::max(idealNextNs_, earliestNextNs_);
+}
+
+void PreviewCadence::painted(qint64 nowNs)
+{
+    // Keep the ideal timeline through late timer wakeups. Separately limit how
+    // close consecutive backing-store updates can be while the queue catches up.
+    idealNextNs_ = idealNextNs_ < 0 ? nowNs + periodNs_ : idealNextNs_ + periodNs_;
+    earliestNextNs_ = nowNs + periodNs_ * 4 / 5;
+}
+
+int PreviewCadence::nextPollMs(qint64 nowNs) const
+{
+    const auto dueNs = std::max(idealNextNs_, earliestNextNs_);
+    if (dueNs <= nowNs) return 2;
+    return static_cast<int>((dueNs - nowNs + 999999) / 1000000);
+}
+
+void PlaybackBuffer::update(TimedCaptureFrame frame, const StreamResult& stats)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (image.isNull()) {
+    if (!frame.pcm.isEmpty()) {
+        constexpr auto pcmLimit = playbackSampleRate * playbackFrameBytes * 2;
+        if (queuedPcmBytes_ + frame.pcm.size() > pcmLimit) {
+            if (!audioDroppedSamples_) firstAudioOverflowPtsMs_ = frame.ptsMs;
+            audioDroppedSamples_ += frame.pcm.size() / playbackFrameBytes;
+            return;
+        }
+        queuedPcmBytes_ += frame.pcm.size();
+        audioPeakSamples_ = std::max(audioPeakSamples_, queuedPcmBytes_ / playbackFrameBytes);
+        pcm_.push_back(std::move(frame));
+        return;
+    }
+    if (!frame.hasVideo()) {
         stats_ = stats;
         return;
     }
-    constexpr std::size_t capacity = 48;
-    if (frames_.size() == capacity) {
+    if (frames_.size() == videoCapacity_) {
         frames_.pop_front();
         ++dropped_;
     }
-    frames_.push_back(std::move(image));
+    lastVideoMs_ = frame.ptsMs;
+    frames_.push_back(std::move(frame));
 }
 
-QImage PlaybackBuffer::take()
+TimedCaptureFrame PlaybackBuffer::take(qint64 throughMs)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (frames_.empty()) return {};
+    if (frames_.empty() || frames_.front().ptsMs > throughMs) return {};
     auto frame = std::move(frames_.front());
     frames_.pop_front();
     return frame;
+}
+
+TimedCaptureFrame PlaybackBuffer::takeAudio()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (pcm_.empty()) return {};
+    auto frame = std::move(pcm_.front());
+    queuedPcmBytes_ -= frame.pcm.size();
+    pcm_.pop_front();
+    return frame;
+}
+
+PlaybackBuffer::QueueState PlaybackBuffer::queueState()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    QueueState state;
+    state.hasVideo = !frames_.empty();
+    state.videoFrames = frames_.size();
+    state.hasAudio = !pcm_.empty();
+    if (state.hasVideo) state.firstVideoMs = frames_.front().ptsMs;
+    state.lastVideoMs = lastVideoMs_;
+    if (state.hasAudio) {
+        state.firstAudioMs = pcm_.front().ptsMs;
+        state.audioEndMs = pcm_.back().ptsMs + pcm_.back().pcm.size() * 1000 / (playbackSampleRate * playbackFrameBytes);
+        state.audioSampleFrames = queuedPcmBytes_ / playbackFrameBytes;
+    }
+    state.audioDroppedSamples = audioDroppedSamples_;
+    state.audioPeakSamples = audioPeakSamples_;
+    state.firstAudioOverflowPtsMs = firstAudioOverflowPtsMs_;
+    return state;
 }
 
 StreamResult PlaybackBuffer::stats()
@@ -88,7 +182,7 @@ StreamResult PlaybackBuffer::stats()
 bool PlaybackBuffer::empty()
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    return frames_.empty();
+    return frames_.empty() && pcm_.empty();
 }
 
 std::uint64_t PlaybackBuffer::dropped()
@@ -111,27 +205,131 @@ void StreamDisplay::display(QImage image)
     repaint();
 }
 
-void StreamDisplay::displayPending(PlaybackBuffer& playback, int fps)
+bool StreamDisplay::submit(TimedCaptureFrame frame)
 {
-    // A timer wake can cover multiple frames at high rates, especially on an occluded desktop.
-    const int framesPerWake = fps > 60 ? 4 : 1;
-    for (int count = 0; count < framesPerWake; ++count) {
-        auto image = playback.take();
-        if (image.isNull()) break;
-        display(std::move(image));
+    if (frame.gpuImage) {
+        if (!native_ || !native_->submit(*frame.gpuImage, frame.videoIndex, frame.ptsMs)) return false;
+        recordPresented();
+        return true;
+    }
+    const auto previous = presented_;
+    display(std::move(frame.image));
+    if (captureIndex_ >= 0 && frame.videoIndex == captureIndex_) captured_ = grab().toImage();
+    return presented_ > previous;
+}
+
+int StreamDisplay::markerLightness(const TimedCaptureFrame& frame)
+{
+    if (frame.gpuImage) return NativePreview::markerLightness(*frame.gpuImage);
+    return frame.image.pixelColor(24, 20).lightness();
+}
+
+bool StreamDisplay::canSubmit() { return !native_ || native_->canSubmit(); }
+
+bool StreamDisplay::startNativeClock(std::function<void()> poll)
+{
+    return native_ && native_->startPolling(this, std::move(poll));
+}
+
+void StreamDisplay::stopNativeClock()
+{
+    if (native_) native_->stopPolling();
+}
+
+bool StreamDisplay::configureNative(bool windowed, QSize size, bool trace, qint64 captureIndex)
+{
+    if (windowed) {
+        nativeSurface_ = new QWidget(this);
+        nativeSurface_->setAttribute(Qt::WA_NativeWindow);
+        nativeSurface_->setAttribute(Qt::WA_NoSystemBackground);
+        nativeSurface_->setAttribute(Qt::WA_OpaquePaintEvent);
+        nativeSurface_->setAttribute(Qt::WA_TransparentForMouseEvents);
+        nativeSurface_->setGeometry(rect());
+    }
+    native_ = std::make_shared<NativePreview>(nativeSurface_ ? nativeSurface_->winId() : 0, size, trace, captureIndex);
+    if (native_->ready()) {
+        if (nativeSurface_) nativeSurface_->show();
+        return true;
+    }
+    nativeFallback_ = native_->error();
+    native_.reset();
+    delete std::exchange(nativeSurface_, nullptr);
+    return false;
+}
+
+QString StreamDisplay::previewError() const { return native_ ? native_->error() : QString{}; }
+
+QImage StreamDisplay::snapshot()
+{
+    if (native_) return native_->snapshot();
+    return captureIndex_ >= 0 ? captured_ : grab().toImage();
+}
+
+bool StreamDisplay::writeNativeTrace(const QString& filename) { return native_ && native_->writeTrace(filename); }
+
+void StreamDisplay::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    if (nativeSurface_) nativeSurface_->setGeometry(rect());
+}
+
+void StreamDisplay::displayPending(PlaybackBuffer& playback, bool endOfStream)
+{
+    if (cadence_.enabled() && !cadence_.ready(presentation_.nsecsElapsed(), playback.queueState().videoFrames, endOfStream))
+        return;
+    const int framesPerWake = cadence_.enabled() ? 1 : 4;
+    for (int count = 0; count < framesPerWake && canSubmit(); ++count) {
+        auto frame = playback.take();
+        if (!frame.hasVideo()) break;
+        const auto index = frame.videoIndex;
+        const auto paintStartNs = cadence_.enabled() ? presentation_.nsecsElapsed() : 0;
+        const auto begin = tracePaint_ ? paintClockTicks() : 0;
+        const auto submitted = submit(std::move(frame));
+        if (cadence_.enabled()) cadence_.painted(paintStartNs);
+        if (tracePaint_ && submitted) paintSamples_.push_back({index, begin, paintClockTicks()});
     }
 }
 
-void StreamDisplay::reset()
+void StreamDisplay::reset(int pacedFps, bool tracePaint, qint64 captureIndex)
 {
+    native_.reset();
+    delete std::exchange(nativeSurface_, nullptr);
+    nativeFallback_.clear();
+    captured_ = {};
+    captureIndex_ = captureIndex;
     image_ = {};
     presented_ = 0;
     firstPresentationNs_ = 0;
     lastPresentationNs_ = 0;
     longestPresentationGapNs_ = 0;
     changed_ = false;
+    cadence_.reset(pacedFps);
+    tracePaint_ = tracePaint;
+    paintSamples_.clear();
     presentation_.start();
     update();
+}
+
+bool StreamDisplay::traceTailReady() const
+{
+    if (native_ && captureIndex_ >= 0) return !presented_ || presentation_.nsecsElapsed() - lastPresentationNs_ >= 120000000;
+    return !tracePaint_ || paintSamples_.empty() || presentation_.nsecsElapsed() - lastPresentationNs_ >= 200000000;
+}
+
+int StreamDisplay::nextPreviewPollMs() const
+{
+    return cadence_.nextPollMs(presentation_.nsecsElapsed());
+}
+
+bool StreamDisplay::writePaintTrace(const QString& filename) const
+{
+    QSaveFile file(filename);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    QTextStream out(&file);
+    out << "video_index,paint_begin_qpc,paint_return_qpc\n";
+    for (const auto& sample : paintSamples_) out << sample.videoIndex << ',' << sample.begin << ',' << sample.returned << '\n';
+    out.flush();
+    return out.status() == QTextStream::Ok && file.commit();
 }
 
 double StreamDisplay::framesPerSecond() const
@@ -147,6 +345,20 @@ void StreamDisplay::recordPlayback(StreamResult& result, std::uint64_t queueDrop
     result.firstPresentedMs = firstPresentationNs_ / 1e6;
     result.presentationGapMaxMs = longestPresentationGapNs_ / 1e6;
     result.previewDroppedFrames = queueDrops;
+    result.previewError = previewError();
+    result.previewFallback = nativeFallback_;
+    if (native_) result.previewRenderer = native_->report();
+    else result.previewRenderer = {{"backend", "qt-widget-raster"}, {"target_width", qRound(width() * devicePixelRatioF())},
+        {"target_height", qRound(height() * devicePixelRatioF())}, {"scale", "QPainter SmoothPixmapTransform"},
+        {"application_painted_frames", static_cast<qint64>(presented_)}};
+}
+
+void StreamDisplay::recordPresented()
+{
+    const auto now = presentation_.nsecsElapsed();
+    if (presented_++ == 0) firstPresentationNs_ = now;
+    else longestPresentationGapNs_ = std::max(longestPresentationGapNs_, now - lastPresentationNs_);
+    lastPresentationNs_ = now;
 }
 
 void StreamDisplay::paintEvent(QPaintEvent*)
@@ -163,23 +375,21 @@ void StreamDisplay::paintEvent(QPaintEvent*)
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawImage(QRect(position, size), image_);
     if (changed_) {
-        const auto now = presentation_.nsecsElapsed();
-        if (presented_++ == 0) firstPresentationNs_ = now;
-        else longestPresentationGapNs_ = std::max(longestPresentationGapNs_, now - lastPresentationNs_);
-        lastPresentationNs_ = now;
+        recordPresented();
         changed_ = false;
     }
 }
 
 LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> configuration,
-                   std::function<void(const QString&)> status, QWidget* parent)
-    : QWidget(parent), root_(std::move(outputRoot)), configuration_(std::move(configuration)), status_(std::move(status))
+                   std::function<void(const QString&)> status, std::shared_ptr<psk::SignalMonitor> instrument, QWidget* parent)
+    : QWidget(parent), root_(std::move(outputRoot)), configuration_(std::move(configuration)), status_(std::move(status)),
+      instrument_(std::move(instrument))
 {
     auto* column = new QVBoxLayout(this);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(9);
     auto* heading = new QHBoxLayout;
-    heading->addWidget(liveLabel(QStringLiteral("连续视频链路"), "title"), 1);
+    heading->addWidget(liveLabel(QStringLiteral("连续音视频链路"), "title"), 1);
     qualityButton_ = liveButton(QStringLiteral("测量 PSNR / SSIM"));
     qualityButton_->setEnabled(false);
     heading->addWidget(qualityButton_);
@@ -199,6 +409,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
 #ifdef PSKLAB_QT_MULTIMEDIA
     source_->addItem(QStringLiteral("实时摄像头"));
 #endif
+    source_->addItem(QStringLiteral("实时流 URL"), QStringLiteral("live-url"));
     inputRow->addWidget(source_);
     input_ = new QLineEdit;
     input_->setPlaceholderText(QStringLiteral("按媒体时间读取本机视频"));
@@ -209,6 +420,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     inputRow->addWidget(cameraDevice_, 1);
     auto* mediaDevices = new QMediaDevices(this);
     connect(mediaDevices, &QMediaDevices::videoInputsChanged, this, &LivePage::refreshCameras);
+    connect(mediaDevices, &QMediaDevices::audioInputsChanged, this, &LivePage::refreshMicrophones);
 #endif
     auto* browse = liveButton(QStringLiteral("选择视频"));
     inputRow->addWidget(browse);
@@ -220,6 +432,19 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     outputRow->addWidget(save);
     pathRows->addRow(QStringLiteral("接收端"), outputRow);
     form->addLayout(pathRows);
+    auto* audioRow = new QHBoxLayout;
+    audio_ = new QCheckBox(QStringLiteral("传输并播放音轨（Opus）"));
+    audioRow->addWidget(audio_);
+#ifdef PSKLAB_QT_MULTIMEDIA
+    microphoneDevice_ = new QComboBox;
+    microphoneDevice_->hide();
+    audioRow->addWidget(microphoneDevice_, 1);
+    connect(audio_, &QCheckBox::toggled, this, &LivePage::refreshMicrophones);
+#else
+    audio_->setEnabled(false);
+#endif
+    audioRow->addStretch(1);
+    form->addLayout(audioRow);
 
     auto* options = new QGridLayout;
     preset_ = new QComboBox;
@@ -257,7 +482,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     fec_->setChecked(true);
     hwInput_ = new QCheckBox(QStringLiteral("源视频 GPU 解码"));
     const QStringList names{QStringLiteral("分辨率 / 帧率"), QStringLiteral("硬件编码"), QStringLiteral("通信链路"),
-        QStringLiteral("复基带采样率"), QStringLiteral("编码码率"), QStringLiteral("输入时长"),
+        QStringLiteral("复基带采样率"), QStringLiteral("视频码率"), QStringLiteral("输入时长"),
         QStringLiteral("采样 SNR"), QStringLiteral("回波增益")};
     const std::array<QWidget*, 8> widgets{preset_, codec_, link_, sampleRate_, bitrate_, seconds_, snr_, echo_};
     for (int i = 0; i < static_cast<int>(widgets.size()); ++i) {
@@ -268,6 +493,11 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     }
     options->addWidget(fec_, 2, 0, 1, 2);
     options->addWidget(hwInput_, 2, 2, 1, 2);
+    previewMode_ = new QComboBox;
+    previewMode_->addItems({QStringLiteral("自动"), QStringLiteral("GPU 全分辨率"), QStringLiteral("省资源（480×270）")});
+    previewMode_->setToolTip(QStringLiteral("自动模式在 Windows 文件预览中使用 GPU 全分辨率。摄像头沿用低延迟预览。"));
+    options->addWidget(liveLabel(QStringLiteral("接收预览")), 2, 4);
+    options->addWidget(previewMode_, 2, 5, 1, 3);
     form->addLayout(options);
     column->addWidget(panel);
 
@@ -319,12 +549,16 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
         if (!path.isEmpty()) output_->setText(path);
     });
     connect(source_, &QComboBox::currentIndexChanged, this, [this, browse](int index) {
-        input_->setVisible(index == 0);
+        const bool url = source_->currentData().toString() == QStringLiteral("live-url");
+        input_->setVisible(index == 0 || url);
+        input_->setPlaceholderText(url ? QStringLiteral("输入实时源地址（如 RTSP 或 SRT）")
+                                       : QStringLiteral("按媒体时间读取本机视频"));
         browse->setVisible(index == 0);
-        hwInput_->setEnabled(index == 0);
+        hwInput_->setEnabled(index == 0 || url);
 #ifdef PSKLAB_QT_MULTIMEDIA
-        cameraDevice_->setVisible(index == 1);
+        cameraDevice_->setVisible(!url && index == 1);
         refreshCameras();
+        refreshMicrophones();
 #endif
     });
     connect(preset_, &QComboBox::currentIndexChanged, this, [this](int index) {
@@ -364,6 +598,19 @@ void LivePage::refreshCameras()
     if (index >= 0) cameraDevice_->setCurrentIndex(index);
     if (cameraDevice_->count() == 0) cameraDevice_->addItem(QStringLiteral("未发现摄像头"));
 }
+
+void LivePage::refreshMicrophones()
+{
+    const bool select = source_->currentIndex() == 1 && audio_->isChecked();
+    microphoneDevice_->setVisible(select);
+    if (!select) return;
+    const auto previous = microphoneDevice_->currentData();
+    microphoneDevice_->clear();
+    microphoneDevice_->addItem(QStringLiteral("请选择要使用的麦克风"));
+    for (const auto& device : QMediaDevices::audioInputs())
+        microphoneDevice_->addItem(device.description(), device.id());
+    if (previous.isValid()) microphoneDevice_->setCurrentIndex(std::max(0, microphoneDevice_->findData(previous)));
+}
 #endif
 
 QString LivePage::suggestedOutput() const
@@ -389,6 +636,7 @@ void LivePage::start()
     if (running()) return;
     const auto config = configuration_();
     StreamRequest request;
+    request.media.instrument = instrument_;
     request.media.input = input_->text().trimmed();
     request.media.output = output_->text().trimmed();
     if (QFileInfo::exists(request.media.output)) {
@@ -412,7 +660,9 @@ void LivePage::start()
     request.media.link.fadeDepth = config.channel.fadeDepth;
     request.media.link.fec = fec_->isChecked();
     request.bitrateKbps = bitrate_->value();
-    request.hardwareInput = source_->currentIndex() == 0 && hwInput_->isChecked();
+    request.liveInput = source_->currentData().toString() == QStringLiteral("live-url");
+    request.audio = audio_->isChecked();
+    request.hardwareInput = (request.liveInput || source_->currentIndex() == 0) && hwInput_->isChecked();
     request.workers = config.backend == psk::Backend::cuda ? 1 : 3;
 
 #ifdef PSKLAB_QT_MULTIMEDIA
@@ -424,15 +674,44 @@ void LivePage::start()
             state_->setText(QStringLiteral("所选摄像头不可用。"));
             return;
         }
-        camera_ = std::make_unique<CameraCapture>(*device, request);
+        QAudioDevice microphone;
+        if (request.audio) {
+            const auto selected = microphoneDevice_->currentData().toByteArray();
+            for (const auto& candidate : QMediaDevices::audioInputs())
+                if (candidate.id() == selected) { microphone = candidate; break; }
+            if (microphone.isNull()) {
+                state_->setText(QStringLiteral("请选择可用的麦克风，或取消音轨传输。"));
+                return;
+            }
+        }
+        camera_ = std::make_unique<CameraCapture>(*device, request, microphone);
     }
 #endif
-    request_ = request;
+    request_.nativePreview.reset();
     result_ = {};
     quality_ = {};
     stop_ = false;
-    playback_ = std::make_shared<PlaybackBuffer>();
-    image_->reset();
+    playback_ = std::make_shared<PlaybackBuffer>(request.audio);
+    if (request.audio) avPlayback_ = std::make_unique<AvPlayback>(request);
+    const bool windows = QGuiApplication::platformName() == QStringLiteral("windows");
+    const bool pacedPreview = !request.audio && !request.capture && !request.liveInput && windows;
+    image_->reset(pacedPreview ? format.y() : 0);
+    const bool forceNative = previewMode_->currentIndex() == 1 && !request.capture;
+    const bool autoNative = previewMode_->currentIndex() == 0 && windows && !request.capture && !request.liveInput;
+    if ((forceNative || autoNative) && image_->configureNative(windows, image_->size(), false, -1))
+        request.nativePreview = image_->nativePreview();
+    if (forceNative && !request.nativePreview) {
+#ifdef PSKLAB_QT_MULTIMEDIA
+        camera_.reset();
+#endif
+        avPlayback_.reset();
+        playback_.reset();
+        StreamResult failure;
+        image_->recordPlayback(failure, 0);
+        state_->setText(failure.previewFallback);
+        return;
+    }
+    request_ = request;
     uiRefresh_.start();
     start_->setEnabled(false);
     stopButton_->setEnabled(true);
@@ -440,10 +719,13 @@ void LivePage::start()
     exportButton_->setEnabled(false);
     output_->setText(request.media.output);
     state_->setText(QStringLiteral("正在启动硬件编码、通信链路和接收解码…"));
-    playbackTimer_->start(previewPollIntervalMs(format.y()));
+    const bool nativeClock = image_->startNativeClock([this] { poll(); });
+    playbackTimer_->setSingleShot(pacedPreview && !nativeClock);
+    if (!nativeClock) playbackTimer_->start(request.audio ? (request.nativePreview ? 2 : 4)
+        : pacedPreview ? image_->nextPreviewPollMs() : previewPollIntervalMs(format.y()));
     watcher_.setFuture(QtConcurrent::run([this, request, playback = playback_] {
-        return streamVideo(request, [playback](QImage image, const StreamResult& stats) {
-            playback->update(std::move(image), stats);
+        return streamVideo(request, [playback](TimedCaptureFrame frame, const StreamResult& stats) {
+            playback->update(std::move(frame), stats);
         }, [this] { return stop_.load(); });
     }));
 #ifdef PSKLAB_QT_MULTIMEDIA
@@ -454,22 +736,38 @@ void LivePage::start()
 void LivePage::poll()
 {
     if (!playback_) return;
-    image_->displayPending(*playback_, request_.media.videoFps);
+    const bool finished = watcher_.isFinished();
+    bool drained = false;
+    if (avPlayback_) {
+        drained = avPlayback_->poll(*playback_, *image_, finished);
+        if (avPlayback_->failed()) stop_ = true;
+    } else {
+        image_->displayPending(*playback_, finished);
+        drained = playback_->empty();
+    }
     if (uiRefresh_.elapsed() >= 200) {
         showStats(playback_->stats());
         uiRefresh_.restart();
     }
-    if (watcher_.isFinished() && playback_->empty()) finish(watcher_.result());
+    if (!image_->previewError().isEmpty()) stop_ = true;
+    if (finished && drained) finish(watcher_.result());
+    else if (playbackTimer_->isSingleShot()) playbackTimer_->start(image_->nextPreviewPollMs());
 }
 
 void LivePage::finish(StreamResult result)
 {
     playbackTimer_->stop();
+    image_->stopNativeClock();
     image_->recordPlayback(result, playback_->dropped());
+    if (avPlayback_) {
+        avPlayback_->record(result.audio);
+        avPlayback_.reset();
+    }
     playback_.reset();
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (camera_) {
         camera_->stop();
+        result.capture = request_.capture->stats();
         camera_.reset();
     }
 #endif
@@ -477,11 +775,14 @@ void LivePage::finish(StreamResult result)
     const auto& media = result_.media;
     start_->setEnabled(true);
     stopButton_->setEnabled(false);
-    qualityButton_->setEnabled(media.written && !request_.capture);
+    qualityButton_->setEnabled(media.written && !request_.capture && !request_.liveInput);
     exportButton_->setEnabled(true);
     state_->setText(media.written && !result_.playbackKeptUp(request_.media.videoFps)
         ? media.message + QStringLiteral(" 当前实验未满足实时播放判据。") : media.message);
-    status_(media.written ? QStringLiteral("连续视频恢复完成") : QStringLiteral("连续视频未完成"));
+    if (!result_.audio.error.isEmpty()) state_->setText(state_->text() + u'\n' + result_.audio.error);
+    if (!result_.previewError.isEmpty()) state_->setText(state_->text() + u'\n' + result_.previewError);
+    if (!result_.previewFallback.isEmpty()) state_->setText(state_->text() + u'\n' + QStringLiteral("省资源预览。") + result_.previewFallback);
+    status_(media.written ? QStringLiteral("连续流恢复完成") : QStringLiteral("连续流未完成"));
     showStats(result_);
 }
 
@@ -517,13 +818,14 @@ void LivePage::showStats(const StreamResult& stats)
     const auto previewFps = playback_ ? image_->framesPerSecond() : stats.presentationFps;
     const auto capture = playback_ && request_.capture ? request_.capture->stats() : stats.capture;
     const auto mibText = [](std::uint64_t bytes) { return bytes ? QStringLiteral("%1 MiB").arg(bytes / mib, 0, 'f', 1) : QStringLiteral("—"); };
-    const QStringList labels{QStringLiteral("编码 / 解码 / 显示帧"), QStringLiteral("解码 / 显示帧率"),
+    const auto videoStage = request_.nativePreview ? QStringLiteral("GPU 提交") : QStringLiteral("预览绘制");
+    QStringList labels{QStringLiteral("编码 / 解码 / %1帧").arg(videoStage), QStringLiteral("解码 / %1帧率").arg(videoStage),
         QStringLiteral("通信帧错误 / 总数"), QStringLiteral("纠错前位错误 / 总数"), QStringLiteral("视频丢帧 / 采集覆盖"),
         QStringLiteral("采集分辨率 / 实测帧率"), QStringLiteral("采集限速 / 预览队列丢帧"),
         QStringLiteral("净空口吞吐"), QStringLiteral("首帧到达"), QStringLiteral("通信延迟 P95 / 峰值"),
         QStringLiteral("三进程工作集峰值"), QStringLiteral("GPU 显存基线 / 峰值"), QStringLiteral("压缩在途峰值"),
         QStringLiteral("PSNR / SSIM")};
-    const QStringList values{QStringLiteral("%1 / %2 / %3").arg(media.encodedFrames).arg(media.decodedFrames).arg(count),
+    QStringList values{QStringLiteral("%1 / %2 / %3").arg(media.encodedFrames).arg(media.decodedFrames).arg(count),
         QStringLiteral("%1 / %2 fps").arg(stats.decodedFps(), 0, 'f', 1).arg(previewFps, 0, 'f', 1),
         QStringLiteral("%1 / %2").arg(media.dropped).arg(media.frames), QStringLiteral("%1 / %2").arg(media.errors).arg(media.bits),
         QStringLiteral("%1 / %2").arg(playback_ ? 0 : std::max(0, media.encodedFrames - media.decodedFrames)).arg(capture.overwritten),
@@ -537,6 +839,15 @@ void LivePage::showStats(const StreamResult& stats)
         QStringLiteral("%1 KiB").arg(stats.inFlightBytesPeak / 1024.0, 0, 'f', 1),
         quality_.frames > 0 ? QStringLiteral("%1 dB / %2").arg(quality_.infinitePsnr ? QStringLiteral("∞") : QString::number(quality_.psnr, 'f', 2))
             .arg(quality_.ssim, 0, 'f', 5) : QStringLiteral("—")};
+    if (request_.audio) {
+        auto audio = stats.audio;
+        if (avPlayback_) avPlayback_->record(audio);
+        labels << QStringLiteral("PCM 解码 / 播放采样帧") << QStringLiteral("音频欠载 / 丢弃采样帧")
+               << QStringLiteral("音画绝对偏差 P95");
+        values << QStringLiteral("%1 / %2").arg(audio.decodedSamples).arg(audio.playedSamples)
+               << QStringLiteral("%1 / %2").arg(audio.underruns).arg(audio.droppedSamples)
+               << (audio.syncSamples ? QStringLiteral("%1 ms").arg(audio.syncP95Ms, 0, 'f', 0) : QStringLiteral("—"));
+    }
     metrics_->setRowCount(labels.size());
     for (int i = 0; i < labels.size(); ++i) {
         if (!metrics_->item(i, 0)) metrics_->setItem(i, 0, new QTableWidgetItem(labels.at(i)));

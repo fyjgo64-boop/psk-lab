@@ -22,6 +22,7 @@ class QSpinBox;
 class QStackedWidget;
 class QTableWidget;
 class LivePage;
+class SignalPanel;
 
 class Window final : public QMainWindow {
 public:
@@ -58,6 +59,7 @@ private:
     void updateWave();
     void updateFilter();
     void updateSync();
+    void openSignalPanel();
     void startSweep();
     void showSweep();
     void showSurface();
@@ -87,6 +89,10 @@ private:
     QFutureWatcher<SweepResult> sweepWatcher_;
     QFutureWatcher<MediaResult> mediaWatcher_;
     std::atomic_bool cancelMedia_{false};
+    std::shared_ptr<psk::SignalMonitor> instrument_ = std::make_shared<psk::SignalMonitor>();
+    std::chrono::system_clock::time_point lastRunCompleted_;
+    std::uint64_t runSequence_ = 0;
+    SignalPanel* signalPanel_ = nullptr;
 
     QButtonGroup* pages_ = nullptr;
     QStackedWidget* workspaces_ = nullptr;

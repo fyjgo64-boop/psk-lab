@@ -83,8 +83,10 @@ QWidget* Window::buildMedia()
     auto* paths = new QFormLayout;
     paths->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     inputFile_ = new QLineEdit;
+    inputFile_->setObjectName(QStringLiteral("transferInput"));
     inputFile_->setPlaceholderText(QStringLiteral("文本、图片、音频或视频"));
     outputFile_ = new QLineEdit;
+    outputFile_->setObjectName(QStringLiteral("transferOutput"));
     outputFile_->setPlaceholderText(QStringLiteral("接收文件路径"));
     auto* browseInput = action(QStringLiteral("选择文件"));
     auto* browseOutput = action(QStringLiteral("另存为"));
@@ -106,6 +108,7 @@ QWidget* Window::buildMedia()
     fields->setHorizontalSpacing(10);
     fields->setVerticalSpacing(7);
     physicalLink_ = new QComboBox;
+    physicalLink_->setObjectName(QStringLiteral("transferLink"));
     physicalLink_->addItems({QStringLiteral("单载波 PSK"), QStringLiteral("固定 PSK-OFDM"), QStringLiteral("自适应 PSK/QAM-OFDM")});
     physicalLink_->setCurrentIndex(1);
     codec_ = new QComboBox;
@@ -177,6 +180,7 @@ QWidget* Window::buildMedia()
     progress_->setValue(0);
     work->addWidget(progress_, 1);
     transferButton_ = action(QStringLiteral("发送并恢复文件"));
+    transferButton_->setObjectName(QStringLiteral("transferStart"));
     transferButton_->setProperty("primary", true);
     work->addWidget(transferButton_);
     cancelButton_ = action(QStringLiteral("取消"));
@@ -273,6 +277,7 @@ void Window::startMedia()
 {
     if (mediaWatcher_.isRunning()) return;
     MediaRequest request;
+    request.instrument = instrument_;
     request.input = inputFile_->text().trimmed();
     request.output = outputFile_->text().trimmed();
     if (request.input.isEmpty() || request.output.isEmpty()) {

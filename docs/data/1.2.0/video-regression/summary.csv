@@ -1,0 +1,3 @@
+"Version","Exit","Encoded","Decoded","Painted","LatencyP95Ms","Realtime","RejectedPackets","HashVerified","Status"
+"1.1.1-M7","1","610","541","541","842","False","0","False","发送压缩缓冲达到 512 KiB，链路处理速度低于输入速率。"
+"1.2.0","1","1184","1135","1135","1106","False","0","False","发送压缩缓冲达到 512 KiB，链路处理速度低于输入速率。"

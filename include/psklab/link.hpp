@@ -1,5 +1,6 @@
 #pragma once
 
+#include "psklab/observation.hpp"
 #include "psklab/simulation.hpp"
 
 namespace psk {
@@ -35,6 +36,6 @@ struct Delivery {
 };
 
 Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& payload,
-                  std::uint32_t sequence, bool finalFrame);
+                  std::uint32_t sequence, bool finalFrame, PacketObservation observation = {});
 
 } // namespace psk

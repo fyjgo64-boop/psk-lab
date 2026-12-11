@@ -1,0 +1,184 @@
+{
+  "date": "2026-12-11",
+  "app_sha256": "1a4df2ceb63abc1879573064bf0dcc7bc0ba3f48d7cb8e8e1b340112503f1d93",
+  "source": "Synthetic numbered HEVC received through the fixed QPSK-OFDM link",
+  "desktop_observation": "DXGI Desktop Duplication, cross-checked with flip statistics where indicated",
+  "cases": {
+    "native-short-b": {
+      "seconds": 10,
+      "numbered_frames_expected": 1200,
+      "original_acceptance_checks": {
+        "Recovered": true,
+        "FullResolutionGpu": true,
+        "DesktopSequence": true,
+        "DisplayedDetail": true
+      },
+      "original_acceptance_passed": true,
+      "decoded_size": [
+        3840,
+        2160
+      ],
+      "decoded_format": "NV12",
+      "full_frame_host_copies": 0,
+      "adapter": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "renderer": "d3d11-dxgi-flip-discard",
+      "display": "2560x1440 @ 180.08 Hz",
+      "application_submitted_frames": 1200,
+      "desktop_numbered_frames_observed": 1200,
+      "desktop_numbered_frames_unobserved": 0,
+      "desktop_numbered_frames_per_second": 120.077,
+      "desktop_normalized_stripe_modulation_median": 0.596,
+      "desktop_normalized_stripe_modulation_minimum": 0.585,
+      "recovered_mkv_sha256": "d7e2477390881a3fd4c0d457f4c5b777d3661347f7b61dc49cc1acd6e0d9f87d"
+    },
+    "native-full-av-a": {
+      "seconds": 120,
+      "numbered_frames_expected": 14400,
+      "original_acceptance_checks": {
+        "Recovered": true,
+        "FullResolutionGpu": true,
+        "DesktopSequence": true,
+        "DisplayedDetail": true,
+        "Audio": true
+      },
+      "original_acceptance_passed": true,
+      "decoded_size": [
+        3840,
+        2160
+      ],
+      "decoded_format": "NV12",
+      "full_frame_host_copies": 0,
+      "adapter": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "renderer": "d3d11-dxgi-flip-discard",
+      "display": "2560x1440 @ 180.08 Hz",
+      "application_submitted_frames": 14400,
+      "desktop_numbered_frames_observed": 14400,
+      "desktop_numbered_frames_unobserved": 0,
+      "desktop_numbered_frames_per_second": 120.007,
+      "desktop_normalized_stripe_modulation_median": 0.607,
+      "desktop_normalized_stripe_modulation_minimum": 0.583,
+      "recovered_mkv_sha256": "bb7de84b1b4cf3c979879efbabef8294981700c2b953696b102cb671956d8a62",
+      "pcm_frames_played": 5760000,
+      "audio_underruns": 0,
+      "independent_recovered_content_av_sync_absolute_p95_ms": 2.1450000000040745
+    },
+    "native-moving-alone-20s": {
+      "seconds": 20,
+      "numbered_frames_expected": 2400,
+      "original_acceptance_checks": {
+        "Recovered": true,
+        "FullResolutionGpu": true,
+        "DesktopSequence": false,
+        "DisplayedDetail": false,
+        "Audio": true
+      },
+      "original_acceptance_passed": false,
+      "decoded_size": [
+        3840,
+        2160
+      ],
+      "decoded_format": "NV12",
+      "full_frame_host_copies": 0,
+      "adapter": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "renderer": "d3d11-dxgi-flip-discard",
+      "display": "2560x1440 @ 180.08 Hz",
+      "application_submitted_frames": 2400,
+      "desktop_numbered_frames_observed": 2398,
+      "desktop_numbered_frames_unobserved": 2,
+      "desktop_numbered_frames_per_second": 119.947,
+      "desktop_normalized_stripe_modulation_median": 0.597,
+      "desktop_normalized_stripe_modulation_minimum": 0.579,
+      "recovered_mkv_sha256": "c3f0ff0f58e500c12c7f28798b60ed7b766a1fdf40f8aecd28a260a17dd355aa",
+      "pcm_frames_played": 960000,
+      "audio_underruns": 0,
+      "cross_check": {
+        "PixelObserved": 2398,
+        "AdditionalDisplayConfirmed": 2,
+        "CombinedSourceFrames": 2400,
+        "PixelUnresolvedIds": [
+          75,
+          2336
+        ],
+        "FlipStatisticsMatches": [
+          {
+            "SourceMarkerId": 75,
+            "PresentId": 76,
+            "OsPresentedRefresh": 3760348,
+            "ReportedAtAppIndex": 76
+          },
+          {
+            "SourceMarkerId": 2336,
+            "PresentId": 2337,
+            "OsPresentedRefresh": 3763741,
+            "ReportedAtAppIndex": 2337
+          }
+        ]
+      },
+      "video_and_audio_wall_throughput_bit_per_second": 7967247.296873391
+    },
+    "native-full-av-moving-visible": {
+      "seconds": 120,
+      "numbered_frames_expected": 14400,
+      "original_acceptance_checks": {
+        "Recovered": true,
+        "FullResolutionGpu": true,
+        "DesktopSequence": false,
+        "DisplayedDetail": false,
+        "Audio": false
+      },
+      "original_acceptance_passed": false,
+      "decoded_size": [
+        3840,
+        2160
+      ],
+      "decoded_format": "NV12",
+      "full_frame_host_copies": 0,
+      "adapter": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "renderer": "d3d11-dxgi-flip-discard",
+      "display": "2560x1440 @ 180.08 Hz",
+      "application_submitted_frames": 14400,
+      "desktop_numbered_frames_observed": 14389,
+      "desktop_numbered_frames_unobserved": 11,
+      "desktop_numbered_frames_per_second": 117.282,
+      "desktop_normalized_stripe_modulation_median": 0.597,
+      "desktop_normalized_stripe_modulation_minimum": 0.577,
+      "recovered_mkv_sha256": "4077a41874e01682eccae92c8875ba2699a38676b60c0b4b90cfcfaff1af74b1",
+      "pcm_frames_played": 5760000,
+      "audio_underruns": 30,
+      "concurrent_workload": "A second 4K120 process overlapped this run"
+    }
+  },
+  "offline_detail_calibration": {
+    "recovered_mkv_sha256": "b35e6b3cd7d1329c3b2ccea5c7fbdb387d3ae12d610e69cf865160560f6c810b",
+    "patch": "3840x2160 x=1920 y=160 768x40, 4 bright and 4 dark pixels",
+    "frequency": "3 cycles per 16 display pixels",
+    "results": {
+      "detail-4k": {
+        "frames": 48,
+        "crop_width": 576,
+        "normalized_fundamental_median": 0.64885,
+        "normalized_fundamental_min": 0.638103,
+        "cuda_frame_dimensions": [
+          "3840x2160"
+        ]
+      },
+      "detail-direct-2k": {
+        "frames": 48,
+        "crop_width": 384,
+        "normalized_fundamental_median": 0.6335,
+        "normalized_fundamental_min": 0.628128,
+        "cuda_frame_dimensions": [
+          "2560x1440",
+          "3840x2160"
+        ]
+      },
+      "detail-via-480": {
+        "frames": 48,
+        "crop_width": 384,
+        "normalized_fundamental_median": 0.000384,
+        "normalized_fundamental_min": 3.2e-05,
+        "cuda_frame_dimensions": []
+      }
+    }
+  }
+}

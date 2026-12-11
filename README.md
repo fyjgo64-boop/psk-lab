@@ -1,6 +1,6 @@
 # PSK Lab 数字通信系统仿真平台
 
-Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `build/release/PSKLab.exe` 即可运行。默认用 8 kHz 采样、5 ms 码元、1 kHz 载波和 128 阶频率采样 FIR，以 200 bit/s BPSK 收发学号 `3199` 的 16 位 BCD。默认输出目录为可执行文件旁的 `results`。当前交付版本为 1.1.1。
+Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可运行。默认用 8 kHz 采样、5 ms 码元、1 kHz 载波和 128 阶频率采样 FIR，以 200 bit/s BPSK 收发学号 `3199` 的 16 位 BCD。默认输出目录为可执行文件旁的 `results`。当前源码版本为 1.3.1，按 M0–M7 验收。 [项目实施指导书](docs/项目实施指导书.md)
 
 ## 使用
 
@@ -10,9 +10,19 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `build/release/PSKLab
 | 星座与同步 | 打开 **信道与同步设置**，加设初相、频偏、定时或多径，再分别运行理想判决和前导同步。眼图基于接收低通 I 分量。 |
 | 误码实验 | 选每点比特数，扫描 Eb/N₀。空心数据点显示零误码的 95% 单侧上限。四种采样率完成后可打开 Qt Graphs 三维对照。 |
 | 文件传输 | 选源文件和接收路径，选择单载波 PSK、固定 OFDM 或自适应 OFDM。摄像头可录制成发送片段。HEVC 或 AV1 模式使用 PATH 中的 FFmpeg 进行 NVENC 编码和 NVDEC 验证。 |
-| 连续视频 | 选本机视频或从实时摄像头列表选择设备，指定分辨率、目标帧率、编码码率和链路。接收端边解调边播放，通过完整性校验的流保存为 MKV。文件输入可单独测量 PSNR 与 SSIM。 |
+| 连续音视频 | 选本机视频、实时流 URL 或摄像头，指定分辨率、帧率、编码码率和链路。勾选“传输并播放音轨（Opus）”启用双轨收发，摄像头模式需从列表主动选择麦克风。保持复选框未选中可运行纯视频。通过完整性校验的流保存为 MKV。文件输入可单独测量 PSNR 与 SSIM。 |
 
-通带、同步与 BER 数据可导出 CSV。连续视频 JSON 记录输入尺寸与实测采集帧率、限速与覆盖帧、编码、解码和 Qt 绘制帧数、通信延迟、CRC/BER、收发 SHA-256、净空口与墙钟吞吐、工作集及显存峰值。时域使用毫秒，频域使用 Hz，滤波器相位使用角度。
+### 全局信号分析
+
+在任一主页面点击顶部 **信号分析** 或按 **Ctrl+I**。面板独立于业务页，可以在发送时切换业务、视图与节点。对短文件，在发送前打开面板。对于已完成的最近一次通带仿真，打开面板即可读取该次运行的结果。启用前导同步后的运行归入“专业接收机”。
+
+选择时域 I/Q、双边 FFT 频谱、单载波眼图、判决星座或判决 EVM。OFDM 还可选均衡前后星座、数据子载波 SNR、RMS EVM 和实际调制阶数。眼图以实际判决时刻对齐接收低通或匹配滤波样点。OFDM 的时域波形叠加了多个子载波，在眼图视图中会显示原因与可用视图。
+
+滚轮缩放坐标，双击图或点击 **复位尺度**。**冻结快照** 暂停取样，仍可切换当前快照的视图和节点。继续采样可以跟随运行中的业务。面板关闭期间停止取样，各业务留存最近一次采样。**导出 JSON** 保存帧序号、UTC 时刻、业务、节点、采样率、逐点 I/Q、判决、子载波参数和当前图的坐标数据。连续流序号是分帧链路的通信序号。 [全局仪器验收](docs/实验报告.md#130-全局信号分析)
+
+通带、同步与 BER 数据可导出 CSV。连续流 JSON 记录采集、编码、解码和 Qt 绘制帧数、通信延迟、CRC/BER、收发 SHA-256、净空口与墙钟吞吐、工作集及显存峰值。双轨模式另记 PCM 解码与播放采样帧数、时间戳缺口、音频欠载、声音和画面时间偏差。时域使用毫秒，频域使用 Hz，滤波器相位使用角度。
+
+实时流地址支持 FFmpeg 可读取的 HTTP(S)、RTSP、RTMP、SRT 和 UDP 源。双轨模式要求输入含音轨，通过硬件 HEVC／AV1 和 96 kbit/s Opus 发送。接收 PCM 由系统默认 48 kHz 双声道音频设备播放。摄像头与麦克风使用 Qt Multimedia，启动采集时按操作系统权限处理。
 
 ## 在 D 盘构建
 
@@ -22,9 +32,9 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `build/release/PSKLab
 .\build.ps1 -Deploy
 ```
 
-`-Package` 生成 `build/release/PSKLab-1.1.1-Windows-x64.zip`。解压后直接运行 `PSKLab.exe`，或从包内运行 `Install.ps1 -Destination 'D:\PSKLab\1.1.1'` 安装到 D 盘。启用硬件视频实验时，准备可由 `PATH` 找到的 FFmpeg 和 FFprobe，以及支持所选编解码的 NVIDIA GPU 与驱动。
+`-Package` 生成 `build/release/PSKLab-1.3.1-Windows-x64.zip`。解压后直接运行 `PSKLab.exe`，或从包内运行 `Install.ps1 -Destination 'D:\PSKLab\1.3.1'` 安装到 D 盘。启用硬件视频实验时，准备可由 `PATH` 找到的 FFmpeg 8.1 或兼容版本、FFprobe，以及支持所选编解码的 NVIDIA GPU 与驱动。双轨模式需要 FFmpeg 的 `libopus` 编码器。
 
-使用 `-Package -PackageLabel M7` 生成包含 M7 测量工具与日志的 `PSKLab-1.1.1-M7-Windows-x64.zip`。
+交付使用 `-BuildDir build/av-stability -Package -PackageLabel M7-AV`，生成 `build/av-stability/PSKLab-1.3.1-M7-AV-Windows-x64.zip`。ZIP 中文路径采用 UTF-8，包内包含测量工具和实验记录。
 
 脚本默认查找 `D:\Qt\6.12*\msvc2022_64`，可用 `-QtRoot` 指定其他已安装位置。`-BuildDir` 使用 D 盘绝对路径或工作区相对路径。含中文的构建路径使用 D 盘的 ASCII 目录联接访问原工程。若 CMake 缓存来自不同的源码路径，使用新的构建目录。
 
@@ -50,15 +60,124 @@ ctest --test-dir build/release --output-on-failure
 
 验证脚本使用 PowerShell 7。`-Sustained` 运行 720p60 五分钟和 4K120 两分钟，并逐项校验 MKV 的编码、尺寸、包数与落盘 SHA-256。`-Offscreen` 使用 Qt 离屏绘制，结果 JSON 的 `qt_platform` 标明环境。原生预览应在可见的 Windows 桌面运行。`-Camera` 先导出 Qt 能见到的设备与格式，再测指定设备。实测数据、验收条件与未通过项见 [节点验收与实验记录](docs/实验报告.md)。理论、波形和思考题见 [课程设计报告](docs/PSK_Lab_课程设计报告.docx)。
 
+1.2.1 为高于 60 fps 的纯视频文件采用 1 倍输入节拍和较小的 NVENC 码率缓冲，并通过有界的 Windows 编码器输出管道应对短时通信积压。压缩发送队列的保护阈值为 512 KiB。JSON 中 `compressed_queue_peak_bytes` 记录该队列峰值，`compressed_in_flight_peak_bytes` 还包含已提交给通信线程的帧。 [4K120 回归记录](docs/实验报告.md#121-纯视频-4k120-回归)
+
+### 仪器回归与长测
+
+```powershell
+$appDir = 'build/av-stability'
+.\build.ps1 -BuildDir $appDir -Deploy -CudaCompiler (Get-Command nvcc.exe).Source
+.\scripts\verify-signal.ps1 -Coverage -AppDir $appDir -OutputDir .local/verify-signal-coverage
+.\scripts\verify-signal.ps1 -Sustained -AppDir $appDir -OutputDir .local/verify-signal-sustained
+```
+
+回归脚本通过独立 FFT 和 EVM 计算检验导出的采样数据。长测逐档用同一源片运行两次，依次关闭和打开仪器，开启时让独立面板实时绘制信道 FFT。默认档位为 720p60 五分钟、4K120 两分钟，判据与原视频实验一致。另记仪器采样和绘图更新次数，输出在各自的 `video-summary.csv` 与快照 JSON。用 `-Preset 720p60` 或 `-Preset 2160p120` 可只复测一档。用 `-FixtureDir` 指向前次输出目录，可沿用同一批源片。
+
+也可在 `--live ... preview` 后附加 `instrument=<快照.json>`，或在 `--transfer <输入> <输出> <编码> <高度> <帧率> <秒数>` 后附加同一选项。采样文件和接收文件使用不同路径。脚本需要 PowerShell 7、Python 3.11+、FFmpeg 和 FFprobe。通过 `-AppDir` 可核验解包或安装版，通过 `-Python` 可指定解释器。
+
+### 双轨音视频
+
+```powershell
+$appDir = 'build/av-stability'
+.\scripts\verify-av.ps1 -Short -Instrument -AppDir $appDir -OutputDir .local/verify-av-short
+.\scripts\verify-av.ps1 -PairedShort -AppDir $appDir -OutputDir .local/verify-av-paired
+.\scripts\verify-av.ps1 -Sustained -Instrument -AppDir $appDir -OutputDir .local/verify-av-sustained
+.\scripts\verify-av.ps1 -LiveFixture -AppDir $appDir -OutputDir .local/verify-av-live
+```
+
+脚本需要 PowerShell 7、Python 3.11+、FFmpeg 和 FFprobe。可用 `-Python` 指定解释器。合成源同时产生闪光和音脉冲。脚本用 FFprobe 核对双轨和包数，独立解码接收 MKV 的音轨并与实际交给接收端播放时钟的 PCM 比较。输出含每帧时序 CSV、收发 JSON、独立核验 JSON 和汇总 CSV。`-LiveFixture` 使用本机 UDP 回环发送带 SMPTE 302M PCM 音轨的 MPEG-TS，独立核对恢复流的首尾时间戳和完整帧数。默认测 8 秒，用 `-LiveSeconds 4` 可复查短段边界。
+
+`-PairedShort` 默认交替开关顺序，使用同一 360p30 合成文件做三轮对照。`-Sustained -Instrument` 默认验证 720p60 五分钟及 4K120 两分钟的双轨文件。文件工况要求帧数、PCM 采样帧数精确达到目标时长，零通信错帧、零预览丢帧、零欠载和零补静音，MKV 与 PCM 的 SHA-256 一致。通信和软件音画偏差的 P95 上限分别为 250 ms 和 80 ms。使用 `-SourceFile` 可给短配对或指定单档的长测复用同一测试源，汇总记录输入的 SHA-256。 [复现与实测](docs/实验报告.md#131-双轨连续性复验)
+
+默认用 Qt 离屏预览和按实际时间消耗 PCM 的软件时钟测量。用 `-DeviceAudio` 在可见的 Windows 桌面测试默认音频设备。若仅需检查摄像头及麦克风的 Qt 枚举结果，传入 `--list-cameras <输出.json>`。启动实体采集前请在界面选定设备。实测条件与待验项见 [节点验收与实测](docs/实验报告.md)。
+
+摄像头双轨合成回归分别用 CPU-only 和 CUDA 构建测空编解码缓存冷启动与 120 秒变帧率。使用 Python 3.11+、Qt `bin` 目录和带 NVENC、`hevc_cuvid`、`av1_cuvid` 的 FFmpeg。结果保存逐帧 PTS、队列和管道时序、CRC/SHA 与独立解码判定。合成媒体核验完成后清理。 [复现实验](docs/实验报告.md#摄像头双轨连续性复验)
+
+```powershell
+python .\scripts\verify-camera-pipeline.py --cpu-app build/microphone-capture-cpu/PSKLab.exe `
+    --cuda-app build/microphone-capture-cuda/PSKLab.exe --qt-bin 'D:\Qt\6.12.1\msvc2022_64\bin' `
+    --output .local/verify-camera-pipeline
+```
+
+`PacketP95Ms` 统计压缩发送队列到校验交付的通信帧延迟。`PresentationOffsetP95Ms` 统计 Qt 绘制时刻减媒体 PTS，含会话启动及接收预缓冲。物理端到端延迟需用同一外部时钟采样源事件与屏幕、扬声器输出。 [延迟与音画同步测量](docs/实验报告.md#延迟与音画同步测量)
+
+### 全分辨率接收预览
+
+连续音视频页的「接收预览」默认在 Windows 文件实验中使用 GPU 全分辨率。恢复的 HEVC 或 AV1 经 NVDEC 输出完整 NV12 有效画面，D3D11 对原尺寸纹理缩放到当前物理视口。1280×720、3840×2160 等输入共享此路径，窗口调整时交换链跟随 drawable 像素尺寸。实时摄像头沿用低延迟路径。手动选择「省资源（480×270）」可用旧预览做对照。报告的 `preview_decoder` 与 `preview_renderer` 提供尺寸、格式、拷贝方式及应用提交计数。
+
+以下命令使用 PowerShell 7、Python 3.11+、NumPy 和带 NVENC/NVDEC 的 FFmpeg。测试源包含逐帧编号、条纹、细节、色阶、运动区域和配对音脉冲。两个 120 秒实验使用同一源片。为每次运行选择新的输出目录。
+
+```powershell
+$python = 'D:\python3.11.9\python.exe'
+& $python .\scripts\verify-preview.py fixture .local/task12/source-2160p120.mov
+& $python .\scripts\verify-preview.py fixture .local/task12/source-720p60.mov --width 1280 --height 720 --fps 60 --seconds 12
+foreach ($state in 'off', 'on') {
+    .\scripts\verify-preview.ps1 -AppDir build/task12-cuda -Python $python `
+        -Source .local/task12/source-2160p120.mov -OutputDir ".local/task12/retest-4k-$state" -Instrument:($state -eq 'on')
+}
+.\scripts\verify-preview.ps1 -AppDir build/task12-cuda -Python $python -Preset 720p60 -Seconds 12 `
+    -Source .local/task12/source-720p60.mov -OutputDir .local/task12/retest-720p -Instrument
+```
+
+脚本默认使用 2560×1440 D3D11 离屏目标和接收 PCM 软件时钟。`gpu-frames.csv.decode.csv` 记录每个 NVDEC 映射与纹理移交，`gpu-frames.csv` 记录 GPU 缩放及应用提交。`-Desktop` 通过可见窗口测实际桌面编号序列，可用 `-PresentMon` 加入 OS 呈现时序。现场步骤、目标采样范围及结果见 [任务 12 验收](docs/实验报告.md#任务-12-4k120-全分辨率解码与-2k-高刷显示)。
+
+### 麦克风采集连续性
+
+麦克风输入在独立线程读取 Qt 环形缓冲，按连续采样帧计数对齐暖机后的摄像头窗口。双轨报告中的 `audio.capture_input` 记录输入缓冲实际容量、峰值、读通知及读取间隔、读入帧数和设备错误。`audio.capture_fifo` 记录应用采集队列的峰值、入队、出队和编码器接收帧数。播放端的 `audio.pcm_queue_peak_frames` 和 `audio.underruns` 仍按原口径记录。 [麦克风软件复验](docs/实验报告.md#真实麦克风采集溢出修复与复验)
+
+用无设备的有限环形缓冲模型重放 605.411／1093.938 ms 的输入读取停顿和不规则音频周期。两种通信后端均跑空编解码缓存的 8 秒冷启动和 120 秒长测。输出保留二进制哈希、逐帧 PTS、采集与播放水位、通信指标和独立核验。
+
+```powershell
+.\build.ps1 -CpuOnly -BuildDir build/microphone-capture-cpu -Deploy
+.\build.ps1 -BuildDir build/microphone-capture-cuda -Deploy -CudaCompiler (Get-Command nvcc.exe).Source
+python .\scripts\verify-camera-pipeline.py --microphone-stress `
+    --cpu-app build/microphone-capture-cpu/PSKLab.exe --cuda-app build/microphone-capture-cuda/PSKLab.exe `
+    --qt-bin 'D:\Qt\6.12.1\msvc2022_64\bin' --output .local/verify-microphone-capture
+```
+
 ### M7 启动与显示复测
 
 ```powershell
-.\scripts\verify-m7.ps1 -Startup -Source .\startup-source.mp4 -OutputDir .local/verify-m7-startup
+.\scripts\verify-m7.ps1 -Startup -Source .local/startup-source.mp4 -OutputDir .local/verify-m7-startup
 .\scripts\verify-m7.ps1 -Display -Preset 2160p120 -OutputDir .local/verify-m7-display
 .\scripts\verify-m7.ps1 -Display -Preset 2160p120 -MonitorTiming -OutputDir .local/verify-m7-timing
+.\build\release\psklab_display_probe.exe refresh .local/primary-refresh.csv 15
 ```
 
-`-Startup` 用已准备的 360p30 HEVC 视频连续启动两个新进程，首跑前不预热。`-Display` 在主屏可见窗口中运行，使用 DXGI 采样呈现的帧编号，并验证可见帧速与缺帧。`-MonitorTiming` 采样主屏垂直消隐时序并记录可见窗口的 Qt 绘制量。每轮指定新的 `-OutputDir`。源码构建和 M7 ZIP 均提供 `psklab_display_probe.exe`，其他安装位置可用 `-AppDir` 指定。
+`-Startup` 使用预先准备的 360p30 HEVC 源片连续启动两个新进程，记录每次开机时长、进程耗时及编解码缓存文件数。测空缓存首跑时通过 `-AppDir` 指定刚解包或安装的目录，并在运行其他视频实验前启动。测系统开机首跑时先准备源片，重启后优先运行此命令。
+
+`-Display` 使用 DXGI 桌面采样验证主屏可见预览的帧号、速率与缺帧。`-MonitorTiming` 记录长测期间的主屏垂直消隐与 Qt 绘制数据。运行显示实验时保持预览可见，并指定新的 `-OutputDir`。`refresh` 子命令单独采样主屏垂直消隐，可直接运行 M7 ZIP 内的 `psklab_display_probe.exe`。
+
+现场摄像头加麦克风仍待人工。dot 审核软件证据后，在直接登录的 Windows 桌面和 PowerShell 7 安排一次摄像头单项复验。准备好图卡和低音量耳机后，用户输入 `CAPTURE` 开始。指标通过且确认看见图卡移动、听到拍手后输入 `BOTH`。 [本机验收清单](docs/实机验收清单.md)
+
+```powershell
+.\scripts\verify-hardware.ps1 -Mode Retest -RetestItem Camera -AppDir build/microphone-capture-cuda -RunId 20261211T033953Z-0d0e84817fe2
+```
+
+HDR 桌面已观测全部 720 个编号。真人语音、UDP、Word 原生 PDF、Windows 重启和软件 4K120 引用已有通过证据。声学回环为独立可选诊断。 [实验报告](docs/实验报告.md#m5-m7-实机补验与交付)
+
+### 手动麦克风语音传输
+
+在 Windows 上用 Qt Multimedia 构建 `psklab_manual_voice.exe`，并将带 `libopus` 的 FFmpeg 加入 `PATH`。在项目根目录用 PowerShell 运行以下命令。设备预检读取 Realtek 输入设备、格式和系统权限，同时用合成静音核查 Opus 管道。合成自测使用五秒 PCM 经过完整通信链路。这两项均无需启动麦克风。
+
+```powershell
+.\build.ps1 -CpuOnly -BuildDir build/manual-voice -Deploy
+New-Item -ItemType Directory -Force -Path .local/manual-voice | Out-Null
+.\build\manual-voice\psklab_manual_voice.exe --preflight .local\manual-voice\preflight.json
+.\build\manual-voice\psklab_manual_voice.exe --self-test .local\manual-voice\self-test.json
+```
+
+准备好后，在前台终端手动运行下面一行。看到 3、2、1 和「开始」后，读「数字通信系统语音测试，一二三四五」。采集到五秒自动停止。需要试听时，在命令末尾加 `--listen`，结果保存后按 Y 播放一次。
+
+```powershell
+.\build\manual-voice\psklab_manual_voice.exe --record .local\manual-voice\manual-voice.json
+```
+
+采集使用单一 Realtek 设备，优先选 48 kHz 单声道 16 位 PCM，也支持同采样率的双声道。本机仅保存指标 JSON，PCM、Opus 和恢复 PCM 通过内存及本机管道流转。JSON 包含有效 PCM 帧数、RMS、峰值、静音和削波比例。静音比例按低于 −50 dBFS 的 20 ms 窗口计算，削波比例按达到 16 位端点的采样值计算。
+
+编码后的 Opus 经固定 QPSK-OFDM 仿真链路分帧传输。结果记录 CRC、纠错前后 BER 和收发 Opus SHA-256，并对采集和恢复 PCM 逐样本计算 Pearson 相关性。采集至少 4.75 秒、静音比例至多 95%、削波比例至多 1%、通信帧全部通过且收发字节相等、恢复帧数一致、PCM 相关性至少 0.90 时判为通过。
+
+`frame_tx_to_crc_p95_ms` 和 `link_wall_ms` 使用本机单调时钟。前者统计分帧调制至 CRC 校验的 P95，后者统计整段 Opus 传输及重组。 `capture_stop_to_recovered_pcm_ms` 包含编码、通信和解码。 `simulated_air_ms` 表示按仿真采样率换算的空口时间。扬声器声学闭环有独立验收结果。
 
 ## Git 迭代发布
 

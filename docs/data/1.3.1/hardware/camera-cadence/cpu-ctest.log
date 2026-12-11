@@ -1,0 +1,74 @@
+Start testing: Dec 11 10:30 中国标准时间
+----------------------------------------------------------
+1/4 Testing: dsp_and_link
+1/4 Test: dsp_and_link
+Command: "D:/.psklab-4D1D9B7BC9/build/camera-cadence-cpu/psklab_check.exe"
+Directory: D:/.psklab-4D1D9B7BC9/build/camera-cadence-cpu
+"dsp_and_link" start time: Dec 11 10:30 中国标准时间
+Output:
+----------------------------------------------------------
+FIR max design-bin complex error: 4.88422428e-14
+2-PSK recovery: 3199, 640 samples
+4-PSK recovery: 3199, 320 samples
+8-PSK recovery: 3199, 240 samples
+QPSK offset test BER errors 9 -> 0, frequency estimate 7.01540486 Hz, delay 0.25 T, correlation 0.999222114
+Delayed frame: start 6 T, lock estimate 131.375 ms, errors 0/2048
+PSK / fixed OFDM / adaptive OFDM packet paths and CRC rejection passed.
+Real signal taps, FFT bins, modulation, acquisition and freeze checks passed.
+CUDA unavailable in this build/session.
+All checks passed.
+<end of output>
+Test time =   0.15 sec
+----------------------------------------------------------
+Test Passed.
+"dsp_and_link" end time: Dec 11 10:30 中国标准时间
+"dsp_and_link" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/4 Testing: av_capture_timing
+2/4 Test: av_capture_timing
+Command: "D:/.psklab-4D1D9B7BC9/build/camera-cadence-cpu/PSKLab.exe" "--test-av-timing"
+Directory: D:/.psklab-4D1D9B7BC9/build/camera-cadence-cpu
+"av_capture_timing" start time: Dec 11 10:30 中国标准时间
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.29 sec
+----------------------------------------------------------
+Test Passed.
+"av_capture_timing" end time: Dec 11 10:30 中国标准时间
+"av_capture_timing" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/4 Testing: desktop_marker_formats
+3/4 Test: desktop_marker_formats
+Command: "D:/.psklab-4D1D9B7BC9/build/camera-cadence-cpu/psklab_display_probe.exe" "self-test"
+Directory: D:/.psklab-4D1D9B7BC9/build/camera-cadence-cpu
+"desktop_marker_formats" start time: Dec 11 10:30 中国标准时间
+Output:
+----------------------------------------------------------
+MarkerSelfTest=pass
+<end of output>
+Test time =   0.12 sec
+----------------------------------------------------------
+Test Passed.
+"desktop_marker_formats" end time: Dec 11 10:30 中国标准时间
+"desktop_marker_formats" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/4 Testing: desktop_evidence
+4/4 Test: desktop_evidence
+Command: "C:/Program Files/WindowsApps/OpenAI.CodexPrimaryRuntime.v26-1209-1414-0_26.1209.1414.0_x64__3k8sg7r9htsxt/dependencies/native/powershell/pwsh.exe" "-NoProfile" "-File" "D:/.psklab-4D1D9B7BC9/scripts/test-display-evidence.ps1"
+Directory: D:/.psklab-4D1D9B7BC9/build/camera-cadence-cpu
+"desktop_evidence" start time: Dec 11 10:30 中国标准时间
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.59 sec
+----------------------------------------------------------
+Test Passed.
+"desktop_evidence" end time: Dec 11 10:30 中国标准时间
+"desktop_evidence" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 11 10:30 中国标准时间

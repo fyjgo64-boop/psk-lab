@@ -1,0 +1,11 @@
+DisplayWidth=2560
+DisplayHeight=1440
+DisplayHz=180
+RemoteSession=0
+OutputTechnology=10
+TargetRefreshNumerator=180080
+TargetRefreshDenominator=1000
+QpcFrequency=10000000
+DwmRefreshNumerator=10000000
+DwmRefreshDenominator=55530
+VBlankSamples=2702

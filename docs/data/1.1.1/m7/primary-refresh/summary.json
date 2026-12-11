@@ -1,0 +1,20 @@
+{
+  "Started": "2026-12-10T23:33:18.1093222+08:00",
+  "Mode": "Standalone DXGI WaitForVBlank on the primary output; no desktop pixels captured",
+  "ProbeSHA256": "64b1d34b62f9b5c3374f5ca25c9d945d0e0e438ff450e11ec11b26d503f18fbe",
+  "RawTimingSHA256": "11895f8e2cc1e9490df6fc9239775169d7e02c9dbc6c321614effcbbf8e0c308",
+  "MonitorMode": "2560x1440",
+  "RemoteSession": false,
+  "OutputTechnology": 10,
+  "ConfiguredHz": 180.08,
+  "DwmReportedHz": 180.083,
+  "Observations": 2702,
+  "ElapsedSec": 14.999387,
+  "IntervalCountRateHz": 180.074,
+  "MedianIntervalMs": 5.5472,
+  "MedianPeriodRateHz": 180.271,
+  "P95IntervalMs": 6.2479,
+  "MaxIntervalMs": 9.5603,
+  "IntervalsGreaterThanOneAndAHalfMedian": 2,
+  "ScreenContentFrameCount": null
+}

@@ -17,6 +17,7 @@ struct MediaRequest {
     int videoFps = 0;
     double videoSeconds = 0;
     psk::LinkConfig link;
+    std::shared_ptr<psk::SignalMonitor> instrument;
 };
 
 struct MediaResult {

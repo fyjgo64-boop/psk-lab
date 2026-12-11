@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMimeDatabase>
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -26,6 +27,18 @@ struct CodecRun {
     int frames = 0;
     bool cancelled = false;
 };
+
+psk::SignalSource fileSignalSource(const QFileInfo& input, bool encodedVideo)
+{
+    using psk::SignalSource;
+    if (encodedVideo) return SignalSource::videoFile;
+    const auto mime = QMimeDatabase().mimeTypeForFile(input).name();
+    if (mime.startsWith(QStringLiteral("text/"))) return SignalSource::textFile;
+    if (mime.startsWith(QStringLiteral("image/"))) return SignalSource::imageFile;
+    if (mime.startsWith(QStringLiteral("audio/"))) return SignalSource::audioFile;
+    if (mime.startsWith(QStringLiteral("video/"))) return SignalSource::videoFile;
+    return SignalSource::binaryFile;
+}
 
 CodecRun ffmpeg(const QStringList& arguments, const QString& directory, const TransferCancelled& cancelled)
 {
@@ -155,6 +168,8 @@ MediaResult transferFile(const MediaRequest& request, const TransferProgress& pr
     QElapsedTimer timer;
     timer.start();
     int lastProgress = -1;
+    psk::PacketObservation observation;
+    if (request.instrument) observation = {request.instrument.get(), fileSignalSource(source, video)};
     do {
         if (cancelled && cancelled()) {
             output.cancelWriting();
@@ -174,7 +189,7 @@ MediaResult transferFile(const MediaRequest& request, const TransferProgress& pr
         const bool last = input.atEnd();
         psk::Delivery frame;
         try {
-            frame = psk::transmit(request.link, payload, static_cast<std::uint32_t>(result.frames), last);
+            frame = psk::transmit(request.link, payload, static_cast<std::uint32_t>(result.frames), last, observation);
         } catch (const std::exception& error) {
             result.message = QString::fromUtf8(error.what());
             return result;

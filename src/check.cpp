@@ -184,6 +184,100 @@ void packetLink()
     std::cout << "PSK / fixed OFDM / adaptive OFDM packet paths and CRC rejection passed.\n";
 }
 
+void linkObservations()
+{
+    auto payload = std::vector<std::uint8_t>(payloadBytes, 0x69);
+    LinkConfig config;
+    config.sampleSnrDb = 43;
+    config.echoGain = 0.23;
+    SignalMonitor monitor;
+    const PacketObservation tap{&monitor, SignalSource::textFile};
+    const auto checkPacket = [&](PhysicalLink mode) {
+        config.mode = mode;
+        monitor.setActive(false);
+        const auto baseline = transmit(config, payload, 73, true, tap);
+        const auto previous = monitor.latest();
+        monitor.setActive(true);
+        const auto traced = transmit(config, payload, 73, true, tap);
+        const auto snapshot = monitor.latest(tap.source);
+        require(traced.valid && baseline.valid && traced.payload == baseline.payload && traced.samples == baseline.samples
+                && traced.tones == baseline.tones && traced.bitErrors == baseline.bitErrors,
+                "monitoring changed the packet link");
+        require(snapshot && snapshot != previous && snapshot->sequence == 73 && snapshot->frameValid == traced.valid
+                && snapshot->sampleRate == config.sampleRate && snapshot->bitErrors == traced.bitErrors,
+                "packet metadata must match its live delivery");
+        for (const auto& waveform : snapshot->waveforms)
+            require(waveform.samples.size() <= observationSamples, "observed time window bound");
+        require(snapshot->decisions.size() <= observationDecisions && snapshot->evm().has_value(), "observed decisions and EVM");
+        if (mode == PhysicalLink::singleCarrier) {
+            require(snapshot->waveforms.back().node == SignalNode::rxMatched && snapshot->samplesPerSymbol == 2
+                    && snapshot->tones.empty(), "single-carrier eye uses matched filter samples");
+            return;
+        }
+        const auto& channel = snapshot->waveforms[1];
+        const auto& input = snapshot->waveforms.back();
+        require(input.node == SignalNode::rxFftInput && input.firstSample == 16 && input.samples.size() == 64
+                && std::equal(input.samples.begin(), input.samples.end(), channel.samples.begin() + input.firstSample),
+                "OFDM tap captured a contiguous post-prefix receive window");
+        const auto bins = dft(input.samples);
+        require(snapshot->tones.size() == 36 && snapshot->decisions.size() == 36 * observationOfdmBlocks
+                && snapshot->samplesPerSymbol == 0, "OFDM data tones and observation limits");
+        for (std::size_t i = 0; i < snapshot->tones.size(); ++i) {
+            const auto& point = snapshot->decisions[i];
+            const auto& tone = snapshot->tones[i];
+            const auto expected = bins[(point.tone + 64) % 64] * (std::sqrt(40.) / 64);
+            require(point.tone == tone.index && point.symbol == 0 && point.word
+                    && std::abs(expected - point.beforeEqualization) < 1e-10
+                    && *point.word < static_cast<unsigned>(tone.modulationOrder)
+                    && snapshot->evm(tone.index).has_value(),
+                    "OFDM pre-equalizer FFT, per-tone allocation and EVM");
+            require(tone.modulationOrder == (mode == PhysicalLink::fixedOfdm ? 4 : 256), "observed order is the mapper order");
+        }
+    };
+    checkPacket(PhysicalLink::singleCarrier);
+    checkPacket(PhysicalLink::fixedOfdm);
+    checkPacket(PhysicalLink::adaptiveOfdm);
+    if (!cudaDevice().empty()) {
+        config.backend = Backend::cuda;
+        checkPacket(PhysicalLink::fixedOfdm);
+        config.backend = Backend::cpu;
+    }
+
+    auto stale = monitor.begin(SignalSource::imageFile);
+    require(stale && !monitor.begin(SignalSource::imageFile), "per-business acquisition throttle");
+    monitor.setActive(false);
+    monitor.setActive(true);
+    monitor.publish(std::move(stale));
+    require(!monitor.latest(SignalSource::imageFile), "freezing invalidates an in-flight capture");
+    config.mode = PhysicalLink::fixedOfdm;
+    config.sampleSnrDb = -24;
+    const auto rejected = transmit(config, payload, 91, true, tap);
+    require(!rejected.valid && monitor.latest(tap.source)->frameValid == false, "rejected packets are observable");
+    const auto latest = monitor.latest();
+    monitor.setActive(false);
+    transmit(config, payload, 92, true, tap);
+    require(monitor.latest() == latest, "closed monitor must retain its last capture");
+
+    Configuration course;
+    monitor.setActive(true);
+    for (const bool sync : {false, true}) {
+        course.recoverSync = sync;
+        if (sync) course.channel.phaseDegrees = 40;
+        const auto run = simulate(course);
+        monitor.observeRun(run, 95, std::chrono::system_clock::now());
+        const auto snapshot = monitor.latest(sync ? SignalSource::professionalPsk : SignalSource::basicPsk);
+        require(snapshot && snapshot->wireBits == 16 && snapshot->waveforms.size() == 7
+                && snapshot->decisions.size() == run.constellation.size(), "real passband run observed");
+        for (std::size_t i = 0; i < run.constellation.size(); ++i) {
+            require(snapshot->decisions[i].received == run.constellation[i]
+                    && snapshot->decisions[i].sampleIndex == run.decisionSample[i],
+                    "passband tap matches the actual slicer input");
+        }
+        require(snapshot->evm() && std::abs(*snapshot->evm() - run.evmPercent) < 1e-10, "passband EVM matches the run");
+    }
+    std::cout << "Real signal taps, FFT bins, modulation, acquisition and freeze checks passed.\n";
+}
+
 void csvCompare()
 {
     std::vector<std::uint8_t> bytes(payloadBytes);
@@ -352,6 +446,7 @@ int main(int argc, char** argv)
             filters();
             baseLink();
             packetLink();
+            linkObservations();
             cudaParity();
             std::cout << "All checks passed.\n";
         }

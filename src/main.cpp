@@ -1,12 +1,21 @@
 #include "window.hpp"
 #include "live_page.hpp"
+#include "av_container.hpp"
+#include "av_playback.hpp"
+#include "capture_cadence_fixture.hpp"
+#include "signal_panel.hpp"
+#include "signal_report.hpp"
+#include "signal_ui_check.hpp"
 
 #ifdef PSKLAB_QT_MULTIMEDIA
 #include "camera_capture.hpp"
+#include "microphone_capture_fixture.hpp"
 #include <QMediaDevices>
+int checkMicrophoneCapture();
 #endif
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QFileInfo>
 #include <QFont>
@@ -15,11 +24,36 @@
 #include <QPainter>
 #include <QPalette>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSaveFile>
+#include <QScreen>
 #include <QTimer>
 #include <QtConcurrentRun>
 
+#include <algorithm>
+#include <cmath>
+
 namespace {
+
+QString optionValue(const QStringList& options, const QString& key)
+{
+    const auto prefix = key + QLatin1Char('=');
+    for (const auto& option : options) {
+        if (option.startsWith(prefix)) return option.sliced(prefix.size());
+    }
+    return {};
+}
+
+void applyLinkOptions(psk::LinkConfig& link, const QStringList& options)
+{
+    if (options.contains(QStringLiteral("adaptive"))) link.mode = psk::PhysicalLink::adaptiveOfdm;
+    if (options.contains(QStringLiteral("single"))) link.mode = psk::PhysicalLink::singleCarrier;
+    if (options.contains(QStringLiteral("fixed"))) link.mode = psk::PhysicalLink::fixedOfdm;
+    if (options.contains(QStringLiteral("cuda"))) link.backend = psk::Backend::cuda;
+    if (options.contains(QStringLiteral("poor-channel"))) link.sampleSnrDb = -8;
+    if (options.contains(QStringLiteral("echo"))) link.echoGain = 0.45;
+    if (options.contains(QStringLiteral("mild-echo"))) link.echoGain = 0.2;
+}
 
 int listCameras(const QString& filename)
 {
@@ -49,8 +83,19 @@ int fileExperiment(const QStringList& arguments)
     if (arguments.size() > 5) request.videoHeight = arguments.at(5).toInt();
     if (arguments.size() > 6) request.videoFps = arguments.at(6).toInt();
     if (arguments.size() > 7) request.videoSeconds = arguments.at(7).toDouble();
+    const auto options = arguments.mid(8);
+    applyLinkOptions(request.link, options);
+    const auto instrumentFile = optionValue(options, QStringLiteral("instrument"));
+    if (!instrumentFile.isEmpty()) {
+        request.instrument = std::make_shared<psk::SignalMonitor>();
+        request.instrument->setActive(true);
+    }
     const auto result = transferFile(request);
     if (!writeMediaReport(request.output + QStringLiteral(".json"), request, result)) return 3;
+    if (request.instrument) {
+        const auto snapshot = request.instrument->latest();
+        if (snapshot ? !writeSignalSnapshot(instrumentFile, *snapshot) : result.written) return 3;
+    }
     return result.written && (request.codec == VideoCodec::passthrough || result.decoded) ? 0 : 1;
 }
 
@@ -72,31 +117,97 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     const auto flag = [&](const char* option) { return options.contains(QString::fromLatin1(option)); };
     const bool cameraInput = flag("camera");
     const bool syntheticInput = flag("test-capture");
-    if ((cameraInput && syntheticInput) || ((cameraInput || syntheticInput) && !flag("preview"))) return 2;
+    const bool captureJitter = flag("capture-jitter");
+    const bool captureCadence = flag("capture-cadence");
+    const auto microphoneGapOption = optionValue(options, QStringLiteral("capture-mic-gap"));
+    const int microphoneGapMs = microphoneGapOption.toInt();
+    request.liveInput = flag("live-url");
+    request.audio = flag("audio");
+    request.headlessAudio = flag("headless-audio");
+    request.avTiming = flag("av-timing");
+    request.metricsOnly = flag("metrics-only");
+    const auto instrumentFile = optionValue(options, QStringLiteral("instrument"));
+    const auto paintTrace = optionValue(options, QStringLiteral("display-trace"));
+    const auto nativeTrace = optionValue(options, QStringLiteral("native-trace"));
+    if (!nativeTrace.isEmpty()) request.previewDecodeTrace = nativeTrace + QStringLiteral(".decode.csv");
+    const bool forceNative = flag("preview-native") || !nativeTrace.isEmpty();
+    const bool economy = flag("preview-economy") || !paintTrace.isEmpty();
+    const bool windows = QGuiApplication::platformName() == QStringLiteral("windows");
+    const bool fullscreen = flag("preview-fullscreen");
+    const auto viewSizeOption = optionValue(options, QStringLiteral("preview-size"));
+    const auto captureOption = optionValue(options, QStringLiteral("preview-snapshot"));
+    bool captureIndexOk = false;
+    const qint64 captureIndex = captureOption.isEmpty() ? -1 : captureOption.toLongLong(&captureIndexOk);
+    QSize viewSize(720, 405);
+    if (!viewSizeOption.isEmpty()) {
+        const auto size = QRegularExpression(QStringLiteral("^(\\d{2,4})x(\\d{2,4})$")).match(viewSizeOption);
+        if (!size.hasMatch() || size.captured(1).toInt() < 64 || size.captured(2).toInt() < 64
+            || size.captured(1).toInt() > 7680 || size.captured(2).toInt() > 4320) return 2;
+        viewSize = QSize(size.captured(1).toInt(), size.captured(2).toInt());
+    }
+    request.previewMarkers = flag("preview-markers");
+    if ((cameraInput && syntheticInput) || ((cameraInput || syntheticInput) && !flag("preview"))
+        || (request.liveInput && (cameraInput || syntheticInput))
+        || (captureJitter && (!syntheticInput || !request.audio))
+        || (!microphoneGapOption.isEmpty() && (!syntheticInput || !request.audio || !request.headlessAudio
+            || (microphoneGapMs != 605 && microphoneGapMs != 1094)))
+        || (captureCadence && (!syntheticInput || !request.audio || captureJitter
+            || request.media.videoFps != captureCadenceFixture::targetFps
+            || request.media.videoSeconds != captureCadenceFixture::seconds))
+        || (!instrumentFile.isEmpty() && !flag("preview"))
+        || (!paintTrace.isEmpty() && (!flag("preview") || request.audio || request.liveInput || cameraInput || syntheticInput))
+        || (forceNative && (economy || cameraInput || syntheticInput))
+        || ((forceNative || economy || fullscreen || request.previewMarkers || !captureOption.isEmpty() || !viewSizeOption.isEmpty()) && !flag("preview"))
+        || (fullscreen && (!windows || !viewSizeOption.isEmpty()))
+        || (!captureOption.isEmpty() && (!captureIndexOk || captureIndex < 0 || cameraInput || request.metricsOnly))
+        || (request.previewMarkers && !forceNative)
+        || ((request.headlessAudio || request.avTiming) && (!request.audio || !flag("preview")))
+        || (request.metricsOnly && ((!cameraInput && !syntheticInput) || !request.audio || !instrumentFile.isEmpty()
+            || !(request.media.videoSeconds > 0 && request.media.videoSeconds <= 10)))) return 2;
+#ifndef PSKLAB_QT_MULTIMEDIA
+    if (microphoneGapMs) return 2;
+#endif
     request.hardwareInput = flag("gpu-input") && !cameraInput && !syntheticInput;
     request.repeatFile = flag("loop");
     if (syntheticInput) {
         if (request.media.videoSeconds <= 0) return 2;
         request.media.input = QStringLiteral("synthetic-camera-frames");
-        request.capture = std::make_shared<CaptureFrames>(request.media.videoFps);
+        request.capture = std::make_shared<CaptureFrames>(request.media.videoFps, request.audio,
+            std::llround(request.media.videoSeconds * 1000000));
+        if (request.audio) {
+            request.captureAudioRate = playbackSampleRate;
+            request.captureAudioChannels = 1;
+#ifdef PSKLAB_QT_MULTIMEDIA
+            if (microphoneGapMs) {
+                const auto format = microphoneFixtureFormat(microphoneGapMs);
+                request.captureAudioRate = format.sampleRate();
+                request.captureAudioChannels = format.channelCount();
+            }
+#endif
+        }
     }
     request.workers = flag("cuda") ? 1 : 3;
     request.media.link.sampleSnrDb = 37;
     request.media.link.mode = psk::PhysicalLink::adaptiveOfdm;
-    if (flag("single")) request.media.link.mode = psk::PhysicalLink::singleCarrier;
-    if (flag("fixed")) request.media.link.mode = psk::PhysicalLink::fixedOfdm;
-    if (flag("cuda")) request.media.link.backend = psk::Backend::cuda;
-    if (flag("poor-channel")) request.media.link.sampleSnrDb = -8;
-    if (flag("echo")) request.media.link.echoGain = 0.45;
-    if (flag("mild-echo")) request.media.link.echoGain = 0.2;
+    applyLinkOptions(request.media.link, options);
+    if (!instrumentFile.isEmpty()) request.media.instrument = std::make_shared<psk::SignalMonitor>();
 
     const auto save = [&](const StreamResult& result) {
         if (!writeStreamReport(request.media.output + QStringLiteral(".json"), request, result)) return 3;
-        return result.media.written && result.decoderOk ? 0 : 1;
+        return result.recovered && result.decoderOk && result.audio.error.isEmpty() && result.previewError.isEmpty() ? 0 : 1;
     };
     if (cameraInput) request.cameraInput = true;
 #ifdef PSKLAB_QT_MULTIMEDIA
     std::unique_ptr<CameraCapture> camera;
+    std::unique_ptr<QThread> fixtureMicrophone;
+    std::unique_ptr<QThread> fixtureCamera;
+    const auto stopFixtureDevices = [&] {
+        for (auto* thread : {fixtureCamera.get(), fixtureMicrophone.get()}) {
+            if (!thread) continue;
+            thread->requestInterruption();
+            thread->wait();
+        }
+    };
     if (cameraInput) {
         QCameraDevice device;
         if (request.media.input == QStringLiteral("default")) {
@@ -107,11 +218,26 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
                 if (candidate.description() == request.media.input) { device = candidate; break; }
             }
         }
-        if (!device.isNull()) camera = std::make_unique<CameraCapture>(device, request);
+        if (!device.isNull()) {
+            QAudioDevice microphone;
+            if (request.audio) {
+                const auto prefix = QStringLiteral("mic=");
+                const auto selected = std::find_if(options.cbegin(), options.cend(), [&](const auto& option) {
+                    return option.startsWith(prefix) && option.size() > prefix.size();
+                });
+                if (selected != options.cend()) {
+                    const auto name = selected->sliced(prefix.size());
+                    for (const auto& candidate : QMediaDevices::audioInputs())
+                        if (candidate.description() == name) { microphone = candidate; break; }
+                }
+            }
+            camera = std::make_unique<CameraCapture>(device, request, microphone);
+        }
     }
 #endif
     if (cameraInput && !request.capture) {
         StreamResult result;
+        result.audioEnabled = request.audio;
         result.previewEnabled = true;
 #ifdef PSKLAB_QT_MULTIMEDIA
         result.capture.error = QStringLiteral("找不到所选摄像头：%1").arg(request.media.input);
@@ -124,55 +250,191 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     if (!flag("preview")) return save(streamVideo(request));
 
     StreamDisplay display;
-    display.resize(720, 405);
+    display.resize(viewSize);
     display.setWindowTitle(QStringLiteral("PSK Lab · 连续接收端"));
-    display.reset();
-    display.show();
-    auto playback = std::make_shared<PlaybackBuffer>();
+    const bool pacedPreview = !request.audio && !request.capture && !request.liveInput
+        && (!paintTrace.isEmpty() || windows);
+    display.reset(pacedPreview ? request.media.videoFps : 0, !paintTrace.isEmpty(), captureIndex);
+    if (fullscreen) display.showFullScreen();
+    else display.show();
+    const bool autoNative = windows && !economy && !request.capture && !request.liveInput;
+    if ((forceNative || autoNative) && display.configureNative(windows, viewSize, !nativeTrace.isEmpty(), std::max<qint64>(0, captureIndex)))
+        request.nativePreview = display.nativePreview();
+    if (forceNative && !request.nativePreview) {
+        StreamResult result;
+        result.previewEnabled = true;
+        result.audioEnabled = request.audio;
+        display.recordPlayback(result, 0);
+        result.media.message = result.previewFallback;
+        return save(result);
+    }
+    std::unique_ptr<SignalPanel> instrument;
+    if (request.media.instrument) {
+        instrument = std::make_unique<SignalPanel>(request.media.instrument, QFileInfo(instrumentFile).absolutePath(), &display);
+        instrument->findChild<QComboBox*>(QStringLiteral("signalView"))->setCurrentIndex(1);
+        if (fullscreen) {
+            const auto available = display.screen()->availableGeometry();
+            instrument->move(available.right() - instrument->width() - 24, available.bottom() - instrument->height() - 24);
+        }
+        instrument->show();
+    }
+    auto playback = std::make_shared<PlaybackBuffer>(request.audio);
+    std::unique_ptr<AvPlayback> av;
+    if (request.audio) av = std::make_unique<AvPlayback>(request);
     QFutureWatcher<StreamResult> watcher;
     std::atomic_bool stop{false};
     app.setQuitOnLastWindowClosed(false);
-    QObject::connect(&app, &QApplication::lastWindowClosed, &app, [&] { stop = true; });
+    QObject::connect(&app, &QApplication::lastWindowClosed, &app, [&] {
+        stop = true;
+#ifdef PSKLAB_QT_MULTIMEDIA
+        if (request.metricsOnly && camera) camera->stop();
+#endif
+    });
     QTimer timer;
     QTimer captureProbe;
+    QElapsedTimer fixtureClock;
     int generated = 0;
     if (syntheticInput) {
-        captureProbe.setTimerType(Qt::PreciseTimer);
-        QObject::connect(&captureProbe, &QTimer::timeout, &display, [&] {
+        const auto submitFixtureFrame = [&] {
+            qint64 frameUs = -1, pcmEndUs = -1;
+            if (request.audio) {
+                const auto state = request.capture->deviceState();
+                if (state != CaptureFrames::DeviceState::running) {
+                    request.capture->finishDevices(state);
+                    return false;
+                }
+                if (captureCadence) {
+                    frameUs = captureCadenceFixture::frameStartUs(generated);
+                    pcmEndUs = captureCadenceFixture::frameStartUs(generated + 1);
+                } else {
+                    frameUs = static_cast<qint64>(generated) * 1000000 / request.media.videoFps;
+                    pcmEndUs = (static_cast<qint64>(generated) + 1) * 1000000 / request.media.videoFps;
+                }
+                if (pcmEndUs > fixtureClock.nsecsElapsed() / 1000) return true;
+            }
             QImage picture(640, 360, QImage::Format_ARGB32);
             picture.fill(QColor("#162a40"));
             QPainter painter(&picture);
             painter.fillRect((generated * 4) % 540, 128, 100, 102, QColor("#45d5c8"));
-            painter.end();
-            request.capture->submit(std::move(picture));
+            if (request.audio) {
+                const auto fps = request.media.videoFps;
+                const qint64 start = captureCadence ? frameUs * playbackSampleRate / 1000000
+                    : static_cast<qint64>(generated) * playbackSampleRate / fps;
+                const qint64 end = captureCadence ? pcmEndUs * playbackSampleRate / 1000000
+                    : (static_cast<qint64>(generated) + 1) * playbackSampleRate / fps;
+                const auto isPulse = [](qint64 sample) {
+                    const auto phase = sample % playbackSampleRate;
+                    return phase >= playbackSampleRate / 4 && phase < playbackSampleRate * 3 / 8;
+                };
+                painter.fillRect(16, 16, 64, 64, isPulse(start) ? Qt::white : Qt::black);
+                if (generated >= 2) {
+                    painter.end();
+                    const auto deviceUs = captureCadence ? captureCadenceFixture::deviceUs(generated)
+                        : frameUs - (captureJitter && generated % 12 == 7 ? 18500 : 0);
+                    const auto arrivedUs = captureCadence ? captureCadenceFixture::arrivalUs(generated) : frameUs;
+                    request.capture->submit(std::move(picture), deviceUs, arrivedUs);
+                }
+                if (!microphoneGapMs) {
+                    QByteArray pcm((end - start) * 2, Qt::Uninitialized);
+                    auto* wave = reinterpret_cast<qint16*>(pcm.data());
+                    for (qint64 sample = start; sample < end; ++sample)
+                        wave[sample - start] = isPulse(sample) ? static_cast<qint16>(6000 * std::sin(sample * 0.1308996939)) : 0;
+                    request.capture->submitAudio(std::move(pcm), playbackSampleRate, 1, pcmEndUs);
+                }
+            } else {
+                painter.end();
+                request.capture->submit(std::move(picture));
+            }
             ++generated;
-        });
-        captureProbe.start(std::max(4, 1000 / std::max(1, request.media.videoFps)));
+            return true;
+        };
+        request.capture->startDevices();
+        fixtureClock.start();
+#ifdef PSKLAB_QT_MULTIMEDIA
+        if (microphoneGapMs) {
+            fixtureMicrophone.reset(createMicrophoneFixture(request.capture, microphoneGapMs));
+            // The synthetic camera has a producer of its own, as does the microphone.
+            fixtureCamera.reset(QThread::create([submitFixtureFrame, capture = request.capture] {
+                while (!QThread::currentThread()->isInterruptionRequested() && !capture->sealed() && submitFixtureFrame())
+                    QThread::msleep(3);
+            }));
+            fixtureMicrophone->start();
+            fixtureCamera->start();
+        }
+#endif
+        if (!microphoneGapMs) {
+            captureProbe.setTimerType(Qt::PreciseTimer);
+            QObject::connect(&captureProbe, &QTimer::timeout, &display, [submitFixtureFrame, &captureProbe] {
+                if (!submitFixtureFrame()) captureProbe.stop();
+            });
+            captureProbe.start(request.audio ? 4 : std::max(4, 1000 / std::max(1, request.media.videoFps)));
+        }
     }
     timer.setTimerType(Qt::PreciseTimer);
-    QObject::connect(&timer, &QTimer::timeout, &display, [&] {
-        display.displayPending(*playback, request.media.videoFps);
-        if (watcher.isFinished() && playback->empty()) {
+    bool nativeClock = false;
+    const auto pollPlayback = [&] {
+        const bool finished = watcher.isFinished();
+#ifdef PSKLAB_QT_MULTIMEDIA
+        if (request.metricsOnly && camera && (finished || request.capture->sealed())) camera->stop();
+#endif
+        bool drained = false;
+        if (av) {
+            drained = av->poll(*playback, display, finished) && display.traceTailReady();
+            if (av->failed()) stop = true;
+        } else {
+            display.displayPending(*playback, finished);
+            drained = playback->empty() && display.traceTailReady();
+        }
+        if (!display.previewError().isEmpty()) stop = true;
+        if (finished && drained) {
+            timer.stop();
+            display.stopNativeClock();
             captureProbe.stop();
 #ifdef PSKLAB_QT_MULTIMEDIA
             if (camera) camera->stop();
+            stopFixtureDevices();
 #endif
             auto result = watcher.result();
+#ifdef PSKLAB_QT_MULTIMEDIA
+            if (camera || fixtureMicrophone) result.capture = request.capture->stats();
+#endif
             display.recordPlayback(result, playback->dropped());
-            if (result.presentedFrames > 0 && !cameraInput) display.grab().save(request.media.output + QStringLiteral(".png"));
-            app.exit(save(result));
+            if (av) av->record(result.audio);
+            const bool snapshotOk = result.presentedFrames == 0 || cameraInput || request.metricsOnly
+                || display.snapshot().save(request.media.output + QStringLiteral(".png"));
+            auto status = save(result);
+            if (!snapshotOk && (request.nativePreview || captureIndex >= 0) && status == 0) status = 3;
+            if (!paintTrace.isEmpty() && !display.writePaintTrace(paintTrace)) status = 3;
+            if (!nativeTrace.isEmpty() && (!display.writeNativeTrace(nativeTrace)
+                || !result.previewDecoder.value(QStringLiteral("trace_written")).toBool())) status = 3;
+            if (instrument) {
+                instrument->refresh();
+                if (request.media.instrument->latest() && !instrument->exportSnapshot(instrumentFile)) status = 3;
+                if (!request.media.instrument->latest() && status == 0) status = 3;
+            }
+            app.exit(status);
+        } else if (pacedPreview && !nativeClock) {
+            timer.start(display.nextPreviewPollMs());
         }
-    });
-    timer.start(previewPollIntervalMs(request.media.videoFps));
+    };
+    QObject::connect(&timer, &QTimer::timeout, &display, pollPlayback);
+    nativeClock = display.startNativeClock(pollPlayback);
+    timer.setSingleShot(pacedPreview);
+    if (!nativeClock) timer.start(request.audio ? (request.nativePreview ? 2 : 4)
+        : pacedPreview ? display.nextPreviewPollMs() : previewPollIntervalMs(request.media.videoFps));
     watcher.setFuture(QtConcurrent::run([request, playback, &stop] {
-        return streamVideo(request, [playback](QImage image, const StreamResult& stats) {
-            playback->update(std::move(image), stats);
+        return streamVideo(request, [playback](TimedCaptureFrame frame, const StreamResult& stats) {
+            playback->update(std::move(frame), stats);
         }, [&stop] { return stop.load(); });
     }));
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (camera) QTimer::singleShot(0, &display, [&camera] { camera->start(); });
 #endif
-    return app.exec();
+    const auto status = app.exec();
+#ifdef PSKLAB_QT_MULTIMEDIA
+    stopFixtureDevices();
+#endif
+    return status;
 }
 
 } // namespace
@@ -202,6 +464,10 @@ int main(int argc, char** argv)
     const QStringList arguments = app.arguments();
     if (arguments.value(1) == QStringLiteral("--transfer")) return fileExperiment(arguments);
     if (arguments.value(1) == QStringLiteral("--list-cameras")) return listCameras(arguments.value(2));
+    if (arguments.value(1) == QStringLiteral("--test-av-timing")) return checkAvTiming();
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (arguments.value(1) == QStringLiteral("--test-microphone-capture")) return checkMicrophoneCapture();
+#endif
     if (arguments.value(1) == QStringLiteral("--live")) return liveExperiment(app, arguments);
     if (arguments.value(1) == QStringLiteral("--quality") && arguments.size() == 5) {
         const auto result = measureQuality(arguments.at(2), arguments.at(3), QFileInfo(arguments.at(4)).absolutePath());
@@ -209,6 +475,7 @@ int main(int argc, char** argv)
     }
     Window window;
     window.show();
+    if (arguments.value(1) == QStringLiteral("--instrument-ui")) return checkSignalPanel(window, arguments.value(2));
     if (arguments.value(1) == QStringLiteral("--snapshot") && arguments.size() >= 3) {
         QTimer ready;
         ready.setInterval(50);
@@ -227,6 +494,8 @@ int main(int argc, char** argv)
                     window.selectPage(2);
                 } else if (page == QStringLiteral("live")) {
                     window.selectPage(3);
+                } else if (page == QStringLiteral("instrument")) {
+                    window.findChild<QPushButton*>(QStringLiteral("signalPanelButton"))->click();
                 } else if (page == QStringLiteral("filters")) {
                     const auto buttons = window.findChildren<QPushButton*>();
                     for (auto* item : buttons) if (item->property("view").toString() == page) item->click();
@@ -234,6 +503,7 @@ int main(int argc, char** argv)
             }
             if (scanning && !window.findChild<QPushButton*>(QStringLiteral("sweepButton"))->isEnabled()) return;
             QWidget* target = &window;
+            if (page == QStringLiteral("instrument")) target = window.findChild<QWidget*>(QStringLiteral("globalSignalPanel"));
             if (page == QStringLiteral("surface")) {
                 auto* control = window.findChild<QPushButton*>(QStringLiteral("surfaceButton"));
                 if (!control->isEnabled()) { app.exit(3); return; }

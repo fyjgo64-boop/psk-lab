@@ -31,6 +31,11 @@ $labFfprobe = (Get-Command ffprobe -ErrorAction Stop).Source
 $labOutput = [IO.Path]::GetFullPath($OutputDir, (Get-Location).Path)
 $null = New-Item -Path $labOutput -ItemType Directory -ErrorAction Stop
 
+Add-Type -Namespace PskLab -Name WindowsClock -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern ulong GetTickCount64();
+'@
+
 function Invoke-RecordedProcess([string]$Executable, [string[]]$Arguments, [string]$Name, [int]$Timeout, [string]$Platform = '') {
     $info = [Diagnostics.ProcessStartInfo]::new($Executable)
     $info.WorkingDirectory = $labOutput
@@ -44,6 +49,7 @@ function Invoke-RecordedProcess([string]$Executable, [string[]]$Arguments, [stri
     if ($Platform -ne 'windows') { $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden }
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $started = [DateTimeOffset]::Now
+    $bootAge = [Math]::Round([PskLab.WindowsClock]::GetTickCount64() / 1000, 3)
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $process = [Diagnostics.Process]::Start($info)
     try {
@@ -56,7 +62,8 @@ function Invoke-RecordedProcess([string]$Executable, [string[]]$Arguments, [stri
         $output | Set-Content -LiteralPath (Join-Path $labOutput "$Name.stdout.txt")
         $stderr.GetAwaiter().GetResult() | Set-Content -LiteralPath (Join-Path $labOutput "$Name.stderr.txt")
         [pscustomobject]@{
-            Started = $started.ToString('o'); WallMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 3)
+            Started = $started.ToString('o'); WindowsBootAgeSeconds = $bootAge
+            WallMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 3)
             Exit = $process.ExitCode; TimedOut = $timedOut; Stdout = $output
         }
     }
@@ -81,7 +88,8 @@ function Read-StreamResult([string]$Name, [string]$Target, [hashtable]$Profile, 
     $integrity = $hashOk -and $mkvOk -and $metrics.encoded_frames -eq $expected -and $metrics.decoded_frames -eq $expected `
         -and $metrics.packet_errors -eq 0 -and $metrics.submitted_packet_frames -eq $metrics.packet_frames
     [ordered]@{
-        Case = $Name; Start = $Run.Started; LauncherExit = $Run.Exit; LauncherWallMs = $Run.WallMs; Platform = $metrics.qt_platform
+        Case = $Name; Start = $Run.Started; LauncherBootAgeSeconds = $Run.WindowsBootAgeSeconds
+        LauncherExit = $Run.Exit; LauncherWallMs = $Run.WallMs; Platform = $metrics.qt_platform
         ExpectedFrames = $expected; Encoded = $metrics.encoded_frames; Decoded = $metrics.decoded_frames; Painted = $metrics.presented_frames
         MkvPackets = $track.nb_read_packets; SHA256 = $hash; SHA256Verified = [bool]$hashOk; OutputVerified = [bool]$mkvOk
         IntegrityPassed = [bool]$integrity; RejectedPackets = $metrics.packet_errors; PreviewQueueDrops = $metrics.preview_dropped_frames
@@ -135,51 +143,6 @@ function Test-RecoveredMarkers([string]$Target, [int]$Period, [int]$Expected) {
     [ordered]@{ Frames = $frames; Errors = $errors; Passed = $errors -eq 0 -and $data.Length -eq $Expected * $stride }
 }
 
-function Read-DisplayResult([string]$Log, [int]$Period, [int]$Expected, [double]$QpcFrequency) {
-    $capture = @(Import-Csv -LiteralPath $Log)
-    $valid = @($capture | Where-Object { [int]$_.marker_id -ge 0 -and [int]$_.marker_id -lt $Period })
-    if ($valid.Length -lt 2 -or $QpcFrequency -le 0) { return }
-    $first = $valid[0]
-    $last = $valid[-1]
-    $previous = [int]$first.marker_id
-    $position = $previous
-    $lastTick = [long]$first.qpc_ticks
-    $gaps = [Collections.Generic.List[double]]::new()
-    $extraUpdates = 0
-    $invalid = 0
-    $start = [long]$first.qpc_ticks
-    $end = [long]$last.qpc_ticks
-    $ordered = $true
-    foreach ($row in $capture) {
-        $tick = [long]$row.qpc_ticks
-        $id = [int]$row.marker_id
-        # Retain an upper bound even for updates around the first and last observed markers.
-        $extraUpdates += [Math]::Max(0, [int]$row.accumulated_frames - 1)
-        if ($tick -le $start -or $tick -gt $end) { continue }
-        if ($id -lt 0 -or $id -ge $Period) { ++$invalid; continue }
-        if ($id -eq $previous) { continue }
-        $jump = ($id - $previous + $Period) % $Period
-        if ($jump -gt $Period / 2 -or $tick -le $lastTick) { $ordered = $false; break }
-        $position += $jump
-        $gaps.Add(1000 * ($tick - $lastTick) / $QpcFrequency)
-        $lastTick = $tick
-        $previous = $id
-    }
-    if ($gaps.Count -eq 0 -or $position -ge $Expected -or -not $ordered) { return }
-    $gaps.Sort()
-    $observed = $gaps.Count + 1
-    $missing = $Expected - $observed
-    [ordered]@{
-        FirstMarkerMs = [double]$first.process_elapsed_ms; Observed = $observed; Missing = $missing
-        BeforeFirst = [int]$first.marker_id; Within = $position - [int]$first.marker_id + 1 - $observed; AfterLast = $Expected - 1 - $position
-        ExtraDesktopUpdates = $extraUpdates; InvalidBetweenMarkers = $invalid
-        MissingBeyondObserverBacklog = [Math]::Max(0, $missing - $extraUpdates - $invalid)
-        Fps = [Math]::Round($gaps.Count * $QpcFrequency / ($lastTick - $start), 3)
-        GapP95Ms = [Math]::Round($gaps[[Math]::Ceiling(0.95 * $gaps.Count) - 1], 3)
-        GapMaxMs = [Math]::Round($gaps[$gaps.Count - 1], 3)
-    }
-}
-
 function Read-DisplayTiming([string]$Log, [double]$QpcFrequency) {
     $samples = @(Import-Csv -LiteralPath $Log)
     if ($samples.Count -lt 2 -or $QpcFrequency -le 0) { return }
@@ -202,28 +165,41 @@ function Read-DisplayTiming([string]$Log, [double]$QpcFrequency) {
     return $timing
 }
 
+function Count-CodecCacheFiles([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return 0 }
+    return @(Get-ChildItem -LiteralPath $Path -File -Force -Recurse).Count
+}
+
 $summary = [ordered]@{
-    Created = [DateTimeOffset]::Now.ToString('o'); WindowsBootAgeSeconds = [Math]::Round([Environment]::TickCount64 / 1000)
+    Created = [DateTimeOffset]::Now.ToString('o')
+    WindowsBootAgeSeconds = [Math]::Round([PskLab.WindowsClock]::GetTickCount64() / 1000, 3)
     App = $labApp; AppSHA256 = (Get-FileHash -LiteralPath $labApp).Hash.ToLowerInvariant()
 }
 $summaryFile = Join-Path $labOutput 'summary.json'
 if ($Startup) {
     $inputPath = (Resolve-Path -LiteralPath $Source).Path
     $profile = @{ Width = 640; Height = 360; Fps = 30; Codec = 'hevc' }
+    $codecCache = Join-Path $labBin 'results/.cuda-codec-cache'
     $summary.Source = $inputPath
     $summary.SourceSHA256 = (Get-FileHash -LiteralPath $inputPath).Hash.ToLowerInvariant()
     $summary.Protocol = 'Two new processes, no explicit warmup before the first, Qt offscreen'
     $trials = foreach ($trial in 'first', 'repeat') {
         $target = Join-Path $labOutput "startup-$trial.mkv"
+        $before = Count-CodecCacheFiles $codecCache
         $run = Invoke-RecordedProcess $labApp @('--live', $inputPath, $target, 'hevc', '360', '30', '4', '900', '4',
             'preview', 'gpu-input', 'fixed') "startup-$trial" 45 'offscreen'
-        @{ Name = $trial; Target = $target; Run = $run }
+        $after = Count-CodecCacheFiles $codecCache
+        @{ Name = $trial; Target = $target; Run = $run; CacheFilesBefore = $before; CacheFilesAfter = $after }
     }
     $summary.Trials = @(foreach ($trial in $trials) {
         $row = Read-StreamResult $trial.Name $trial.Target $profile 4 $trial.Run 'offscreen'
-        if ($row) { $row } else {
-            @{ Case = $trial.Name; LauncherExit = $trial.Run.Exit; Start = $trial.Run.Started; RealtimePassed = $false; ReportMissing = $true }
+        if (-not $row) {
+            $row = [ordered]@{ Case = $trial.Name; LauncherExit = $trial.Run.Exit; Start = $trial.Run.Started
+                LauncherBootAgeSeconds = $trial.Run.WindowsBootAgeSeconds; RealtimePassed = $false; ReportMissing = $true }
         }
+        $row.CodecCacheFilesBefore = $trial.CacheFilesBefore
+        $row.CodecCacheFilesAfter = $trial.CacheFilesAfter
+        $row
     })
     $summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $summaryFile
     if ($summary.Trials | Where-Object { -not $_.RealtimePassed }) { throw "A startup trial missed the existing realtime criteria. See $summaryFile." }
@@ -231,6 +207,7 @@ if ($Startup) {
     return
 }
 
+. (Join-Path $PSScriptRoot 'display-evidence.ps1')
 $labProbe = (Resolve-Path -LiteralPath (Join-Path $labBin 'psklab_display_probe.exe')).Path
 $labFfmpeg = (Get-Command ffmpeg -ErrorAction Stop).Source
 $profile = if ($Preset -eq '2160p120') {
@@ -245,14 +222,16 @@ $inputPath = New-MarkedSource $profile
 $target = Join-Path $labOutput 'received.mkv'
 $probeMode = if ($MonitorTiming) { 'timing' } else { 'desktop' }
 $desktopLog = Join-Path $labOutput "$probeMode.csv"
+$paintsLog = Join-Path $labOutput 'application-paints.csv'
 $timeout = [Math]::Max(45, 2 * $Seconds + 30)
 Write-Host "Measuring $Preset on the primary Windows display for $Seconds seconds. Keep the preview visible."
-$run = Invoke-RecordedProcess $labProbe @($probeMode, $desktopLog, $timeout, $labApp, '--live', $inputPath, $target,
-    $profile.Codec, $profile.Height, $profile.Fps, $Seconds, $profile.Kbps, $profile.MSps, 'preview', 'gpu-input', 'loop', 'fixed') `
-    'display-probe' ($timeout + 10) 'windows'
+$previewArguments = @($probeMode, $desktopLog, $timeout, $labApp, '--live', $inputPath, $target,
+    $profile.Codec, $profile.Height, $profile.Fps, $Seconds, $profile.Kbps, $profile.MSps, 'preview', 'gpu-input', 'loop', 'fixed')
+if (-not $MonitorTiming) { $previewArguments += "display-trace=$paintsLog" }
+$run = Invoke-RecordedProcess $labProbe $previewArguments 'display-probe' ($timeout + 10) 'windows'
 $metadata = ConvertFrom-StringData $run.Stdout
 $summary.Protocol = if ($MonitorTiming) { 'DXGI WaitForVBlank, DWM refresh ratio, and visible Qt preview without desktop capture' } else {
-    'Windows DXGI desktop duplication, numbered frames embedded in the source video'
+    'Numbered recovered frames measured by DXGI desktop duplication, with Qt paint and desktop QPC timestamps'
 }
 $summary.Preset = $Preset
 $summary.Seconds = $Seconds
@@ -260,34 +239,45 @@ $summary.SourceSHA256 = (Get-FileHash -LiteralPath $inputPath).Hash.ToLowerInvar
 $summary.ProbeSHA256 = (Get-FileHash -LiteralPath $labProbe).Hash.ToLowerInvariant()
 $summary.ProbeExit = $run.Exit
 $summary.ProbeTimedOut = $run.TimedOut
-$summary.ProbeError = (Get-Content -LiteralPath (Join-Path $labOutput 'display-probe.stderr.txt') -Raw).Trim()
+$summary.ProbeError = ([string](Get-Content -LiteralPath (Join-Path $labOutput 'display-probe.stderr.txt') -Raw)).Trim()
 $summary.Display = $metadata
 $summary.Stream = if ($metadata.ContainsKey('ChildExit')) {
     $streamRun = [pscustomobject]@{
-        Started = $run.Started; WallMs = [double]$metadata.ProcessWallMs
+        Started = $run.Started; WindowsBootAgeSeconds = $run.WindowsBootAgeSeconds; WallMs = [double]$metadata.ProcessWallMs
         Exit = [long]$metadata.ChildExit; TimedOut = $run.TimedOut -or $metadata.ChildExit -eq '124'
     }
     Read-StreamResult 'native-stream' $target $profile $Seconds $streamRun 'windows'
 }
 $summary.DecodedMarkerCheck = if ($summary.Stream -and $summary.Stream.IntegrityPassed) { Test-RecoveredMarkers $target $period $expected }
-if ($run.Exit -eq 0 -and (Test-Path -LiteralPath $desktopLog -PathType Leaf)) {
+if (Test-Path -LiteralPath $desktopLog -PathType Leaf) {
     if ($MonitorTiming) { $summary.MonitorTiming = Read-DisplayTiming $desktopLog ([double]$metadata.QpcFrequency) }
-    else { $summary.Observed = Read-DisplayResult $desktopLog $period $expected ([double]$metadata.QpcFrequency) }
+    else {
+        $trace = if (Test-Path -LiteralPath $paintsLog -PathType Leaf) { @(Import-Csv -LiteralPath $paintsLog) }
+        $refresh = if ([double]$metadata.TargetRefreshDenominator -gt 0) {
+            [double]$metadata.TargetRefreshNumerator / [double]$metadata.TargetRefreshDenominator
+        } else { [double]$metadata.DisplayHz }
+        $summary.Observed = Measure-DesktopSequence @(Import-Csv -LiteralPath $desktopLog) $period $expected `
+            ([double]$metadata.QpcFrequency) $trace $refresh
+    }
 }
-$summary.Verdict = if ($metadata.RemoteSession -ne '0' -or -not $summary.DecodedMarkerCheck.Passed) {
+$summary.PhysicalPixelsMeasured = $false
+$summary.Verdict = if ($metadata.RemoteSession -ne '0' -or $metadata.DesktopCaptureStatus -eq 'inconclusive' -or
+    -not $summary.DecodedMarkerCheck.Passed) {
     'inconclusive'
 } elseif ($MonitorTiming -and $summary.MonitorTiming) {
     'timing-only'
-} elseif (-not $summary.Observed) {
+} elseif (-not $summary.Observed -or -not $summary.Observed.ApplicationClock.Complete) {
     'inconclusive'
 } elseif ($summary.Observed.Missing -eq 0 -and $summary.Observed.Fps -ge 0.97 * $profile.Fps -and $summary.Observed.Fps -le 1.05 * $profile.Fps) {
     'pass'
 } elseif ($summary.Observed.MissingBeyondObserverBacklog -gt 0 -or $summary.Observed.Missing -eq 0) {
     'missed-display-target'
+} elseif ($summary.Observed.PossiblyMissedByObserver -gt 0) {
+    'observer-limited'
 } else {
     'inconclusive'
 }
-$summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $summaryFile
+$summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $summaryFile
 Get-Content -LiteralPath $summaryFile
 $expectedVerdict = if ($MonitorTiming) { 'timing-only' } else { 'pass' }
 if ($summary.Verdict -ne $expectedVerdict -or -not $summary.Stream.RealtimePassed) { throw "The native stream or requested display measurement missed acceptance. See $summaryFile." }

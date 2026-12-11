@@ -25,4 +25,20 @@ WorkingSet workingSet(std::uint64_t processId)
     return {};
 }
 
+std::uint64_t processCpuMicroseconds(std::uint64_t processId)
+{
+#ifdef _WIN32
+    const HANDLE process = processId == 0 ? GetCurrentProcess()
+        : OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(processId));
+    FILETIME created{}, ended{}, kernel{}, user{};
+    const bool read = process && GetProcessTimes(process, &created, &ended, &kernel, &user);
+    if (process && processId != 0) CloseHandle(process);
+    const auto units = [](FILETIME time) { return (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime; };
+    if (read) return (units(kernel) + units(user)) / 10;
+#else
+    (void)processId;
+#endif
+    return 0;
+}
+
 } // namespace psk

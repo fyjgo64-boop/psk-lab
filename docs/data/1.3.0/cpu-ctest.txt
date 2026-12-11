@@ -1,0 +1,13 @@
+-- Configuring done (0.7s)
+-- Generating done (0.2s)
+-- Build files have been written to: D:/.psklab-4D1D9B7BC9/build/signal-cpu
+[1/2] Building CXX object CMakeFiles\psklab_check.dir\src\check.cpp.obj
+[2/2] Linking CXX executable psklab_check.exe
+Internal ctest changing into directory: D:/.psklab-4D1D9B7BC9/build/signal-cpu
+Test project D:/.psklab-4D1D9B7BC9/build/signal-cpu
+    Start 1: dsp_and_link
+1/1 Test #1: dsp_and_link .....................   Passed    0.09 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.10 sec

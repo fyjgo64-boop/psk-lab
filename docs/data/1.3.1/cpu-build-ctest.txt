@@ -1,0 +1,54 @@
+-- The CXX compiler identification is MSVC 19.44.35222.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: D:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Failed
+-- Looking for pthread_create in pthreads
+-- Looking for pthread_create in pthreads - not found
+-- Looking for pthread_create in pthread
+-- Looking for pthread_create in pthread - not found
+-- Found Threads: TRUE
+-- Performing Test HAVE_STDATOMIC
+-- Performing Test HAVE_STDATOMIC - Success
+-- Found WrapAtomic: TRUE
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR)
+-- Configuring done (12.5s)
+-- Generating done (1.3s)
+-- Build files have been written to: D:/.psklab-4D1D9B7BC9/build/av-stability-cpu
+[1/26] Building CXX object CMakeFiles\psk_core.dir\src\resources.cpp.obj
+[2/26] Building CXX object CMakeFiles\psk_core.dir\src\dsp.cpp.obj
+[3/26] Building CXX object CMakeFiles\psk_core.dir\src\observation.cpp.obj
+[4/26] Building CXX object CMakeFiles\psk_core.dir\src\simulation.cpp.obj
+[5/26] Building CXX object CMakeFiles\psk_core.dir\src\link.cpp.obj
+[6/26] Linking CXX static library psk_core.lib
+[7/26] Building CXX object CMakeFiles\PSKLab.dir\src\plot.cpp.obj
+[8/26] Building CXX object CMakeFiles\PSKLab.dir\src\media.cpp.obj
+[9/26] Building CXX object CMakeFiles\PSKLab.dir\src\av_container.cpp.obj
+[10/26] Building CXX object CMakeFiles\PSKLab.dir\src\main.cpp.obj
+[11/26] Building CXX object CMakeFiles\PSKLab.dir\src\video_quality.cpp.obj
+[12/26] Building CXX object CMakeFiles\PSKLab.dir\src\av_playback.cpp.obj
+[13/26] Building CXX object CMakeFiles\PSKLab.dir\src\window.cpp.obj
+[14/26] Building CXX object CMakeFiles\PSKLab.dir\src\experiments.cpp.obj
+[15/26] Building CXX object CMakeFiles\PSKLab.dir\src\transfer_page.cpp.obj
+[16/26] Building CXX object CMakeFiles\PSKLab.dir\src\signal_report.cpp.obj
+[17/26] Building CXX object CMakeFiles\psklab_check.dir\src\check.cpp.obj
+[18/26] Building CXX object CMakeFiles\PSKLab.dir\src\signal_panel.cpp.obj
+[19/26] Building CXX object CMakeFiles\PSKLab.dir\src\live_page.cpp.obj
+[20/26] Building CXX object CMakeFiles\PSKLab.dir\src\stream.cpp.obj
+[21/26] Linking CXX executable psklab_check.exe
+[22/26] Building CXX object CMakeFiles\psklab_display_probe.dir\scripts\display_probe.cpp.obj
+[23/26] Building CXX object CMakeFiles\PSKLab.dir\src\signal_ui_check.cpp.obj
+[24/26] Linking CXX executable psklab_display_probe.exe
+[25/26] Building CXX object CMakeFiles\PSKLab.dir\src\camera_capture.cpp.obj
+[26/26] Linking CXX executable PSKLab.exe
+Internal ctest changing into directory: D:/.psklab-4D1D9B7BC9/build/av-stability-cpu
+Test project D:/.psklab-4D1D9B7BC9/build/av-stability-cpu
+    Start 1: dsp_and_link
+1/1 Test #1: dsp_and_link .....................   Passed    0.39 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.41 sec

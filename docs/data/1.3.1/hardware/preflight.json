@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "software_version": "1.3.1",
+  "run_id": "20261210T231546Z-6c1119da3c2c",
+  "started_at": "2026-12-11T07:15:46.2036325+08:00",
+  "finished_at": "2026-12-11T07:15:55.5861898+08:00",
+  "readiness": "READY",
+  "local_run_manifest": ".local/hardware-acceptance/20261210T231546Z-6c1119da3c2c/run.json",
+  "build_and_ctest": {
+    "cpu": {"build_dir": "build/manual-voice", "passed": 1, "total": 1},
+    "cuda": {"build_dir": "build/av-stability", "passed": 1, "total": 1}
+  },
+  "av_regression": {
+    "software_fixture_only": true,
+    "passed": 6,
+    "total": 6,
+    "local_summary": ".local/hardware-av-regression-f3ae1910642d/av-summary.csv"
+  },
+  "acoustic_fixture": {"verdict": "PASS", "capture_attempted": false, "crc_valid_frames": 17, "different_tone_rejected": true},
+  "av_fixture": {
+    "verdict": "PASS",
+    "source_kind": "synthetic-capture",
+    "qt_platform": "offscreen",
+    "audio_sink": "paced-null",
+    "capture_seconds": 6,
+    "encoded_frames": 180,
+    "decoded_frames": 180,
+    "painted_frames": 180,
+    "painted_fps": 30.001324248396013,
+    "decoded_pcm_sample_frames": 288000,
+    "played_pcm_sample_frames": 288000,
+    "crc_valid_frames": 131,
+    "crc_rejected_frames": 0,
+    "wire_bits": 1907360,
+    "wire_bit_errors": 0,
+    "packet_p95_ms": 10,
+    "software_sync_p95_ms": 5,
+    "pcm_underruns": 0,
+    "pcm_dropped_samples": 0,
+    "pcm_missing_timestamp_samples": 0,
+    "pcm_overlap_timestamp_samples": 0,
+    "media_files_written": 0
+  },
+  "earlier_preflight_failure": {
+    "run_id": "20261210T230946Z-bfe4c8eb3a39",
+    "observed": "Concurrent build, synthetic receiver PCM queue overflow",
+    "local_evidence": ".local/hardware-acceptance/20261210T230946Z-bfe4c8eb3a39/av-no-device.json"
+  },
+  "realtek_endpoints": {
+    "microphone": "麦克风阵列 (Realtek(R) Audio)",
+    "microphone_permission": "granted",
+    "speaker": "扬声器 (Realtek(R) Audio)",
+    "microphone_default_other_and_communications": ["AcousticEchoCancellation", "NoiseSuppression"],
+    "microphone_raw_other_and_communications": [],
+    "speaker_default_media_and_communications": ["VirtualSurround", "VirtualHeadphones"],
+    "speaker_raw_media_and_communications": [],
+    "qt_stream_effect_chain_and_cause_verified": false
+  },
+  "camera": {
+    "verdict": "BLOCKED",
+    "windows_pnp": "Integrated Camera / Realtek / Started",
+    "qt_platform": "offscreen",
+    "qt_video_devices": 0,
+    "qt_camera_permission": "granted",
+    "opened": false
+  },
+  "reboot": {
+    "prepared": true,
+    "cache_files": 0,
+    "same_boot_resume": "BLOCKED",
+    "same_boot_guard_run": "20261210T231252Z-de21370f9ceb"
+  },
+  "word": {
+    "docx_structure_readable": true,
+    "toc_links": 13,
+    "tables": 15,
+    "existing_layout_preview_pages": 16,
+    "existing_layout_preview_producer": "ReportLab PDF Library - (opensource)",
+    "native_layout_and_pdf": "BLOCKED"
+  },
+  "git": {
+    "verdict": "BLOCKED",
+    "head": "d654fa1d8934db43e3c22a8c20ac1f0fc1bd8d30",
+    "cached_origin_main": "d654fa1d8934db43e3c22a8c20ac1f0fc1bd8d30",
+    "local_v1_3_1_exists": false,
+    "working_tree_dirty": true,
+    "remote_contacted": false,
+    "diff_check_exit": 0
+  }
+}

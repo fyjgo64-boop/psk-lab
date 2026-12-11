@@ -1,0 +1,19 @@
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR)
+-- Configuring done (5.5s)
+-- Generating done (1.3s)
+-- Build files have been written to: D:/.psklab-4D1D9B7BC9/build/av-cpu
+[1/7] Building CXX object CMakeFiles\PSKLab.dir\src\av_playback.cpp.obj
+[2/7] Building CXX object CMakeFiles\PSKLab.dir\src\camera_capture.cpp.obj
+[3/7] Building CXX object CMakeFiles\PSKLab.dir\src\main.cpp.obj
+[4/7] Building CXX object CMakeFiles\PSKLab.dir\src\stream.cpp.obj
+[5/7] Building CXX object CMakeFiles\PSKLab.dir\src\window.cpp.obj
+[6/7] Building CXX object CMakeFiles\PSKLab.dir\src\live_page.cpp.obj
+[7/7] Linking CXX executable PSKLab.exe
+Internal ctest changing into directory: D:/.psklab-4D1D9B7BC9/build/av-cpu
+Test project D:/.psklab-4D1D9B7BC9/build/av-cpu
+    Start 1: dsp_and_link
+1/1 Test #1: dsp_and_link .....................   Passed    0.05 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.07 sec

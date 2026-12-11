@@ -1,0 +1,7 @@
+"Case","Business","Mode","Pass","Exit","Packets","Rejected","Decoded","SHA256Verified","SnapshotVerified"
+"text","text-file","single-carrier","True","0","1","0","0","True","True"
+"image","image-file","fixed-ofdm","True","0","8","0","0","True","True"
+"audio","audio-file","adaptive-ofdm","True","0","32","0","0","True","True"
+"video-hevc","video-file","fixed-ofdm","True","0","1016","0","120","True","True"
+"video-av1","video-file","adaptive-ofdm","True","0","966","0","120","True","True"
+"rejected","text-file","fixed-ofdm","True","1","1","1","0","False","True"

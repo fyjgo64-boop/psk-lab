@@ -1,0 +1,477 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-12-11T09:51:02.5916858+08:00",
+  "base_commit": "d654fa1d8934db43e3c22a8c20ac1f0fc1bd8d30",
+  "paths_relative_to": "project root",
+  "release": "paused",
+  "historical_hardware_run": {
+    "run_id": "20261211T010520Z-6757401610b4",
+    "camera": {
+      "verdict": "FAIL",
+      "path": ".local/hardware-acceptance/20261211T010520Z-6757401610b4/camera-av.json",
+      "frames": 241,
+      "pcm_frames": 384000,
+      "nonmonotonic_pts": 12,
+      "pcm_underruns": 1,
+      "silence_frames": 0,
+      "wire_errors": 0,
+      "packet_p95_ms": 38,
+      "software_av_p95_ms": 10,
+      "timing_csv": ".local/hardware-acceptance/20261211T010520Z-6757401610b4/camera-mic.mkv.av-timing.csv"
+    },
+    "display": {
+      "verdict": "FAIL",
+      "path": ".local/hardware-acceptance/20261211T010520Z-6757401610b4/display-content.json",
+      "format": "R16G16B16A16_FLOAT",
+      "application_frames": 720,
+      "application_fps": 60.286302080154115,
+      "original_desktop_csv": ".local/hardware-acceptance/20261211T010520Z-6757401610b4/display-content-run/desktop.csv",
+      "desktop_reanalysis": {
+        "FirstMarkerMs": 642.152,
+        "Observed": 617,
+        "Missing": 103,
+        "BeforeFirst": 3,
+        "Within": 100,
+        "AfterLast": 0,
+        "ExtraDesktopUpdates": 0,
+        "InvalidBetweenMarkers": 0,
+        "PossiblyMissedByObserver": 0,
+        "MissingBeyondObserverBacklog": 100,
+        "Fps": 51.689,
+        "GapP95Ms": 44.867,
+        "GapMaxMs": 55.96,
+        "Acquisition": {
+          "DesktopUpdates": 784,
+          "MaxAccumulatedFrames": 1,
+          "InvalidMarkerUpdates": 76,
+          "DroppedReadbacks": null,
+          "UpdateIntervalP95Ms": 44.511,
+          "AcquireWaitP95Ms": null,
+          "UpdateToAcquireP95Ms": null,
+          "AcquireToCopyQueuedP95Ms": null,
+          "StripReadbackP95Ms": null
+        },
+        "ApplicationClock": {
+          "Complete": false,
+          "Paints": 0,
+          "PaintIntervalP95Ms": null,
+          "PaintDurationP95Ms": null,
+          "IntervalsBelowOneRefresh": 0,
+          "PaintBeginToDesktopUpdateP95Ms": null,
+          "MatchedPaints": 0,
+          "DesktopUpdatesBeforeTheirPaint": 0,
+          "MissingIdsPaintedBetweenAdjacentDesktopUpdates": 0
+        }
+      }
+    },
+    "optional_acoustic": {
+      "required": false,
+      "verdict": "FAIL",
+      "failure_reason": "acoustic_reference_not_matched",
+      "path": ".local/hardware-acceptance/20261211T010520Z-6757401610b4/acoustic-metrics.json",
+      "earlier_path": "docs/data/1.3.1/m5-m7-acceptance/acoustic.json"
+    }
+  },
+  "prior_acceptance": {
+    "voice": "docs/data/1.3.1/hardware/manual-voice-confirmed.json",
+    "udp": {
+      "verdict": "PASS",
+      "path": ".local/hardware-acceptance/20261211T010520Z-6757401610b4/udp-live.json"
+    },
+    "word_pdf": {
+      "verdict": "PASS",
+      "pages": 16,
+      "pdf_sha256": "2457cc313c68cd4ca3ce2e9368ca373b235f525ac662d448d24cc2d2951c693a",
+      "path": ".local/hardware-acceptance/20261210T233154Z-9f3448eea352/word-pdf.json"
+    },
+    "reboot": {
+      "verdict": "PASS",
+      "cold_cache_files": 0,
+      "path": ".local/hardware-acceptance/20261210T234756Z-8b3f63467097/reboot-run.json"
+    },
+    "latest_previous_4k120_av": ".local/hardware-repair/20261211T003154Z-aa856862e0f9/pipe-av-120s/av-summary.csv",
+    "latest_previous_4k120_video_pair": ".local/hardware-repair/20261211T003154Z-aa856862e0f9/pipe-video-120s/video-summary.csv"
+  },
+  "latest_hardware_retest": {
+    "run_id": "20261211T022100Z-522f7f652fb2",
+    "path": "docs/data/1.3.1/hardware/20261211T022100Z-522f7f652fb2/run.json",
+    "camera": {
+      "verdict": "FAIL",
+      "path": "docs/data/1.3.1/hardware/20261211T022100Z-522f7f652fb2/camera-av.json",
+      "input_fps": 30.333665283485093,
+      "input_frames": 242,
+      "rate_limited_frames": 5,
+      "presented_frames": 237,
+      "nonmonotonic_pts": 0,
+      "pcm_frames": 384000,
+      "pcm_underruns": 0,
+      "silence_frames": 0,
+      "wire_errors": 0,
+      "tx_rx_sha_verified": true,
+      "packet_p95_ms": 36,
+      "software_av_p95_ms": 9
+    },
+    "hdr_desktop_content": {
+      "verdict": "PASS",
+      "path": "docs/data/1.3.1/hardware/20261211T022100Z-522f7f652fb2/display-content.json",
+      "observed_ids": 720,
+      "missing_ids": 0
+    },
+    "display_mode": "docs/data/1.3.1/hardware/20261211T022100Z-522f7f652fb2/display-mode.json",
+    "physical_4k120": {
+      "verdict": "BLOCKED",
+      "path": "docs/data/1.3.1/hardware/20261211T022100Z-522f7f652fb2/display-4k120.json"
+    }
+  },
+  "software": {
+    "builds": [
+      {
+        "build": "build/final-acceptance-cpu",
+        "log": ".local/final-acceptance/build-cpu.log",
+        "passed": 4,
+        "total": 4,
+        "app_sha256": "e8483173641b2a98a54123108f26a0b251aca33efd0f6e362de54485b12d3277"
+      },
+      {
+        "build": "build/final-acceptance-cuda",
+        "log": ".local/final-acceptance/build-cuda.log",
+        "passed": 4,
+        "total": 4,
+        "app_sha256": "197a2b2fd2a30c33a8c88bab6371b32259df48b7c8d23d9b3451614760ef00d1"
+      }
+    ],
+    "cuda_parity": ".local/final-acceptance/cuda-parity-final.log",
+    "app_sha256_before_720_buffer": {
+      "cpu": "0d245ae1b1d11519d3af1cf272651e22ef236d4b151215c1ce673e70dee53721",
+      "cuda": "91ce7d5ecf8be535b8e46524818a47e2cc55957b4064fd28715e683830ce7033"
+    },
+    "app_sha256_before_deadline": {
+      "cpu": "6a5732f2aef27f58938bf9b6a38951cedf8c0000683a704a2d1c08ee6bd883d8",
+      "cuda": "731c3a7717978b30544cea8162d167faa825df0c514b0e9674a5f003ad285731"
+    },
+    "ffmpeg_timestamp_reproduction": {
+      "source_packets": 60,
+      "source_nonmonotonic": 0,
+      "old_decoder_nonmonotonic": 5,
+      "new_decoder_nonmonotonic": 0,
+      "new_packet_pts_and_dts_match_source": true
+    },
+    "development_first_jitter_attempt": ".local/final-acceptance/jitter.mkv.json",
+    "overwritten_capture_preflight": ".local/hardware-acceptance/20261211T014119Z-efd80a0780b0/av-no-device.json",
+    "preflight": {
+      "state": "READY",
+      "path": ".local/hardware-acceptance/20261211T014753Z-ebdc333fa5d9/run.json",
+      "fixture": ".local/hardware-acceptance/20261211T014753Z-ebdc333fa5d9/av-no-device.json",
+      "verdict": "PASS",
+      "encoded": 180,
+      "played_frames": 180,
+      "pcm_frames": 288000,
+      "underruns": 0,
+      "silence_frames": 0,
+      "nonmonotonic_pts": 0,
+      "software_av_p95_ms": 5,
+      "packet_p95_ms": 10,
+      "capture_overwrites": 0,
+      "video_queue_peak_frames": 1,
+      "tx_rx_sha_verified": true,
+      "timestamps": {
+        "boundary_frames": 1,
+        "boundary_rounded_frames": 0,
+        "callback_arrival": {
+          "backwards": 0,
+          "count": 181,
+          "duplicates": 0,
+          "first_us": 0,
+          "last_us": 6000000,
+          "max_step_us": 33334,
+          "missing": 0
+        },
+        "decoder_before_mux": {
+          "dts": {
+            "backwards": 0,
+            "count": 180,
+            "duplicates": 0,
+            "first_us": 0,
+            "last_us": 5967000,
+            "max_step_us": 52000,
+            "missing": 0
+          },
+          "invalid_records": 0,
+          "pts": {
+            "backwards": 0,
+            "count": 180,
+            "duplicates": 0,
+            "first_us": 0,
+            "last_us": 5967000,
+            "max_step_us": 52000,
+            "missing": 0
+          }
+        },
+        "device_start_time": {
+          "backwards": 0,
+          "count": 181,
+          "duplicates": 0,
+          "first_us": 200000,
+          "last_us": 6200000,
+          "max_step_us": 51833,
+          "missing": 0
+        },
+        "encoder_before_mux": {
+          "dts": {
+            "backwards": 0,
+            "count": 180,
+            "duplicates": 0,
+            "first_us": 0,
+            "last_us": 5967000,
+            "max_step_us": 52000,
+            "missing": 0
+          },
+          "invalid_records": 0,
+          "pts": {
+            "backwards": 0,
+            "count": 180,
+            "duplicates": 0,
+            "first_us": 0,
+            "last_us": 5967000,
+            "max_step_us": 52000,
+            "missing": 0
+          }
+        },
+        "intervals_over_one_and_half_frame_periods": 15,
+        "mapped_pts": {
+          "backwards": 0,
+          "count": 180,
+          "duplicates": 0,
+          "first_us": 0,
+          "last_us": 5967000,
+          "max_step_us": 52000,
+          "missing": 0
+        },
+        "received_pts": {
+          "backwards": 0,
+          "count": 180,
+          "duplicates": 0,
+          "first_us": 0,
+          "last_us": 5967000,
+          "max_step_us": 52000,
+          "missing": 0
+        }
+      }
+    },
+    "av_short": ".local/final-acceptance/av-short-final/av-summary.csv",
+    "av_4k120": {
+      "path": ".local/final-acceptance/4k120-av/av-summary.csv",
+      "result": {
+        "case": "sustained-2160p120",
+        "pass": true,
+        "frames": 14400,
+        "pcm_frames": 5760000,
+        "fps": 120.00077342536127,
+        "packet_p95_ms": 23.0,
+        "marker_skew_p95_ms": 3.5200000000040745,
+        "preview_drops": 0,
+        "underruns": 0,
+        "silence_frames": 0,
+        "wire_errors": 0,
+        "rejected_packets": 0,
+        "mkv_hash_verified": true,
+        "pcm_hash_verified": true
+      }
+    },
+    "video_4k120_pair": {
+      "path": ".local/final-acceptance/4k120-video/video-summary.csv",
+      "results": [
+        {
+          "case": "2160p120-off",
+          "pass": true,
+          "frames": 14400,
+          "fps": 120.19384071967988,
+          "packet_p95_ms": 20.0,
+          "preview_drops": 0,
+          "wire_errors": 0,
+          "rejected_packets": 0,
+          "mkv_hash_verified": true
+        },
+        {
+          "case": "2160p120-on",
+          "pass": true,
+          "frames": 14400,
+          "fps": 120.20688356842152,
+          "packet_p95_ms": 21.0,
+          "preview_drops": 0,
+          "wire_errors": 0,
+          "rejected_packets": 0,
+          "mkv_hash_verified": true
+        }
+      ]
+    },
+    "av_720p60_first": {
+      "path": ".local/final-acceptance/720p60-av/av-summary.csv",
+      "result": {
+        "case": "sustained-720p60",
+        "pass": false,
+        "frames": 18000,
+        "pcm_frames": 14400000,
+        "fps": 59.992055417321716,
+        "packet_p95_ms": 25.0,
+        "marker_skew_p95_ms": 4.47899999999936,
+        "preview_drops": 0,
+        "underruns": 2,
+        "silence_frames": 0,
+        "wire_errors": 0,
+        "rejected_packets": 0,
+        "mkv_hash_verified": true,
+        "pcm_hash_verified": true
+      }
+    },
+    "av_720p60": {
+      "path": ".local/final-acceptance/720p60-av-retry/av-summary.csv",
+      "result": {
+        "case": "sustained-720p60",
+        "pass": true,
+        "frames": 18000,
+        "pcm_frames": 14400000,
+        "fps": 60.0000307083884,
+        "packet_p95_ms": 25.0,
+        "marker_skew_p95_ms": 3.3330000000005384,
+        "preview_drops": 0,
+        "underruns": 0,
+        "silence_frames": 0,
+        "wire_errors": 0,
+        "rejected_packets": 0,
+        "mkv_hash_verified": true,
+        "pcm_hash_verified": true
+      }
+    },
+    "paced_display_first": [
+      {
+        "path": ".local/final-acceptance/paced-720p60/summary.json",
+        "pass": true,
+        "frames": 720,
+        "fps": 59.99466422976518,
+        "packet_p95_ms": 25,
+        "preview_drops": 0,
+        "paint_gap_p95_ms": 18.096,
+        "frame_id_errors": 0,
+        "scope": "Qt offscreen drawing QPC and recovered source IDs"
+      },
+      {
+        "path": ".local/final-acceptance/paced-2160p120/summary.json",
+        "pass": false,
+        "frames": 13959,
+        "fps": 116.9569296395105,
+        "packet_p95_ms": 27,
+        "preview_drops": 441,
+        "paint_gap_p95_ms": 10.122,
+        "frame_id_errors": 0,
+        "scope": "Qt offscreen drawing QPC and recovered source IDs"
+      }
+    ],
+    "paced_display_previews": [
+      {
+        "path": ".local/final-acceptance/paced-720p60-deadline/summary.json",
+        "pass": true,
+        "frames": 720,
+        "fps": 59.99736061680625,
+        "packet_p95_ms": 28,
+        "preview_drops": 0,
+        "paint_gap_p95_ms": 17.935,
+        "frame_id_errors": 0,
+        "scope": "Qt offscreen drawing QPC and recovered source IDs"
+      },
+      {
+        "path": ".local/final-acceptance/paced-2160p120-deadline/summary.json",
+        "pass": true,
+        "frames": 14400,
+        "fps": 120.0003367910001,
+        "packet_p95_ms": 26,
+        "preview_drops": 0,
+        "paint_gap_p95_ms": 9.225,
+        "frame_id_errors": 0,
+        "scope": "Qt offscreen drawing QPC and recovered source IDs"
+      }
+    ],
+    "noninteractive_retest": ".local/hardware-acceptance/20261211T013237Z-6aede2b64c70/run.json"
+  },
+  "camera_cadence_followup": {
+    "builds": [
+      {
+        "directory": "build/camera-cadence-cpu",
+        "app_sha256": "1a60f6a37ac29ded36758ca957f134d0d52a528c3cec92ef5adc37e0d2c47a2c",
+        "ctest": "docs/data/1.3.1/hardware/camera-cadence/cpu-ctest.log",
+        "ctest_passed": 4,
+        "ctest_total": 4
+      },
+      {
+        "directory": "build/camera-cadence-cuda",
+        "app_sha256": "84c7723bb245fc3d1b4f31c998f3e1c5afc77a217fb4942ad3932e327846c476",
+        "ctest": "docs/data/1.3.1/hardware/camera-cadence/cuda-ctest.log",
+        "ctest_passed": 4,
+        "ctest_total": 4
+      }
+    ],
+    "initial_synthetic_runs": "docs/data/1.3.1/hardware/camera-cadence/short/summary.json",
+    "synthetic_retry": "docs/data/1.3.1/hardware/camera-cadence/short-retry/summary.json",
+    "standard_av_short": "docs/data/1.3.1/hardware/camera-cadence/readme-short/av-summary.csv",
+    "sustained_steady_120s": "docs/data/1.3.1/hardware/camera-cadence/sustained-steady/summary.json",
+    "sustained_jitter_attempts": [
+      "docs/data/1.3.1/hardware/camera-cadence/sustained/summary.json",
+      "docs/data/1.3.1/hardware/camera-cadence/sustained-retry/summary.json",
+      "docs/data/1.3.1/hardware/camera-cadence/sustained-original-qt/summary.json"
+    ],
+    "noninteractive_camera_guard": "docs/data/1.3.1/hardware/camera-cadence/noninteractive/run.json",
+    "manual_camera_av_retest": "pending"
+  },
+  "camera_pipeline_stability": {
+    "software_verdict": "PASS",
+    "builds": [
+      {
+        "directory": "build/camera-cadence-cpu",
+        "app_sha256": "44777dd5e04d4ebbe8ea9ad62fac9a06b7c1c4a7c9944288654d75684467968a",
+        "ctest": "docs/data/1.3.1/hardware/camera-pipeline/build-cpu-final.log",
+        "ctest_passed": 4,
+        "ctest_total": 4
+      },
+      {
+        "directory": "build/camera-cadence-cuda",
+        "app_sha256": "8655668a94ab2638d4813f1c3deea02a7ac07381a7b815e94b23c46dfcddfc6a",
+        "ctest": "docs/data/1.3.1/hardware/camera-pipeline/build-cuda-final.log",
+        "ctest_passed": 4,
+        "ctest_total": 4
+      }
+    ],
+    "diagnostics": {
+      "qt_stdin_eof": "docs/data/1.3.1/hardware/camera-pipeline/qt-stdin-eof/capture-jitter-120s.mkv.json",
+      "explicit_stdin_control": "docs/data/1.3.1/hardware/camera-pipeline/explicit-stdin-control/verification.json",
+      "cold_pcm_overflow": "docs/data/1.3.1/hardware/camera-pipeline/legacy-cold-overflow/diagnostic.mkv.json",
+      "independent_vfr_decoder_control": "docs/data/1.3.1/hardware/camera-pipeline/decoder-start-control/comparison.json",
+      "timestamp_tail_failure": "docs/data/1.3.1/hardware/camera-pipeline/timestamp-tail-history/verification.json"
+    },
+    "cold_empty_cache": {
+      "path": "docs/data/1.3.1/hardware/camera-pipeline/verified-cold/summary.json",
+      "passed": 7,
+      "total": 7,
+      "video_frames_per_case": 242,
+      "final_video_pts_ms": 7999,
+      "pcm_frames_per_case": 384000
+    },
+    "sustained_jitter_120s": {
+      "path": "docs/data/1.3.1/hardware/camera-pipeline/verified-sustained/summary.json",
+      "passed_backends": ["CPU", "CUDA"],
+      "video_frames_per_case": 3600,
+      "final_video_pts_ms": 119967,
+      "pcm_frames_per_case": 5760000,
+      "independent_packet_pts_dts_and_mux_pcm_hashes_verified": true
+    },
+    "shared_av_short": "docs/data/1.3.1/hardware/camera-pipeline/verified-av-short/av-summary.csv",
+    "shared_file_720p60_120s": "docs/data/1.3.1/hardware/camera-pipeline/verified-av-file/av-summary.csv",
+    "noninteractive_camera_guard": "docs/data/1.3.1/hardware/camera-pipeline/noninteractive/run.json",
+    "manual_camera_av_retest": "pending"
+  },
+  "pending": {
+    "camera_av": "user-started camera and microphone retest with BOTH confirmation on a visible Windows desktop",
+    "active_display_mode": "2560×1440 at 180.076 Hz",
+    "physical_4k120": "requires a 3840×2160 display and active 120 Hz signal",
+    "physical_pixel_av_and_end_to_end": "external optical/audio sensors and a shared sampling clock"
+  }
+}

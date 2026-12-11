@@ -1,0 +1,130 @@
+{
+  "pure_video": [
+    {
+      "file": "baseline.mkv",
+      "version": "1.2.0",
+      "source_sha256": "40d14b9d59de510f288e0ee5223f0cf4c90a60af54896c1baf04736e8e3fb62b",
+      "sha256": "2c56bf54307c79fa4b71032f334207134e229957b4ca3db2bc2cfe5acec28f94",
+      "track": {
+        "codec_name": "av1",
+        "width": 3840,
+        "height": 2160,
+        "r_frame_rate": "120/1",
+        "nb_read_packets": "2400"
+      },
+      "frames_integrity_passed": true,
+      "existing_realtime_gate_passed": false,
+      "packet_p95_ms": 426,
+      "packet_peak_ms": 680.8844,
+      "video_payload_peak_100ms_bytes_by_pts": 249512,
+      "compressed_queue_peak_bytes": null,
+      "compressed_in_flight_peak_bytes": 370255
+    },
+    {
+      "file": "batch-timing/sustained-2160p120-fixed.mkv",
+      "version": "1.2.1",
+      "source_sha256": "ccf47358eab342892de4c1fdb86e7d982bb22e0213db7b843a3a68387148f64e",
+      "sha256": "c8b931ffc9a014be4fbe141de2c3065522104f8bb5692d069582766a59face68",
+      "track": {
+        "codec_name": "av1",
+        "width": 3840,
+        "height": 2160,
+        "r_frame_rate": "120/1",
+        "nb_read_packets": "14400"
+      },
+      "frames_integrity_passed": true,
+      "existing_realtime_gate_passed": true,
+      "packet_p95_ms": 32,
+      "packet_peak_ms": 101.3283,
+      "video_payload_peak_100ms_bytes_by_pts": 195327,
+      "compressed_queue_peak_bytes": 89119,
+      "compressed_in_flight_peak_bytes": 154655
+    },
+    {
+      "file": "batch-timing/same-source-1.mkv",
+      "version": "1.2.1",
+      "source_sha256": "40d14b9d59de510f288e0ee5223f0cf4c90a60af54896c1baf04736e8e3fb62b",
+      "sha256": "0ae69804ed49a50855c6fdf63400bd82c4e43894b09d1b7b063d3b9d2f220569",
+      "track": {
+        "codec_name": "av1",
+        "width": 3840,
+        "height": 2160,
+        "r_frame_rate": "120/1",
+        "nb_read_packets": "2400"
+      },
+      "frames_integrity_passed": true,
+      "existing_realtime_gate_passed": true,
+      "packet_p95_ms": 35,
+      "packet_peak_ms": 106.8743,
+      "video_payload_peak_100ms_bytes_by_pts": 180307,
+      "compressed_queue_peak_bytes": 96714,
+      "compressed_in_flight_peak_bytes": 159178
+    },
+    {
+      "file": "batch-timing/same-source-2.mkv",
+      "version": "1.2.1",
+      "source_sha256": "40d14b9d59de510f288e0ee5223f0cf4c90a60af54896c1baf04736e8e3fb62b",
+      "sha256": "d76e27a52751a82a93787bc0f0cb85a73263cc2880e7e325a3abca76970a93e2",
+      "track": {
+        "codec_name": "av1",
+        "width": 3840,
+        "height": 2160,
+        "r_frame_rate": "120/1",
+        "nb_read_packets": "2400"
+      },
+      "frames_integrity_passed": true,
+      "existing_realtime_gate_passed": true,
+      "packet_p95_ms": 46,
+      "packet_peak_ms": 96.3992,
+      "video_payload_peak_100ms_bytes_by_pts": 180307,
+      "compressed_queue_peak_bytes": 81508,
+      "compressed_in_flight_peak_bytes": 147044
+    },
+    {
+      "file": "batch-timing/sustained-2160p120-repeat.mkv",
+      "version": "1.2.1",
+      "source_sha256": "ccf47358eab342892de4c1fdb86e7d982bb22e0213db7b843a3a68387148f64e",
+      "sha256": "7766ccfdfa6086f2dc78eb19d362999557a744e40a04584465264993bbdb8e1a",
+      "track": {
+        "codec_name": "av1",
+        "width": 3840,
+        "height": 2160,
+        "r_frame_rate": "120/1",
+        "nb_read_packets": "14400"
+      },
+      "frames_integrity_passed": true,
+      "existing_realtime_gate_passed": true,
+      "packet_p95_ms": 32,
+      "packet_peak_ms": 95.7415,
+      "video_payload_peak_100ms_bytes_by_pts": 195327,
+      "compressed_queue_peak_bytes": 79460,
+      "compressed_in_flight_peak_bytes": 143972
+    }
+  ],
+  "av_timing_review": [
+    {
+      "stream_report": "docs/data/1.2.0/sustained-720p60.mkv.json",
+      "paint_timing_csv": "docs/data/1.2.0/sustained-720p60.mkv.av-timing.csv",
+      "independent_report": "docs/data/1.2.0/sustained-720p60.mkv.verify.json",
+      "first_video_pts_ms": 0,
+      "paint_rows": 18000,
+      "packet_p95_ms": 33,
+      "qt_paint_elapsed_minus_video_pts_p95_ms": 497.076,
+      "content_av_abs_skew_p95_ms": 16.0,
+      "mkv_sha256": "a33c2bd30e3771d70f12760b03961391faf1a33d03c2ab626b4891a816dcdd2b",
+      "independent_pcm_sha256": "e3bdf0a27f481639d8872af9b335f06ad717e8df222887c7b67e5f61a9f12b37"
+    },
+    {
+      "stream_report": "docs/data/1.2.0/sustained-2160p120.mkv.json",
+      "paint_timing_csv": "docs/data/1.2.0/sustained-2160p120.mkv.av-timing.csv",
+      "independent_report": "docs/data/1.2.0/sustained-2160p120.mkv.verify.json",
+      "first_video_pts_ms": 0,
+      "paint_rows": 14400,
+      "packet_p95_ms": 48,
+      "qt_paint_elapsed_minus_video_pts_p95_ms": 591.437,
+      "content_av_abs_skew_p95_ms": 14.52,
+      "mkv_sha256": "6012d0e4ed2862b320798c235c2a3205b321138625a8bca97a0c0165e3bd586e",
+      "independent_pcm_sha256": "4622e574e6d0c83c3851c6f59778c09e2f6716bb944afd9e67305fd69a53b1e7"
+    }
+  ]
+}

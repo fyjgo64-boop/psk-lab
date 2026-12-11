@@ -1,0 +1,26 @@
+{
+  "case": "capture-steady-120s",
+  "build": "camera-cadence-cuda",
+  "app_sha256": "84c7723bb245fc3d1b4f31c998f3e1c5afc77a217fb4942ad3932e327846c476",
+  "expected_video_frames": 3600,
+  "expected_pcm_frames": 5760000,
+  "capture_fps": 30.000000166712976,
+  "timestamp_fps": 30.000000166712976,
+  "peak_rate_window_fps": 30,
+  "video_last_pts_ms": 119967,
+  "queue_peak": 1,
+  "packet_p95_ms": 33,
+  "software_av_p95_ms": 17,
+  "pass": true,
+  "checks": {
+    "application": true,
+    "frame_count": true,
+    "frame_loss": true,
+    "source_clock": true,
+    "timestamps": true,
+    "audio": true,
+    "communication": true,
+    "output_scope": true,
+    "independent_verification": true
+  }
+}

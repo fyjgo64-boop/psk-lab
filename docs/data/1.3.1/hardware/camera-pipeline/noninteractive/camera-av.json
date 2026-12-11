@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "20261211T030538Z-1b6322d826f1",
+  "item": "camera-av",
+  "mode": "Retest",
+  "started_at": "2026-12-11T11:05:39.1811285+08:00",
+  "finished_at": "2026-12-11T11:05:39.1847206+08:00",
+  "verdict": "BLOCKED",
+  "reason": "实体采集需要用户在可见终端主动启动",
+  "evidence": null
+}

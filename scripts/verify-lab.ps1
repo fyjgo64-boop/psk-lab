@@ -130,6 +130,8 @@ function Invoke-StreamCase([string]$Name, [string]$Source, [hashtable]$Profile, 
         AirMbps = $metrics.effective_air_bps / 1e6; WallMbps = $metrics.effective_wall_bps / 1e6
         FirstPaintMs = $metrics.first_presented_ms; PacketP95Ms = $metrics.packet_p95_ms
         PacketPeakMs = $metrics.packet_peak_ms; PaintGapMaxMs = $metrics.presentation_gap_max_ms
+        CompressedQueuePeakBytes = $metrics.compressed_queue_peak_bytes
+        CompressedQueueLimitBytes = $metrics.compressed_queue_limit_bytes
         HostPeakMiB = $metrics.host_working_set_peak_bytes / 1MB; VramPeakMiB = $metrics.device_vram_peak_bytes / 1MB
         SHA256Verified = $hashOk; OutputVerified = $videoOk; Status = $metrics.status
     }

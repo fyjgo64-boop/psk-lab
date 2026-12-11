@@ -1,0 +1,30 @@
+{
+  "case": "cold-cpu-2",
+  "backend": "CPU",
+  "codec": "hevc",
+  "duration_s": 8,
+  "expected_video_frames": 242,
+  "expected_pcm_frames": 384000,
+  "cuda_cache_files_before": 0,
+  "exit_code": 0,
+  "cuda_cache_files_after": 0,
+  "checks": {
+    "passed_playback": true,
+    "complete_pictures": true,
+    "zero_picture_loss": true,
+    "capture_window": true,
+    "picture_pts": true,
+    "complete_pcm": true,
+    "continuous_pcm": true,
+    "communication": true,
+    "clean_pipe_close": true,
+    "output_scope": true,
+    "cold_cache": true
+  },
+  "first_picture_ms": 32.13849999999999,
+  "pcm_queue_peak_frames": 31560,
+  "video_last_pts_ms": 7999,
+  "packet_p95_ms": 9,
+  "audio_video_p95_ms": 5,
+  "passed": true
+}

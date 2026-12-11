@@ -23,7 +23,12 @@ public:
     explicit Plot(QWidget* parent = nullptr);
 
     void setPlot(const QString& title, const QString& subtitle, const QString& xLabel, const QString& yLabel,
-                 QVector<Trace> traces, std::optional<QRectF> domain = {}, bool logLabels = false);
+                 QVector<Trace> traces, std::optional<QRectF> domain = {}, bool logLabels = false,
+                 bool keepScale = false);
+    void resetScale();
+    QRectF visibleDomain() const { return view_; }
+    void enableRealtimeDrawing() { realtimeDrawing_ = true; }
+    double peakPaintMs() const { return peakPaintMs_; }
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -46,4 +51,6 @@ private:
     QRectF view_;
     std::optional<QPointF> cursor_;
     bool logLabels_ = false;
+    bool realtimeDrawing_ = false;
+    double peakPaintMs_ = 0;
 };

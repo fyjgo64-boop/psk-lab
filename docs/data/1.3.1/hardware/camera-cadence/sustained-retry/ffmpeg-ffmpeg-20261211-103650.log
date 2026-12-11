@@ -1,0 +1,28 @@
+ffmpeg started on 2026-12-11 at 10:36:50
+Report written to "ffmpeg-ffmpeg-20261211-103650.log"
+Log level: 32
+Command line:
+"<USER_PROFILE>\\AppData\\Local\\Microsoft\\WinGet\\Packages\\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\\ffmpeg-8.1.1-full_build\\bin\\ffmpeg.exe" -hide_banner -loglevel error -stats_period 0.25 -progress pipe:2 -nostats -init_hw_device "cuda=psk:0" -nostdin -xerror -probesize 65536 -analyzeduration 1 -f matroska -i pipe:0 -vf "format=nv12" -fps_mode passthrough -enc_time_base:v 1/1000 -map 0:v:0 -map 0:a:0 -c:a libopus -application lowdelay -frame_duration 20 -vbr constrained -b:a 96k -ar 48000 -ac 2 -max_interleave_delta 40000 -c:v hevc_nvenc -preset p1 -tune ll -rc cbr -b:v 900k -maxrate 900k -bufsize 112k -g 30 -bf 0 -rc-lookahead 0 -zerolatency 1 -delay 0 -f matroska -cluster_size_limit 8192 -cluster_time_limit 40 -live 1 -flush_packets 1 -stats_mux_pre:v pipe:2 -stats_mux_pre_fmt:v "psk-video-ts {tb} {pts} {dts}" pipe:1
+ffmpeg stats and -progress period set to 0.25.
+[aist#0:1/pcm_s16le @ 000002705aae6bc0] GuesInput #0, matroska,webm, from 'pipe:0':
+  Metadata:
+    ENCODER         : Lavf62.12.101
+  Duration: N/A, start: 0.000000, bitrate: N/A
+  Stream #0:0(eng): Video: hevc (Main), yuv420p(tv, progressive), 640x360 [SAR 1:1 DAR 16:9], 30 fps, 30 tbr, 1k tbn (default)
+    Metadata:
+      ENCODER         : Lavc62.28.101 hevc_nvenc
+  Stream #0:1(eng): Audio: opus, 48000 Hz, stereo, fltp (default)
+    Metadata:
+      ENCODER         : Lavc62.28.101 libopus
+Stream mapping:
+  Stream #0:0 -> #0:0 (hevc (native) -> rawvideo (native))
+  Stream #0:1 -> #0:1 (opus (native) -> pcm_s16le (native))
+[matroska @ 0000011f3ac9c500] codec rawvideo is not supported by this format
+Output #0, matroska, to 'pipe:1':
+  Metadata:
+    encoder         : Lavf62.12.101
+  Stream #0:0(eng): Video: rawvideo, bgra(pc, gbr/unknown/unknown, progressive), 480x270 [SAR 1:1 DAR 16:9], q=2-31, 124416 kb/s, 30 fps, 1k tbn (default)
+    Metadata:
+      encoder         : Lavc62.28.101 rawvideo
+  Stream #0:1(eng): Audio: pcm_s16le ([1][0][0][0] / 0x0001), 48000 Hz, stereo[out#0/matroska @ 000002704bbb5500] video:37KiB audio:66KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 13.615741%
+frame=  482 fps= 30 q=9.0 Lsize=     118KiB time=00:00:16.04 bitrate=  60.0kbits/s speed=1.01x elapsed=0:00:15.95

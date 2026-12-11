@@ -1,0 +1,70 @@
+[in#0/matroska,webm @ 00000218da1f1f80] parser not found for codec pcm_s16le, packets or times may be invalid.
+    Last message repeated 1 times
+[vist#0:0/hevc @ 00000218da43b100] Selecting decoder 'hevc' because of requested hwaccel method cuda
+[aist#0:1/pcm_s16le @ 00000218da43b2c0] Guessed Channel Layout: stereo
+Input #0, matroska,webm, from 'pipe:0':
+  Metadata:
+    ENCODER         : Lavf62.12.101
+  Duration: 00:00:04.00, start: 0.000000, bitrate: N/A
+  Stream #0:0: Video: hevc (Main), 1 reference frame, yuv420p(tv, progressive, left), 640x360 [SAR 1:1 DAR 16:9], 30 fps, 30 tbr, 1k tbn
+    Metadata:
+      ENCODER         : Lavc62.28.101 hevc_nvenc
+      DURATION        : 00:00:04.000000000
+  Stream #0:1: Audio: pcm_s16le, 48000 Hz, stereo, s16, 1536 kb/s
+    Metadata:
+      ENCODER         : Lavc62.28.101 pcm_s16le
+      DURATION        : 00:00:04.000000000
+[out#0/rawvideo @ 00000218da432a80] Adding streams from explicit maps...
+[vost#0:0/rawvideo @ 00000218da43b840] Created video stream from input stream 0:0
+Stream mapping:
+  Stream #0:0 -> #0:0 (hevc (native) -> rawvideo (native))
+[vost#0:0/rawvideo @ 00000218da43b840] Starting thread...
+[vf#0:0 @ 00000218da47d040] Starting thread...
+[vist#0:0/hevc @ 00000218da43b100] [dec:hevc @ 00000218da47e800] Starting thread...
+[in#0/matroska,webm @ 00000218cd4324c0] Starting thread...
+[hevc @ 00000218da4364c0] NVDEC capabilities:
+[hevc @ 00000218da4364c0] format supported: yes, max_mb_count: 262144
+[hevc @ 00000218da4364c0] min_width: 144, max_width: 8192
+[hevc @ 00000218da4364c0] min_height: 144, max_height: 8192
+[graph -1 input from stream 0:0 @ 00000218da432000] w:640 h:360 pixfmt:cuda tb:1/1000 fr:30/1 sar:1/1 csp:unknown range:tv alpha:unspecified
+[auto_scale_0 @ 00000218da431340] w:iw h:ih flags:'' interl:0
+[Parsed_format_3 @ 00000218da431cc0] auto-inserting filter 'auto_scale_0' between the filter 'Parsed_format_2' and the filter 'Parsed_format_3'
+[Parsed_scale_cuda_0 @ 00000218da431440] w:640 h:360 fmt:nv12 -> w:480 h:270 fmt:nv12
+[auto_scale_0 @ 00000218da431340] w:480 h:270 fmt:nv12 csp:unknown range:tv sar:1/1 -> w:480 h:270 fmt:bgra csp:gbr range:pc sar:1/1 flags:0x00000004
+[auto_scale_0 @ 00000218da431340] [framesync @ 00000218da1f37d0] Selected 1/1000 time base
+[auto_scale_0 @ 00000218da431340] [framesync @ 00000218da1f37d0] Sync level 1
+[graph -1 input from stream 0:0 @ 00000218da432000] video frame properties congruent with link at pts_time: 0
+Output #0, rawvideo, to 'pipe:1':
+  Metadata:
+    encoder         : Lavf62.12.101
+  Stream #0:0: Video: rawvideo, 1 reference frame (BGRA / 0x41524742), bgra(pc, gbr/unknown/unknown, progressive), 480x270 [SAR 1:1 DAR 16:9], q=2-31, 124416 kb/s, 30 fps, 1k tbn
+    Metadata:
+      encoder         : Lavc62.28.101 rawvideo
+      DURATION        : 00:00:04.000000000
+[out#0/rawvideo @ 00000218da432a80] Starting thread...
+[in#0/matroska,webm @ 00000218cd4324c0] EOF while reading input
+[in#0/matroska,webm @ 00000218cd4324c0] Terminating thread with return code 0 (success)
+[vist#0:0/hevc @ 00000218da43b100] [dec:hevc @ 00000218da47e800] Decoder thread received EOF packet
+[vist#0:0/hevc @ 00000218da43b100] [dec:hevc @ 00000218da47e800] Decoder returned EOF, finishing
+[auto_scale_0 @ 00000218da431340] [framesync @ 00000218da1f37d0] Sync level 0
+[vf#0:0 @ 00000218da47d040] Filtergraph returned EOF, finishing
+[vf#0:0 @ 00000218da47d040] All consumers returned EOF
+[vost#0:0/rawvideo @ 00000218da43b840] [enc:rawvideo @ 00000218da42ee00] Encoder thread received EOF
+[vost#0:0/rawvideo @ 00000218da43b840] Terminating thread with return code 0 (success)
+[out#0/rawvideo @ 00000218da432a80] All streams finished
+[out#0/rawvideo @ 00000218da432a80] Terminating thread with return code 0 (success)
+[vf#0:0 @ 00000218da47d040] Terminating thread with return code 0 (success)
+[vist#0:0/hevc @ 00000218da43b100] [dec:hevc @ 00000218da47e800] Terminating thread with return code 0 (success)
+[AVIOContext @ 00000218da48cac0] Statistics: 62208000 bytes written, 0 seeks, 1920 writeouts
+[out#0/rawvideo @ 00000218da432a80] Output file #0 (pipe:1):
+[out#0/rawvideo @ 00000218da432a80]   Output stream #0:0 (video): 120 frames encoded; 120 packets muxed (62208000 bytes);
+[out#0/rawvideo @ 00000218da432a80]   Total: 120 packets (62208000 bytes) muxed
+[out#0/rawvideo @ 00000218da432a80] video:60750KiB audio:0KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 0.000000%
+frame=  120 fps= 32 q=-0.0 Lsize=   60750KiB time=00:00:04.00 bitrate=124416.0kbits/s speed=1.06x elapsed=0:00:03.76
+[in#0/matroska,webm @ 00000218cd4324c0] Input file #0 (pipe:0):
+[in#0/matroska,webm @ 00000218cd4324c0]   Input stream #0:0 (video): 120 packets read (1101742 bytes); 120 frames decoded; 0 decode errors;
+[in#0/matroska,webm @ 00000218cd4324c0]   Total: 120 packets (1101742 bytes) demuxed
+[AVIOContext @ 00000218da4039c0] Statistics: 1872900 bytes read, 0 seeks
+[AVIOContext @ 00000218da47cec0] Statistics: 1972 bytes written, 0 seeks, 120 writeouts
+
+Exiting with exit code 0

@@ -1,0 +1,43 @@
+{
+  "Source": "D:\\ChatGPT\\数字通信系统仿真平台\\.local\\m7-package-final\\final-regression\\input-2160p120-22s.mp4",
+  "SourceSHA256": "40d14b9d59de510f288e0ee5223f0cf4c90a60af54896c1baf04736e8e3fb62b",
+  "Protocol": "Same 4K120 source in both installed builds with existing codec caches, fixed QPSK-OFDM",
+  "Results": [
+    {
+      "Case": "base",
+      "StartedAt": "2026-12-10T23:49:14.9489563+08:00",
+      "AppSHA256": "1f2898b8e7abb5926d4c054679d83fa3f38a82822a0121d57cbdfd6a3dacff97",
+      "Exit": 1,
+      "Encoded": 2169,
+      "Decoded": 2100,
+      "Painted": 2100,
+      "PacketP95Ms": 717,
+      "PaintFps": 117.53247692791003,
+      "RejectedPackets": 0,
+      "PreviewQueueDrops": 0,
+      "MkvPackets": null,
+      "SHA256": null,
+      "SHA256Verified": false,
+      "IntegrityPassed": false,
+      "RealtimePassed": false
+    },
+    {
+      "Case": "m7",
+      "StartedAt": "2026-12-10T23:49:35.1365535+08:00",
+      "AppSHA256": "a64406443bb8523c758b935b944192448a2f893ba8a916a06d7be1ca5071811f",
+      "Exit": 0,
+      "Encoded": 2400,
+      "Decoded": 2400,
+      "Painted": 2400,
+      "PacketP95Ms": 373,
+      "PaintFps": 120.96772322972183,
+      "RejectedPackets": 0,
+      "PreviewQueueDrops": 0,
+      "MkvPackets": "2400",
+      "SHA256": "a092a5be9a687eda02534b2d1c7041c497c7fc82ad1708e16e4e7a9da5f28dcc",
+      "SHA256Verified": true,
+      "IntegrityPassed": true,
+      "RealtimePassed": false
+    }
+  ]
+}

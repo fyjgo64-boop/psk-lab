@@ -1,0 +1,36 @@
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR)
+-- Configuring done (5.8s)
+-- Generating done (1.2s)
+-- Build files have been written to: D:/.psklab-4D1D9B7BC9/build/av-cpu
+[1/16] Building CXX object CMakeFiles\psk_core.dir\src\link.cpp.obj
+[2/16] Linking CXX static library psk_core.lib
+[3/16] Building CXX object CMakeFiles\PSKLab.dir\src\plot.cpp.obj
+[4/16] Building CXX object CMakeFiles\PSKLab.dir\src\av_container.cpp.obj
+[5/16] Building CXX object CMakeFiles\PSKLab.dir\src\media.cpp.obj
+[6/16] Building CXX object CMakeFiles\PSKLab.dir\src\main.cpp.obj
+[7/16] Building CXX object CMakeFiles\PSKLab.dir\src\video_quality.cpp.obj
+[8/16] Building CXX object CMakeFiles\PSKLab.dir\src\av_playback.cpp.obj
+[9/16] Linking CXX executable psklab_check.exe
+[10/16] Building CXX object CMakeFiles\PSKLab.dir\src\experiments.cpp.obj
+[11/16] Building CXX object CMakeFiles\PSKLab.dir\src\transfer_page.cpp.obj
+[12/16] Building CXX object CMakeFiles\PSKLab.dir\src\window.cpp.obj
+[13/16] Building CXX object CMakeFiles\PSKLab.dir\src\camera_capture.cpp.obj
+[14/16] Building CXX object CMakeFiles\PSKLab.dir\src\stream.cpp.obj
+[15/16] Building CXX object CMakeFiles\PSKLab.dir\src\live_page.cpp.obj
+[16/16] Linking CXX executable PSKLab.exe
+Internal ctest changing into directory: D:/.psklab-4D1D9B7BC9/build/av-cpu
+Test project D:/.psklab-4D1D9B7BC9/build/av-cpu
+    Start 1: dsp_and_link
+1/1 Test #1: dsp_and_link .....................   Passed    0.13 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.14 sec
+Internal ctest changing into directory: D:/ChatGPT/数字通信系统仿真平台/build/av-cpu
+Test project D:/ChatGPT/数字通信系统仿真平台/build/av-cpu
+    Start 1: dsp_and_link
+1/1 Test #1: dsp_and_link .....................   Passed    0.07 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.08 sec

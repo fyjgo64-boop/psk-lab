@@ -1,0 +1,300 @@
+#include "av_playback.hpp"
+
+#include "av_container.hpp"
+#include "live_page.hpp"
+
+#ifdef PSKLAB_QT_MULTIMEDIA
+#include <QAudioSink>
+#include <QMediaDevices>
+#endif
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+constexpr qint64 framesPerMs = playbackSampleRate / 1000;
+constexpr qint64 fileSinkBufferFrames = 160 * framesPerMs;
+
+int playbackPrefillMs(const StreamRequest& request, bool deviceClockCapture)
+{
+    if (deviceClockCapture) return 650;
+    if (request.media.videoFps > 60) return 250;
+    // A paced local file can deliver a decoder burst after a gap longer than the
+    // old 200 ms reserve. Keep more real PCM queued without changing live URLs.
+    return !request.liveInput && !request.capture ? 400 : 200;
+}
+
+} // namespace
+
+void PlaybackStarvation::empty(qint64 atUs)
+{
+    if (emptySinceUs < 0) emptySinceUs = atUs;
+}
+
+void PlaybackStarvation::refilled(qint64 atUs)
+{
+    // Startup and the final drain are expected. A refill after an empty
+    // playing sink is the evidence that the empty interval interrupted playback.
+    if (emptySinceUs < 0) return;
+    ++episodes;
+    longestUs = std::max(longestUs, atUs - emptySinceUs);
+    emptySinceUs = -1;
+}
+
+AvPlayback::AvPlayback(const StreamRequest& request)
+    : headless_(request.headlessAudio), deviceClockCapture_(request.capture && request.capture->usesDeviceClock()),
+      prefillMs_(playbackPrefillMs(request, deviceClockCapture_)),
+      framePeriodMs_((1000 + std::max(1, request.media.videoFps) - 1) / std::max(1, request.media.videoFps)),
+      sinkBufferFrames_(deviceClockCapture_ ? 360 * framesPerMs : fileSinkBufferFrames)
+{
+    wall_.start();
+    if (request.avTiming) {
+        timing_.setFileName(request.media.output + QStringLiteral(".av-timing.csv"));
+        const auto header = request.nativePreview
+            ? "video_pts_ms,submit_elapsed_us,audio_clock_us,abs_skew_us,marker_lightness\n"
+            : "video_pts_ms,paint_elapsed_us,audio_clock_us,abs_skew_us,marker_lightness\n";
+        if (!timing_.open(QIODevice::WriteOnly) || timing_.write(header) < 0)
+            error_ = QStringLiteral("无法写入音画时序记录。");
+    }
+}
+
+AvPlayback::~AvPlayback() = default;
+
+bool AvPlayback::start(qint64 originMs)
+{
+    originMs_ = originMs;
+    if (!headless_) {
+#ifdef PSKLAB_QT_MULTIMEDIA
+        QAudioFormat format;
+        format.setSampleRate(playbackSampleRate);
+        format.setChannelCount(playbackChannels);
+        format.setSampleFormat(QAudioFormat::Int16);
+        const auto output = QMediaDevices::defaultAudioOutput();
+        if (output.isNull() || !output.isFormatSupported(format)) {
+            error_ = QStringLiteral("默认音频输出不可用，或不支持 48 kHz 双声道 PCM。");
+            return false;
+        }
+        sink_ = std::make_unique<QAudioSink>(output, format);
+        sink_->setBufferFrameCount(sinkBufferFrames_);
+        QObject::connect(sink_.get(), &QAudioSink::stateChanged, sink_.get(), [this](QtAudio::State state) {
+            if (state == QtAudio::ActiveState) {
+                starvation_.refilled(elapsedUs());
+                sinkWasActive_ = true;
+            } else if (state == QtAudio::IdleState && sinkWasActive_) {
+                starvation_.empty(elapsedUs());
+                sinkWasActive_ = false;
+            }
+        });
+        device_ = sink_->start();
+        if (!device_ || sink_->error() != QtAudio::NoError) {
+            error_ = QStringLiteral("启动音频输出失败。");
+            return false;
+        }
+        if (sink_->bufferFrameCount() > 0) sinkBufferFrames_ = sink_->bufferFrameCount();
+#else
+        error_ = QStringLiteral("此构建未启用 Qt Multimedia 音频输出。");
+        return false;
+#endif
+    }
+    headlessAnchorUs_ = startUs_ = elapsedUs();
+    return true;
+}
+
+qint64 AvPlayback::processedFrames() const
+{
+    if (headless_) {
+        return std::min(writtenFrames_, headlessAnchorFrames_
+            + (elapsedUs() - headlessAnchorUs_) * playbackSampleRate / 1000000);
+    }
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (sink_) return std::min(writtenFrames_, (sink_->processedUSecs() * playbackSampleRate + 500000) / 1000000);
+#endif
+    return 0;
+}
+
+qint64 AvPlayback::availableFrames() const
+{
+    const auto room = std::max<qint64>(0, sinkBufferFrames_ - (writtenFrames_ - processedFrames()));
+    if (headless_) return room;
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (sink_) return std::min(room, static_cast<qint64>(sink_->bytesFree() / playbackFrameBytes));
+#endif
+    return 0;
+}
+
+qint64 AvPlayback::write(QByteArrayView data)
+{
+    qint64 bytes = data.size();
+    if (headless_) {
+        const auto now = elapsedUs();
+        const auto emptyAt = headlessAnchorUs_ + (writtenFrames_ - headlessAnchorFrames_) * 1000000 / playbackSampleRate;
+        if (now >= emptyAt) {
+            if (writtenFrames_ && now > emptyAt) {
+                starvation_.empty(emptyAt);
+                starvation_.refilled(now);
+            }
+            headlessAnchorUs_ = now;
+            headlessAnchorFrames_ = writtenFrames_;
+        }
+    }
+#ifdef PSKLAB_QT_MULTIMEDIA
+    else {
+        bytes = device_->write(data.data(), data.size());
+    }
+#endif
+    if (bytes < 0 || bytes % playbackFrameBytes) {
+        error_ = QStringLiteral("音频输出写入失败。");
+        return 0;
+    }
+    const auto frames = bytes / playbackFrameBytes;
+    writtenFrames_ += frames;
+    return frames;
+}
+
+void AvPlayback::fillAudio(PlaybackBuffer& buffer, qint64 lastVideoMs, bool endOfStream)
+{
+    static const QByteArray silence(fileSinkBufferFrames * playbackFrameBytes, '\0');
+    qint64 room = availableFrames();
+    while (room > 0) {
+        if (offset_ == packet_.pcm.size()) {
+            packet_ = buffer.takeAudio();
+            offset_ = 0;
+            packetSample_ = (packet_.ptsMs - originMs_) * framesPerMs;
+            // Matroska timestamps are rounded to milliseconds. Keep contiguous PCM within that rounding.
+            if (std::abs(packetSample_ - writtenFrames_) <= framesPerMs) packetSample_ = writtenFrames_;
+            if (!packet_.pcm.isEmpty() && packetSample_ < writtenFrames_) {
+                const auto overlap = std::min(packet_.pcm.size() / playbackFrameBytes, writtenFrames_ - packetSample_);
+                offset_ = overlap * playbackFrameBytes;
+                droppedFrames_ += overlap;
+                if (offset_ == packet_.pcm.size()) continue;
+            }
+        }
+        const auto gap = packet_.pcm.isEmpty()
+            ? (lastVideoMs - originMs_ - (endOfStream ? -1 : 220)) * framesPerMs - writtenFrames_
+            : packetSample_ - writtenFrames_;
+        if (gap > 0) {
+            if (deviceClockCapture_) {
+                // Device tracks share a capture window. Wait for incoming PCM or report a real gap.
+                if (!packet_.pcm.isEmpty()) error_ = QStringLiteral("摄像头恢复音轨存在采样时间缺口。");
+                break;
+            }
+            const auto frames = write(QByteArrayView(silence).first(std::min({room, gap, fileSinkBufferFrames}) * playbackFrameBytes));
+            if (frames == 0) break;
+            room -= frames;
+            silenceFrames_ += frames;
+            continue;
+        }
+        if (packet_.pcm.isEmpty()) break;
+        const auto bytes = QByteArrayView(packet_.pcm).sliced(offset_, std::min(room * playbackFrameBytes, packet_.pcm.size() - offset_));
+        const auto frames = write(bytes);
+        if (frames == 0) break;
+        pcmHash_.addData(bytes.first(frames * playbackFrameBytes));
+        offset_ += frames * playbackFrameBytes;
+        realFrames_ += frames;
+        room -= frames;
+    }
+}
+
+bool AvPlayback::poll(PlaybackBuffer& buffer, StreamDisplay& display, bool endOfStream)
+{
+    const auto queued = buffer.queueState();
+    queuePeakSamples_ = queued.audioPeakSamples;
+    queueDroppedSamples_ = queued.audioDroppedSamples;
+    firstQueueOverflowPtsMs_ = queued.firstAudioOverflowPtsMs;
+    if (failed()) return true;
+    if (queueDroppedSamples_) {
+        error_ = QStringLiteral("接收 PCM 队列溢出。");
+        return true;
+    }
+    if (startUs_ < 0) {
+        if (!queued.hasVideo && !queued.hasAudio) return endOfStream;
+        const auto audioSpan = deviceClockCapture_ ? queued.audioSampleFrames / framesPerMs
+            : queued.hasAudio ? queued.audioEndMs - queued.firstAudioMs : 0;
+        const auto videoSpan = queued.hasVideo ? queued.lastVideoMs - queued.firstVideoMs + framePeriodMs_ : 0;
+        // Start the presentation clock with recovered PCM in reserve, even if video arrived first.
+        if (!endOfStream && (!queued.hasVideo || audioSpan < prefillMs_
+            || (deviceClockCapture_ && videoSpan < prefillMs_))) return false;
+        const auto origin = !queued.hasAudio ? queued.firstVideoMs : !queued.hasVideo ? queued.firstAudioMs
+            : std::min(queued.firstVideoMs, queued.firstAudioMs);
+        if (!start(origin)) return true;
+        startupReserveSamples_ = queued.audioSampleFrames;
+    }
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (sink_ && sink_->error() != QtAudio::NoError) {
+        error_ = QStringLiteral("音频设备在播放期间发生错误。");
+        return true;
+    }
+#endif
+    const auto nowUs = elapsedUs();
+    if (lastRefillUs_ >= 0) maxRefillIntervalUs_ = std::max(maxRefillIntervalUs_, nowUs - lastRefillUs_);
+    lastRefillUs_ = nowUs;
+    if (writtenFrames_ > 0 && !endOfStream) {
+        const auto reserve = std::max<qint64>(0, sinkBufferFrames_ - availableFrames());
+        minimumRefillReserveSamples_ = minimumRefillReserveSamples_ < 0 ? reserve
+            : std::min(minimumRefillReserveSamples_, reserve);
+    }
+    fillAudio(buffer, queued.lastVideoMs, endOfStream);
+
+    for (int count = 0; count < 10 && display.canSubmit(); ++count) {
+        auto frame = buffer.take(originMs_ + processedFrames() / framesPerMs);
+        if (!frame.hasVideo()) break;
+        const auto marker = timing_.isOpen() ? StreamDisplay::markerLightness(frame) : 0;
+        const auto pts = frame.ptsMs;
+        if (!display.submit(std::move(frame))) continue;
+        const auto audioUs = originMs_ * 1000 + processedFrames() * 1000000 / playbackSampleRate;
+        const auto absoluteUs = std::abs(audioUs - pts * 1000);
+        maxSkewMs_ = std::max(maxSkewMs_, absoluteUs / 1000.0);
+        ++syncSamples_;
+        ++skew_[static_cast<std::size_t>(std::min<qint64>((absoluteUs + 999) / 1000, skew_.size() - 1))];
+        if (timing_.isOpen()) {
+            const QByteArray row = QByteArray::number(pts) + ',' + QByteArray::number(elapsedUs()) + ','
+                + QByteArray::number(audioUs) + ',' + QByteArray::number(absoluteUs) + ',' + QByteArray::number(marker) + '\n';
+            if (timing_.write(row) != row.size()) error_ = QStringLiteral("音画时序记录写入失败。");
+        }
+    }
+    if (!endOfStream) return failed();
+    if (finishUs_ < 0) finishUs_ = elapsedUs();
+    if (offset_ == packet_.pcm.size() && processedFrames() >= writtenFrames_) {
+        if (buffer.empty()) return true;
+        if (deviceClockCapture_ && !buffer.queueState().hasAudio && queued.lastVideoMs > originMs_ + writtenFrames_ / framesPerMs) {
+            error_ = QStringLiteral("摄像头尾部画面超出实际恢复的 PCM 时间。");
+            return true;
+        }
+    }
+    if (elapsedUs() - finishUs_ > 5000000) {
+        error_ = QStringLiteral("接收端播放队列未在 5 秒内排空。");
+        return true;
+    }
+    return failed();
+}
+
+void AvPlayback::record(StreamAudioResult& result) const
+{
+    result.sink = headless_ ? QStringLiteral("paced-null") : QStringLiteral("qt-audio-output");
+    result.error = error_;
+    result.playedSamples = realFrames_;
+    result.silenceSamples = silenceFrames_;
+    result.droppedSamples = droppedFrames_ + queueDroppedSamples_;
+    result.underruns = starvation_.episodes;
+    result.processedSamples = processedFrames();
+    result.sinkBufferFrames = sinkBufferFrames_;
+    result.startupReserveSamples = startupReserveSamples_;
+    result.queuePeakSamples = queuePeakSamples_;
+    result.firstQueueOverflowPtsMs = firstQueueOverflowPtsMs_;
+    result.minimumRefillReserveSamples = std::max<qint64>(0, minimumRefillReserveSamples_);
+    result.maxRefillIntervalMs = maxRefillIntervalUs_ / 1000.0;
+    result.maxUnderrunMs = starvation_.longestUs / 1000.0;
+    result.syncSamples = syncSamples_;
+    result.syncMaxMs = maxSkewMs_;
+    result.firstAtSinkMs = startUs_ >= 0 ? startUs_ / 1000.0 : 0;
+    if (realFrames_) result.playedSha256 = pcmHash_.result().toHex();
+    int cumulative = 0;
+    for (std::size_t ms = 0; syncSamples_ > 0 && ms < skew_.size(); ++ms) {
+        cumulative += skew_[ms];
+        if (cumulative >= (95LL * syncSamples_ + 99) / 100) {
+            result.syncP95Ms = static_cast<double>(ms);
+            break;
+        }
+    }
+}

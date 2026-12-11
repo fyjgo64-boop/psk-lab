@@ -7,6 +7,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 
@@ -83,17 +84,32 @@ Plot::Plot(QWidget* parent) : QWidget(parent)
 }
 
 void Plot::setPlot(const QString& title, const QString& subtitle, const QString& xLabel, const QString& yLabel,
-                   QVector<Trace> traces, std::optional<QRectF> domain, bool logLabels)
+                   QVector<Trace> traces, std::optional<QRectF> domain, bool logLabels, bool keepScale)
 {
     title_ = title;
     subtitle_ = subtitle;
     xLabel_ = xLabel;
     yLabel_ = yLabel;
     traces_ = std::move(traces);
-    domain_ = domain.value_or(extent(traces_));
-    view_ = domain_;
+    const auto next = domain.value_or(extent(traces_));
+    if (keepScale && !domain_.isEmpty() && !view_.isEmpty()) {
+        const double xRatio = next.width() / domain_.width();
+        const double yRatio = next.height() / domain_.height();
+        view_ = {next.left() + (view_.left() - domain_.left()) * xRatio,
+                 next.top() + (view_.top() - domain_.top()) * yRatio,
+                 view_.width() * xRatio, view_.height() * yRatio};
+    } else {
+        view_ = next;
+        cursor_.reset();
+    }
+    domain_ = next;
     logLabels_ = logLabels;
-    cursor_.reset();
+    update();
+}
+
+void Plot::resetScale()
+{
+    view_ = domain_;
     update();
 }
 
@@ -116,6 +132,7 @@ QPointF Plot::toData(const QPointF& point, const QRectF& plot) const
 
 void Plot::paintEvent(QPaintEvent*)
 {
+    const auto began = std::chrono::steady_clock::now();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(edge);
@@ -179,26 +196,40 @@ void Plot::paintEvent(QPaintEvent*)
 
     p.save();
     p.setClipRect(plot.adjusted(-1, -1, 1, 1));
+    if (realtimeDrawing_) p.setRenderHint(QPainter::Antialiasing, false);
     for (const auto& trace : traces_) {
-        p.setPen(QPen(trace.color, trace.dotOnly ? 1 : 1.6, trace.pen));
+        p.setPen(QPen(trace.color, trace.dotOnly || realtimeDrawing_ ? 1 : 1.6, trace.pen));
         const qreal radius = trace.dotOnly ? 3.2 : 2.8;
         if (!trace.dotOnly) {
-            QPainterPath path;
-            bool first = true;
-            for (const auto& point : trace.points) {
-                if (!std::isfinite(point.y())) {
-                    first = true;
-                    continue;
+            if (realtimeDrawing_) {
+                QVector<QPoint> pixels;
+                pixels.reserve(trace.points.size());
+                for (const auto& point : trace.points) {
+                    if (std::isfinite(point.y())) pixels.append(toScreen(point, plot).toPoint());
+                    else {
+                        p.drawPolyline(pixels.constData(), static_cast<int>(pixels.size()));
+                        pixels.clear();
+                    }
                 }
-                if (first) {
-                    path.moveTo(toScreen(point, plot));
-                    first = false;
-                } else {
-                    path.lineTo(toScreen(point, plot));
+                p.drawPolyline(pixels.constData(), static_cast<int>(pixels.size()));
+            } else {
+                QPainterPath path;
+                bool first = true;
+                for (const auto& point : trace.points) {
+                    if (!std::isfinite(point.y())) {
+                        first = true;
+                        continue;
+                    }
+                    if (first) {
+                        path.moveTo(toScreen(point, plot));
+                        first = false;
+                    } else {
+                        path.lineTo(toScreen(point, plot));
+                    }
                 }
+                p.setBrush(Qt::NoBrush);
+                p.drawPath(path);
             }
-            p.setBrush(Qt::NoBrush);
-            p.drawPath(path);
         }
         if (trace.dots || trace.dotOnly) {
             p.setBrush(trace.pen == Qt::DashLine ? panel : trace.color);
@@ -227,6 +258,11 @@ void Plot::paintEvent(QPaintEvent*)
         p.drawRoundedRect(tip, 5, 5);
         p.setPen(text);
         p.drawText(tip, Qt::AlignCenter, location);
+    }
+    if (realtimeDrawing_) {
+        p.end();
+        peakPaintMs_ = std::max(peakPaintMs_, std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - began).count());
     }
 }
 
@@ -263,7 +299,6 @@ void Plot::wheelEvent(QWheelEvent* event)
 
 void Plot::mouseDoubleClickEvent(QMouseEvent* event)
 {
-    view_ = domain_;
+    resetScale();
     event->accept();
-    update();
 }

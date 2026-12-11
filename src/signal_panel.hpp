@@ -1,0 +1,44 @@
+#pragma once
+
+#include "psklab/observation.hpp"
+
+#include <QDialog>
+
+class QLabel;
+class QComboBox;
+class QPushButton;
+class QStackedWidget;
+class QTimer;
+class Plot;
+
+class SignalPanel final : public QDialog {
+public:
+    SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString outputRoot, QWidget* parent = nullptr);
+    void refresh();
+    bool exportSnapshot(const QString& filename) const;
+
+protected:
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+
+private:
+    void updateNodes();
+    void redraw(bool keepScale);
+    void setFrozen(bool frozen);
+
+    const std::shared_ptr<psk::SignalMonitor> monitor_;
+    const QString root_;
+    std::shared_ptr<const psk::SignalSnapshot> snapshot_;
+    std::uint64_t rendered_ = 0;
+    QComboBox* source_;
+    QComboBox* view_;
+    QComboBox* node_;
+    QLabel* details_;
+    QLabel* measurements_;
+    QLabel* placeholder_;
+    QStackedWidget* contents_;
+    Plot* plot_;
+    QPushButton* freeze_;
+    QPushButton* export_;
+    QTimer* timer_;
+};

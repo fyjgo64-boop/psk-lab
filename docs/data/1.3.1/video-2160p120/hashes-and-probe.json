@@ -1,0 +1,36 @@
+[
+  {
+    "Case": "2160p120-off",
+    "Source": "input-2160p120.mp4",
+    "SourceSHA256": "CCF47358EAB342892DE4C1FDB86E7D982BB22E0213DB7B843A3A68387148F64E",
+    "FileSHA256": "DFEEA72513589CC074E03290FDACCCA8F3807BDC1B3F25AE630506B98D8BADCB",
+    "TransmissionSHA256": "dfeea72513589cc074e03290fdaccca8f3807bdc1b3f25ae630506b98d8badcb",
+    "ReceivedSHA256": "dfeea72513589cc074e03290fdaccca8f3807bdc1b3f25ae630506b98d8badcb",
+    "Probe": [
+      {
+        "codec_name": "av1",
+        "width": 3840,
+        "height": 2160,
+        "r_frame_rate": "120/1",
+        "nb_read_packets": "14400"
+      }
+    ]
+  },
+  {
+    "Case": "2160p120-on",
+    "Source": "input-2160p120.mp4",
+    "SourceSHA256": "CCF47358EAB342892DE4C1FDB86E7D982BB22E0213DB7B843A3A68387148F64E",
+    "FileSHA256": "F9ED6041DC34BE135876E4B278D0C2FA6B3FE828A78F81229484DD526F926EB1",
+    "TransmissionSHA256": "f9ed6041dc34be135876e4b278d0c2fa6b3fe828a78f81229484dd526f926eb1",
+    "ReceivedSHA256": "f9ed6041dc34be135876e4b278d0c2fa6b3fe828a78f81229484dd526f926eb1",
+    "Probe": [
+      {
+        "codec_name": "av1",
+        "width": 3840,
+        "height": 2160,
+        "r_frame_rate": "120/1",
+        "nb_read_packets": "14400"
+      }
+    ]
+  }
+]

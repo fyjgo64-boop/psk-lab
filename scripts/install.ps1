@@ -1,4 +1,4 @@
-param([string]$Destination = 'D:\PSKLab\1.1.1')
+param([string]$Destination = 'D:\PSKLab\1.3.1')
 
 $ErrorActionPreference = 'Stop'
 $targetPath = [IO.Path]::GetFullPath($Destination)

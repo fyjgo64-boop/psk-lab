@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "run_id": "20261211T030538Z-1b6322d826f1",
+  "parent_run_id": "20261211T022100Z-522f7f652fb2",
+  "mode": "Retest",
+  "software_version": "1.3.1",
+  "directory": "D:\\ChatGPT\\数字通信系统仿真平台\\.local\\hardware-acceptance\\20261211T030538Z-1b6322d826f1",
+  "started_at": "2026-12-11T11:05:38.9545893+08:00",
+  "readiness": "BLOCKED",
+  "updated_at": "2026-12-11T11:05:39.1984873+08:00",
+  "finished_at": "2026-12-11T11:05:39.1984873+08:00",
+  "results": [
+    {
+      "item": "camera-av",
+      "verdict": "BLOCKED",
+      "reason": "实体采集需要用户在可见终端主动启动",
+      "json": "camera-av.json"
+    }
+  ],
+  "retest_items": [
+    "Camera"
+  ],
+  "interactive_console": false,
+  "app_directory": "D:\\ChatGPT\\数字通信系统仿真平台\\build\\camera-cadence-cuda",
+  "binaries_sha256": {
+    "PSKLab.exe": "8655668a94ab2638d4813f1c3deea02a7ac07381a7b815e94b23c46dfcddfc6a",
+    "psklab_display_probe.exe": "c6630ff2359b1edc83455b0ebeb203453d37dff76ca0c13671c094395dfe9468"
+  },
+  "wall_seconds": 0.221
+}

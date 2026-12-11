@@ -1,5 +1,6 @@
 #include "window.hpp"
 #include "live_page.hpp"
+#include "signal_panel.hpp"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -14,6 +15,7 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QIntValidator>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
@@ -195,8 +197,14 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     topLine->addWidget(choice(pages_, QStringLiteral("通带链路"), 0, "nav"));
     topLine->addWidget(choice(pages_, QStringLiteral("误码实验"), 1, "nav"));
     topLine->addWidget(choice(pages_, QStringLiteral("文件传输"), 2, "nav"));
-    topLine->addWidget(choice(pages_, QStringLiteral("连续视频"), 3, "nav"));
+    topLine->addWidget(choice(pages_, QStringLiteral("连续音视频"), 3, "nav"));
     topLine->addStretch();
+    auto* instrumentButton = button(QStringLiteral("信号分析"), "signalPanelButton");
+    instrumentButton->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
+    instrumentButton->setToolTip(QStringLiteral("打开独立的全局信号分析面板（Ctrl+I）"));
+    topLine->addWidget(instrumentButton);
+    signalPanel_ = new SignalPanel(instrument_, outputRoot_, this);
+    connect(instrumentButton, &QPushButton::clicked, this, &Window::openSignalPanel);
     engine_ = label(gpuName_.isEmpty() ? QStringLiteral("CPU 后端") : QStringLiteral("CPU / CUDA 可用"), "engine");
     engine_->setToolTip(gpuName_);
     topLine->addWidget(engine_);
@@ -212,7 +220,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     livePage_ = new LivePage(outputRoot_, [this] { return configuration(); }, [this](const QString& message) {
         setStatus(message);
         if (closeWhenIdle_) close();
-    });
+    }, instrument_);
     workspaces_->addWidget(livePage_);
     body->addWidget(workspaces_, 1);
     outer->addLayout(body, 1);
@@ -261,6 +269,7 @@ QWidget* Window::buildParameters()
     id_->setAlignment(Qt::AlignLeft);
     form->addRow(QStringLiteral("学号后四位"), id_);
     modulation_ = new QComboBox;
+    modulation_->setObjectName(QStringLiteral("courseModulation"));
     for (const auto modulation : {psk::Psk::bpsk, psk::Psk::qpsk, psk::Psk::psk8}) {
         modulation_->addItem(modulationName(modulation), static_cast<int>(modulation));
     }
@@ -308,6 +317,7 @@ QWidget* Window::buildParameters()
     channelForm->addRow(QStringLiteral("计算后端"), backend_);
     stack->addLayout(channelForm);
     channelButton_ = button(QStringLiteral("信道与同步设置"));
+    channelButton_->setObjectName(QStringLiteral("channelSettings"));
     stack->addWidget(channelButton_);
     stack->addStretch();
     scroll->setWidget(scrolled);
@@ -484,6 +494,7 @@ void Window::editChannel()
     auto* rows = new QFormLayout;
     rows->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     auto* phase = number(-360, 360, 5, channel_.phaseDegrees, QStringLiteral(" °"), 1);
+    phase->setObjectName(QStringLiteral("channelPhase"));
     auto* offset = number(-40, 40, 1, channel_.frequencyHz, QStringLiteral(" Hz"), 1);
     auto* delay = number(-0.48, 0.48, 0.05, channel_.delaySymbols, QStringLiteral(" T"));
     auto* frameDelay = new QSpinBox;
@@ -507,6 +518,7 @@ void Window::editChannel()
     rows->addRow(QStringLiteral("周期衰落深度"), fade);
     content->addLayout(rows);
     auto* enabled = new QCheckBox(QStringLiteral("启用前导捕获、Costas 环和定时跟踪"));
+    enabled->setObjectName(QStringLiteral("recoverSync"));
     enabled->setChecked(recoverSync_);
     content->addWidget(enabled);
     auto* confirm = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -597,6 +609,8 @@ void Window::showRun()
     }
     observations_ = std::move(result);
     const auto& run = observations_.run;
+    lastRunCompleted_ = std::chrono::system_clock::now();
+    instrument_->observeRun(run, ++runSequence_, lastRunCompleted_);
     const auto& config = run.config;
     txMetric_->setText(QString::fromStdString(config.studentId));
     rxMetric_->setText(QString::fromStdString(run.recoveredId));
@@ -760,6 +774,15 @@ void Window::selectPage(int page)
     workspaces_->setCurrentIndex(page);
 }
 
+void Window::openSignalPanel()
+{
+    signalPanel_->show();
+    signalPanel_->raise();
+    signalPanel_->activateWindow();
+    if (hasRun()) instrument_->observeRun(observations_.run, runSequence_, lastRunCompleted_);
+    signalPanel_->refresh();
+}
+
 void Window::setStatus(const QString& message)
 {
     status_->setText(status_->fontMetrics().elidedText(message, Qt::ElideRight, std::max(350, width() - 230)));
@@ -793,6 +816,7 @@ void Window::closeEvent(QCloseEvent* event)
         event->ignore();
         return;
     }
+    signalPanel_->close();
     QMainWindow::closeEvent(event);
 }
 

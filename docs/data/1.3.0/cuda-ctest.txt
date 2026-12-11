@@ -1,0 +1,25 @@
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR)
+-- Configuring done (24.9s)
+-- Generating done (1.4s)
+-- Build files have been written to: D:/.psklab-4D1D9B7BC9/build/signal-release
+[1/10] Building CXX object CMakeFiles\PSKLab.dir\src\plot.cpp.obj
+[2/10] Building CXX object CMakeFiles\PSKLab.dir\src\av_playback.cpp.obj
+[3/10] Building CXX object CMakeFiles\PSKLab.dir\src\signal_panel.cpp.obj
+[4/10] Building CXX object CMakeFiles\PSKLab.dir\src\signal_ui_check.cpp.obj
+[5/10] Building CXX object CMakeFiles\PSKLab.dir\src\main.cpp.obj
+[6/10] Building CXX object CMakeFiles\PSKLab.dir\src\experiments.cpp.obj
+[7/10] Building CXX object CMakeFiles\PSKLab.dir\src\transfer_page.cpp.obj
+[8/10] Building CXX object CMakeFiles\PSKLab.dir\src\window.cpp.obj
+[9/10] Building CXX object CMakeFiles\PSKLab.dir\src\live_page.cpp.obj
+[10/10] Linking CXX executable PSKLab.exe
+Internal ctest changing into directory: D:/.psklab-4D1D9B7BC9/build/signal-release
+Test project D:/.psklab-4D1D9B7BC9/build/signal-release
+    Start 1: dsp_and_link
+1/1 Test #1: dsp_and_link .....................   Passed    0.39 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.40 sec
+Adding local dependencyD:/.psklab-4D1D9B7BC9/build/signal-release/cufft64_11.dll
+D:\.psklab-4D1D9B7BC9\build\signal-release\PSKLab.exe 64 bit, release executable [QML]
+Scanning D:\.psklab-4D1D9B7BC9\build\signal-release\temp\qml-deploy:

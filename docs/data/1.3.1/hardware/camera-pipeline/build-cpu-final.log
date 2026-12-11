@@ -1,0 +1,20 @@
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR)
+-- Configuring done (3.9s)
+-- Generating done (0.6s)
+-- Build files have been written to: D:/.psklab-4D1D9B7BC9/build/camera-cadence-cpu
+[1/2] Building CXX object CMakeFiles\PSKLab.dir\src\stream.cpp.obj
+[2/2] Linking CXX executable PSKLab.exe
+Internal ctest changing into directory: D:/.psklab-4D1D9B7BC9/build/camera-cadence-cpu
+Test project D:/.psklab-4D1D9B7BC9/build/camera-cadence-cpu
+    Start 1: dsp_and_link
+1/4 Test #1: dsp_and_link .....................   Passed    0.07 sec
+    Start 2: av_capture_timing
+2/4 Test #2: av_capture_timing ................   Passed    0.18 sec
+    Start 3: desktop_marker_formats
+3/4 Test #3: desktop_marker_formats ...........   Passed    0.03 sec
+    Start 4: desktop_evidence
+4/4 Test #4: desktop_evidence .................   Passed    0.59 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   0.89 sec
