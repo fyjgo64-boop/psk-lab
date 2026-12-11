@@ -85,9 +85,12 @@ $appDir = 'build/av-stability'
 .\scripts\verify-av.ps1 -PairedShort -AppDir $appDir -OutputDir .local/verify-av-paired
 .\scripts\verify-av.ps1 -Sustained -Instrument -AppDir $appDir -OutputDir .local/verify-av-sustained
 .\scripts\verify-av.ps1 -LiveFixture -AppDir $appDir -OutputDir .local/verify-av-live
+.\scripts\verify-av.ps1 -HttpBurst -AppDir $appDir -OutputDir .local/verify-av-http
 ```
 
 脚本需要 PowerShell 7、Python 3.11+、FFmpeg 和 FFprobe。可用 `-Python` 指定解释器。合成源同时产生闪光和音脉冲。脚本用 FFprobe 核对双轨和包数，独立解码接收 MKV 的音轨并与实际交给接收端播放时钟的 PCM 比较。输出含每帧时序 CSV、收发 JSON、独立核验 JSON 和汇总 CSV。`-LiveFixture` 使用本机 UDP 回环发送带 SMPTE 302M PCM 音轨的 MPEG-TS，独立核对恢复流的首尾时间戳和完整帧数。默认测 8 秒，用 `-LiveSeconds 4` 可复查短段边界。
+
+`-HttpBurst` 通过本机 HTTP-FLV 一次推送开头 4 秒，随后按实时节拍发送。它在 Windows 桌面以 4K120 档运行 GPU 接收预览，核对帧序、丢帧、PCM 连续性和音画同步。
 
 `-PairedShort` 默认交替开关顺序，使用同一 360p30 合成文件做三轮对照。`-Sustained -Instrument` 默认验证 720p60 五分钟及 4K120 两分钟的双轨文件。文件工况要求帧数、PCM 采样帧数精确达到目标时长，零通信错帧、零预览丢帧、零欠载和零补静音，MKV 与 PCM 的 SHA-256 一致。通信和软件音画偏差的 P95 上限分别为 250 ms 和 80 ms。使用 `-SourceFile` 可给短配对或指定单档的长测复用同一测试源，汇总记录输入的 SHA-256。 [复现与实测](docs/实验报告.md#131-双轨连续性复验)
 
@@ -107,7 +110,9 @@ python .\scripts\verify-camera-pipeline.py --cpu-app build/microphone-capture-cp
 
 Windows 上的「自动」预览会为本机文件、摄像头和 B 站直播优先使用 GPU 全分辨率。恢复的 HEVC 或 AV1 经 NVDEC 输出完整 NV12 有效画面，D3D11 将原尺寸纹理缩放到当前视口。手动选「省资源（480×270）」可用低分辨率预览做对照。报告的 `preview_decoder` 和 `preview_renderer` 记录尺寸、格式、拷贝方式和提交帧数。
 
-摄像头会优先匹配所选清晰度。编码高度和帧率受实际选用的摄像头格式限制，测量表同时显示采集、编码和接收预览的尺寸。B 站直播间链接会在每次开始收发时解析当前公开流，测量报告保存直播间编号和协议。
+摄像头会优先匹配所选清晰度。编码高度和帧率受实际选用的摄像头格式限制，测量表同时显示采集、编码和接收预览的尺寸。首次出帧前发生摄像头启动错误时，程序会按原采集格式重试一次。
+
+B 站直播间链接会在每次开始收发时解析当前公开流，测量报告保存直播间编号和协议。HTTP-FLV 和 HLS 按输入媒体时钟向编码端交付音视频，控制开流积压对接收播放队列的冲击。
 
 以下命令使用 PowerShell 7、Python 3.11+、NumPy 和带 NVENC/NVDEC 的 FFmpeg。测试源包含逐帧编号、条纹、细节、色阶、运动区域和配对音脉冲。两个 120 秒实验使用同一源片。为每次运行选择新的输出目录。
 

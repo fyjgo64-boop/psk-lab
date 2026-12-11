@@ -448,7 +448,10 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
     const QString dimensions = QStringLiteral("%1x%2").arg(width).arg(media.videoHeight);
     const bool fileInput = !request.capture && !request.liveInput;
     const bool highRateFile = fileInput && media.videoFps > 60;
-    const bool paceFileInput = fileInput && (request.audio || highRateFile);
+    const bool httpInput = request.usesHttpLiveInput();
+    // A buffered HTTP stream can deliver several seconds immediately after opening.
+    // Feed both tracks at their media rate before encoding and filling the playback queues.
+    const bool pacedInput = (fileInput && (request.audio || highRateFile)) || httpInput;
     QStringList arguments = logArguments(deviceClockCapture);
     arguments << QStringLiteral("-init_hw_device") << QStringLiteral("cuda=psk:0");
     if (request.capture) {
@@ -471,9 +474,9 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
         }
     } else {
         if (request.repeatFile) arguments << QStringLiteral("-stream_loop") << QStringLiteral("-1");
-        if (paceFileInput) {
+        if (pacedInput) {
             arguments << QStringLiteral("-re") << QStringLiteral("-readrate_initial_burst") << QStringLiteral("0.06")
-                      << QStringLiteral("-readrate_catchup") << QStringLiteral("1");
+                      << QStringLiteral("-readrate_catchup") << (httpInput ? QStringLiteral("1.25") : QStringLiteral("1"));
         }
         if (request.liveInput) {
             arguments << QStringLiteral("-rw_timeout") << QStringLiteral("5000000");
@@ -502,7 +505,7 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
         const bool udpAvInput = request.liveInput && request.audio
             && QUrl(media.input).scheme().compare(QStringLiteral("udp"), Qt::CaseInsensitive) == 0;
         // UDP probing buffers the first packets. Release that backlog at the picture clock's rate.
-        if ((fileInput && !paceFileInput) || udpAvInput) filters += QStringLiteral(",realtime");
+        if ((fileInput && !pacedInput) || udpAvInput) filters += QStringLiteral(",realtime");
         arguments << QStringLiteral("-vf") << filters;
     }
     if (!request.capture && media.videoSeconds > 0)
@@ -516,9 +519,14 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
                   << QStringLiteral("20") << QStringLiteral("-vbr") << QStringLiteral("constrained")
                   << QStringLiteral("-b:a") << QStringLiteral("96k") << QStringLiteral("-ar")
                   << QString::number(playbackSampleRate) << QStringLiteral("-ac") << QString::number(playbackChannels)
-                  << QStringLiteral("-max_interleave_delta") << QStringLiteral("40000");
+                  // Segmented HTTP sources can deliver the first audio packets behind the video.
+                  << QStringLiteral("-max_interleave_delta") << (httpInput ? QStringLiteral("300000") : QStringLiteral("40000"));
     } else {
         arguments << QStringLiteral("-an");
+    }
+    if (httpInput && request.audio) {
+        // Keep the same offset on both tracks when audio preroll starts before video.
+        arguments << QStringLiteral("-avoid_negative_ts") << QStringLiteral("make_non_negative");
     }
     arguments << QStringLiteral("-c:v") << codec << QStringLiteral("-preset") << QStringLiteral("p1")
         << QStringLiteral("-tune") << QStringLiteral("ll") << QStringLiteral("-rc") << QStringLiteral("cbr")
@@ -999,6 +1007,13 @@ psk::SignalSource streamSignalSource(const StreamRequest& request)
 QSize streamCanvasSize(int videoHeight)
 {
     return {((videoHeight * 16 + 9) / 18) * 2, videoHeight};
+}
+
+bool StreamRequest::usesHttpLiveInput() const
+{
+    if (!liveInput) return false;
+    const auto scheme = QUrl(media.input).scheme();
+    return scheme == QStringLiteral("http") || scheme == QStringLiteral("https") || isBilibiliLiveLink(media.input);
 }
 
 StreamResult streamVideo(const StreamRequest& request, const StreamPreview& preview, const TransferCancelled& shouldStop)

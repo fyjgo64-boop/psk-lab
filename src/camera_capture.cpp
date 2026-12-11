@@ -4,6 +4,7 @@
 
 #include <QAudioSource>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QJsonArray>
 #include <QMediaDevices>
 #include <QPermissions>
@@ -214,8 +215,26 @@ CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request
         const auto arrivalUs = capture->arrivalUs();
         capture->submit(frame.toImage(), frame.startTime(), arrivalUs);
     }, Qt::DirectConnection);
-    QObject::connect(&camera_, &QCamera::errorOccurred, &camera_, [capture = request.capture](auto, const QString& error) {
-        capture->fail(error);
+    startupRetry_.setSingleShot(true);
+    startupRetry_.setInterval(400);
+    QObject::connect(&startupRetry_, &QTimer::timeout, &camera_, [this] {
+        const auto state = capture_->stats();
+        if (!starting_ || capture_->sealed() || !state.error.isEmpty() || state.received || state.deviceVideoTime.count) return;
+        camera_.stop();
+        if (capture_->stats().error.isEmpty()) camera_.start();
+    });
+    QObject::connect(&camera_, &QCamera::errorOccurred, &camera_, [this](QCamera::Error code, const QString& error) {
+        const auto state = capture_->stats();
+        if (starting_ && code == QCamera::CameraError && !state.received && !state.deviceVideoTime.count) {
+            if (startupRetry_.isActive()) return;
+            if (!retriedStartup_) {
+                retriedStartup_ = true;
+                qWarning().noquote() << QStringLiteral("摄像头首次启动失败，正在重试。") << error;
+                startupRetry_.start();
+                return;
+            }
+        }
+        capture_->fail(error);
     });
     devicePump_.setTimerType(Qt::PreciseTimer);
     devicePump_.setInterval(8);
@@ -286,6 +305,7 @@ void CameraCapture::stop()
 {
     if (!starting_) return;
     starting_ = false;
+    startupRetry_.stop();
     devicePump_.stop();
     if (microphone_) {
         QMetaObject::invokeMethod(microphone_, &CameraMicrophone::stop, Qt::BlockingQueuedConnection);

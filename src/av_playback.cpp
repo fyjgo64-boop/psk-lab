@@ -1,10 +1,7 @@
 #include "av_playback.hpp"
 
 #include "av_container.hpp"
-#include "bilibili_live.hpp"
 #include "live_page.hpp"
-
-#include <QUrl>
 
 #ifdef PSKLAB_QT_MULTIMEDIA
 #include <QAudioSink>
@@ -22,13 +19,9 @@ constexpr qint64 fileSinkBufferFrames = 160 * framesPerMs;
 int playbackPrefillMs(const StreamRequest& request, bool deviceClockCapture)
 {
     if (deviceClockCapture) return 650;
+    // Leave room for HTTP delivery gaps while bounding the high-rate texture queue.
+    if (request.usesHttpLiveInput()) return request.media.videoFps > 60 ? 350 : 1000;
     if (request.media.videoFps > 60) return 250;
-    if (request.liveInput) {
-        const auto scheme = QUrl(request.media.input).scheme();
-        // HTTP-FLV and HLS can deliver audio in bursts around video decoding.
-        if (scheme == QStringLiteral("http") || scheme == QStringLiteral("https")
-            || isBilibiliLiveLink(request.media.input)) return 700;
-    }
     return !request.liveInput && !request.capture ? 400 : 200;
 }
 

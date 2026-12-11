@@ -189,6 +189,8 @@ struct StreamRequest {
     double cameraFormatMaxFps = 0;
     QString cameraPixelFormat;
     std::shared_ptr<CaptureFrames> capture;
+
+    bool usesHttpLiveInput() const;
 };
 
 struct StreamAudioResult {

@@ -6,6 +6,7 @@ param(
     [switch]$Short,
     [switch]$PairedShort,
     [switch]$LiveFixture,
+    [switch]$HttpBurst,
     [ValidateRange(4, 10)]
     [int]$LiveSeconds = 8,
     [switch]$Sustained,
@@ -31,9 +32,9 @@ $app = Join-Path ([IO.Path]::GetFullPath([IO.Path]::Combine($root, $AppDir))) 'P
 $output = [IO.Path]::GetFullPath([IO.Path]::Combine($root, $OutputDir))
 if ($output -notlike 'D:\*') { throw 'Store the verification output on D:.' }
 if (-not (Test-Path -LiteralPath $app -PathType Leaf)) { throw "PSKLab.exe not found at $app." }
-if (-not ($Short -or $PairedShort -or $Sustained -or $LiveFixture)) { $Short = $true }
+if (-not ($Short -or $PairedShort -or $Sustained -or $LiveFixture -or $HttpBurst)) { $Short = $true }
 if ($SourceFile) {
-    if ($Short -or $LiveFixture -or ($Sustained -and ($PairedShort -or $Preset -eq 'all'))) {
+    if ($Short -or $LiveFixture -or $HttpBurst -or ($Sustained -and ($PairedShort -or $Preset -eq 'all'))) {
         throw 'Use SourceFile with PairedShort or Sustained with one preset.'
     }
     $SourceFile = (Get-Item -LiteralPath ([IO.Path]::Combine($root, $SourceFile))).FullName
@@ -103,16 +104,30 @@ function Wait-UdpReceiver($Job, [Net.IPEndPoint]$Endpoint) {
     throw 'The FFmpeg UDP receiver did not bind the reserved loopback port.'
 }
 
-function New-SyncSource($Profile, [int]$Seconds, [switch]$Silent) {
-    $target = Join-Path $output ("input-{0}-{1}s{2}.mov" -f $Profile.key, $Seconds, $(if ($Silent) { '-silent' }))
+function Wait-HttpPublisher($Job, [int]$Port) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $network = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    while (-not $Job.Process.HasExited -and $clock.ElapsedMilliseconds -lt 5000) {
+        if ($network.GetActiveTcpListeners() | Where-Object { $_.Port -eq $Port -and $_.Address.Equals([Net.IPAddress]::Loopback) }) { return }
+        Start-Sleep -Milliseconds 40
+    }
+    throw 'The FFmpeg HTTP publisher did not bind the loopback port.'
+}
+
+function New-SyncSource($Profile, [int]$Seconds, [switch]$Silent, [switch]$ForHttp) {
+    $suffix = if ($ForHttp) { '-http' } elseif ($Silent) { '-silent' } else { '' }
+    $target = Join-Path $output ("input-{0}-{1}s{2}.mov" -f $Profile.key, $Seconds, $suffix)
     $boxWidth = [int]($Profile.width / 8)
     $boxHeight = [int]($Profile.height / 4)
     $video = "testsrc2=size=$($Profile.width)x$($Profile.height):rate=$($Profile.fps),drawbox=x=0:y=0:w=$($boxWidth):h=$($boxHeight):color=black:t=fill,drawbox=x=0:y=0:w=$($boxWidth):h=$($boxHeight):color=white:t=fill:enable='between(mod(t,1),0.25,0.375)'"
     $audio = 'aevalsrc=if(between(mod(t\,1)\,0.25\,0.375)\,0.4*sin(2*PI*1000*t)\,0):s=48000'
     $inputs = @('-hide_banner','-loglevel','error','-nostdin','-y','-f','lavfi','-i',$video)
-    if (-not $Silent) { $inputs += @('-f','lavfi','-i',$audio,'-map','0:v:0','-map','1:a:0','-c:a','pcm_s16le') }
-    $encoding = @('-t',$Seconds,'-c:v','hevc_nvenc','-preset','p1','-b:v','14M','-g',$Profile.fps,
-        '-bf','0','-tag:v','hvc1','-video_track_timescale','120000',$target)
+    $audioCodec = if ($ForHttp) { 'aac' } else { 'pcm_s16le' }
+    $videoCodec = if ($ForHttp) { 'h264_nvenc' } else { 'hevc_nvenc' }
+    $videoTag = if ($ForHttp) { 'avc1' } else { 'hvc1' }
+    if (-not $Silent) { $inputs += @('-f','lavfi','-i',$audio,'-map','0:v:0','-map','1:a:0','-c:a',$audioCodec) }
+    $encoding = @('-t',$Seconds,'-c:v',$videoCodec,'-preset','p1','-b:v','14M','-g',$Profile.fps,
+        '-bf','0','-tag:v',$videoTag,'-video_track_timescale','120000',$target)
     & $ffmpeg @inputs @encoding
     if ($LASTEXITCODE) { throw "Generating $target failed." }
     return $target
@@ -120,12 +135,18 @@ function New-SyncSource($Profile, [int]$Seconds, [switch]$Silent) {
 
 $rows = [Collections.Generic.List[object]]::new()
 function Invoke-AvCase([string]$Name, [string]$Source, $Profile, [int]$Seconds, [string[]]$Options,
-                       [string]$ExpectedFailure, [string]$RelaySource, [bool]$Observe = $Instrument.IsPresent) {
+                       [string]$ExpectedFailure, [string]$RelaySource, [bool]$Observe = $Instrument.IsPresent,
+                       [string]$HttpSource) {
     $target = Join-Path $output "$Name.mkv"
-    $kind = if ($Options -contains 'test-capture') { 'capture' } elseif ($RelaySource) { 'live' } else { 'file' }
+    $kind = if ($Options -contains 'test-capture') { 'capture' } elseif ($RelaySource -or $HttpSource) { 'live' } else { 'file' }
     $relay = $null
     $transport = $null
-    if ($RelaySource) {
+    if ($HttpSource) {
+        $portProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $portProbe.Start()
+        try { $port = $portProbe.LocalEndpoint.Port } finally { $portProbe.Stop() }
+        $Source = "http://127.0.0.1:$port/source.flv"
+    } elseif ($RelaySource) {
         $transportFile = Join-Path $output 'udp-transport.json'
         $transport = [ordered]@{ host = '127.0.0.1'; port = $null; io_timeout_ms = 5000
             started_at = [DateTimeOffset]::Now.ToString('o'); reservation_error = $null; receiver_exit = $null }
@@ -151,7 +172,13 @@ function Invoke-AvCase([string]$Name, [string]$Source, $Profile, [int]$Seconds, 
     Write-Host "Running $Name ($Seconds s)."
     $job = $null
     try {
-        $job = Start-LoggedProcess $app $arguments $DeviceAudio.IsPresent
+        if ($HttpSource) {
+            $relay = Start-LoggedProcess $ffmpeg @('-v','error','-nostdin','-readrate','1','-readrate_initial_burst','4',
+                '-readrate_catchup','1','-i',$HttpSource,'-c','copy','-flush_packets','1','-f','flv',
+                '-flvflags','no_duration_filesize','-listen','1',$Source)
+            Wait-HttpPublisher $relay $port
+        }
+        $job = Start-LoggedProcess $app $arguments ($DeviceAudio.IsPresent -or $HttpSource)
         if ($RelaySource) {
             $transport.receiver_bind_wait_ms = Wait-UdpReceiver $job ([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, $port))
             $transport.sender_audio_codec = 's302m'
@@ -176,8 +203,9 @@ function Invoke-AvCase([string]$Name, [string]$Source, $Profile, [int]$Seconds, 
         try {
             if ($job) { $null = Stop-LoggedProcess $job $Name 0 }
             if ($relay) {
-                $transport.sender_running_at_receiver_exit = -not $relay.Process.HasExited
-                $transport.sender_exit = Stop-LoggedProcess $relay "$Name-sender" 0
+                if ($transport) { $transport.sender_running_at_receiver_exit = -not $relay.Process.HasExited }
+                $senderExit = Stop-LoggedProcess $relay "$Name-sender" 0
+                if ($transport) { $transport.sender_exit = $senderExit }
             }
         } finally {
             if ($transport) {
@@ -266,6 +294,18 @@ if ($PairedShort) {
 }
 if ($LiveFixture) {
     Invoke-AvCase 'udp-live-source' '' $smoke $LiveSeconds @('live-url','gpu-input','fixed') '' $source
+}
+if ($HttpBurst) {
+    $httpProfile = $challenge.Clone()
+    $httpProfile.codec = 'hevc'
+    $httpInput = New-SyncSource $routine ($LiveSeconds + 4) -ForHttp
+    $previousPlatform = $env:QT_QPA_PLATFORM
+    $env:QT_QPA_PLATFORM = 'windows'
+    try {
+        Invoke-AvCase 'http-flv-burst' '' $httpProfile $LiveSeconds @('live-url','gpu-input','preview-native') -HttpSource $httpInput
+    } finally {
+        $env:QT_QPA_PLATFORM = $previousPlatform
+    }
 }
 if ($Sustained) {
     if ($Preset -ne '2160p120') {

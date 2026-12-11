@@ -33,5 +33,7 @@ private:
     QThread microphoneThread_;
     CameraMicrophone* microphone_ = nullptr;
     QTimer devicePump_;
+    QTimer startupRetry_;
     bool starting_ = false;
+    bool retriedStartup_ = false;
 };
