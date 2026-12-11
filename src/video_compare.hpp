@@ -16,7 +16,7 @@ public:
     VideoCompare(QString scratchRoot, QWidget* parent);
     ~VideoCompare() override;
     void setOriginal(const QString& path);
-    void setRecovered(const QString& path);
+    void setRecovered(const QString& path, qint64 sourceOffsetMs = 0);
 
 protected:
     void hideEvent(QHideEvent* event) override;
@@ -29,6 +29,7 @@ private:
 
     QString scratchRoot_;
     QString recoveryPath_;
+    qint64 recoveryStartMs_ = 0;
     QString indexedPath_;
     std::unique_ptr<QTemporaryDir> scratch_;
     QMediaPlayer* original_;

@@ -142,6 +142,27 @@ int checkAvTiming()
         return 1;
     }
 
+    CaptureFrames switching(30, true);
+    switching.startDevices();
+    switching.submit(frame, 850000, 0);
+    switching.submit(frame, 890000, 40000);
+    switching.submit(frame, 930000, 80000);
+    switching.submitAudio(QByteArray(5760 * 2, 'a'), playbackSampleRate, 1, 120000);
+    switching.submit(frame, 1000000, 150000);
+    switching.submitAudio(QByteArray(1920 * 2, 'b'), playbackSampleRate, 1, 160000);
+    const auto admittedBeforeSwitch = switching.stats().audioSamples;
+    if (!switching.beginDeviceDrain(playbackSampleRate)) return 1;
+    const auto endSamples = switching.stats().audioTargetSamples;
+    const auto afterBoundaryUs = 150000 + (endSamples + 1) * 1000000 / playbackSampleRate + 2000;
+    switching.submit(frame, 1000000 + afterBoundaryUs - 150000, afterBoundaryUs);
+    switching.submitAudio(QByteArray(4800 * 2, 'c'), playbackSampleRate, 1, 260000);
+    const auto switched = switching.stats();
+    if (endSamples <= static_cast<qint64>(admittedBeforeSwitch) || switched.videoBoundaryFrames != 1
+        || switched.audioSamples != static_cast<std::uint64_t>(endSamples) || switched.audioTailTrimSamples == 0) {
+        qCritical("Changing capture settings did not drain both tracks to the same boundary");
+        return 1;
+    }
+
     CaptureFrames burst(30, true);
     burst.startDevices();
     burst.submit(frame, 0, 0);

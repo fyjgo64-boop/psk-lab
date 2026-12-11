@@ -400,6 +400,7 @@ struct Pending {
     QFuture<PacketResult> future;
     qint64 startedNs;
     bool last;
+    double sampleRate;
 };
 
 struct BufferedRead {
@@ -423,12 +424,12 @@ bool exitedSuccessfully(const QProcess& process)
     return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
 }
 
-QStringList logArguments(bool videoPacketTimestamps)
+QStringList logArguments(bool videoPacketTimestamps, bool adjustableDuration = false)
 {
     QStringList arguments{QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"), QStringLiteral("-nostats")};
     // Camera packet timestamps also count the muxed pictures. Keep progress writes off their stderr pipe.
     if (!videoPacketTimestamps) {
-        arguments << QStringLiteral("-stats_period") << QStringLiteral("0.25")
+        arguments << QStringLiteral("-stats_period") << (adjustableDuration ? QStringLiteral("0.05") : QStringLiteral("0.25"))
                   << QStringLiteral("-progress") << QStringLiteral("pipe:2");
     }
     return arguments;
@@ -451,8 +452,8 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
     const bool httpInput = request.usesHttpLiveInput();
     // A buffered HTTP stream can deliver several seconds immediately after opening.
     // Feed both tracks at their media rate before encoding and filling the playback queues.
-    const bool pacedInput = (fileInput && (request.audio || highRateFile)) || httpInput;
-    QStringList arguments = logArguments(deviceClockCapture);
+    const bool pacedInput = (fileInput && (request.audio || highRateFile || request.controls)) || httpInput;
+    QStringList arguments = logArguments(deviceClockCapture, static_cast<bool>(request.controls));
     arguments << QStringLiteral("-init_hw_device") << QStringLiteral("cuda=psk:0");
     if (request.capture) {
         if (request.audio) {
@@ -474,6 +475,8 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
         }
     } else {
         if (request.repeatFile) arguments << QStringLiteral("-stream_loop") << QStringLiteral("-1");
+        if (fileInput && request.mediaStartUs > 0)
+            arguments << QStringLiteral("-ss") << QString::number(request.mediaStartUs / 1e6, 'f', 6);
         if (pacedInput) {
             arguments << QStringLiteral("-re") << QStringLiteral("-readrate_initial_burst") << QStringLiteral("0.06")
                       << QStringLiteral("-readrate_catchup") << (httpInput ? QStringLiteral("1.25") : QStringLiteral("1"));
@@ -508,7 +511,7 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
         if ((fileInput && !pacedInput) || udpAvInput) filters += QStringLiteral(",realtime");
         arguments << QStringLiteral("-vf") << filters;
     }
-    if (!request.capture && media.videoSeconds > 0)
+    if (!request.capture && !request.controls && media.videoSeconds > 0)
         arguments << QStringLiteral("-t") << QString::number(media.videoSeconds);
     const auto codec = media.codec == VideoCodec::av1 ? QStringLiteral("av1_nvenc") : QStringLiteral("hevc_nvenc");
     const QString bitrate = QStringLiteral("%1k").arg(request.bitrateKbps);
@@ -565,7 +568,7 @@ QStringList decodeArguments(const StreamRequest& request, bool deviceClockCaptur
         QStringLiteral("-hwaccel_output_format"), QStringLiteral("cuda"), QStringLiteral("-blocksize"), QStringLiteral("4096")};
     QString previewFilter = QStringLiteral("scale_cuda=%1:%2:format=nv12,hwdownload,format=nv12,format=bgra")
         .arg(previewWidth).arg(previewHeight);
-    if (deviceClockCapture) {
+    if (deviceClockCapture || request.controls) {
         // Scale inside NVDEC so the first live frame does not wait for a scale_cuda kernel compilation.
         args << QStringLiteral("-c:v")
              << (request.media.codec == VideoCodec::av1 ? QStringLiteral("av1_cuvid") : QStringLiteral("hevc_cuvid"))
@@ -699,6 +702,20 @@ CaptureFrames::DeviceState CaptureFrames::deviceState() const
     if (drained) return DeviceState::readyToStop;
     return nowUs - deviceWindowStartUs_ >= durationUs_ + deviceDrainUs
         ? DeviceState::drainTimedOut : DeviceState::running;
+}
+
+bool CaptureFrames::beginDeviceDrain(int audioRate)
+{
+    std::lock_guard<std::mutex> guard(mutex_);
+    if (!synchronizeDevices_ || closed_ || deviceWindowStartUs_ < 0 || durationUs_ > 0 || audioRate <= 0) return false;
+    const auto elapsedUs = session_.nsecsElapsed() / 1000 - deviceWindowStartUs_;
+    const auto lastPictureEndUs = lastVideoUs_ + (1000000 + targetFps_ - 1) / targetFps_;
+    const auto audioEndUs = std::max<qint64>(0, audioFirstMs_) * 1000
+        + (static_cast<qint64>(stats_.audioSamples) * 1000000 + audioRate - 1) / audioRate;
+    // Let both devices reach a common boundary beyond the media already admitted.
+    durationUs_ = std::max({elapsedUs, lastPictureEndUs, audioEndUs});
+    if (audioFirstMs_ >= 0) stats_.audioTargetSamples = (durationUs_ - audioFirstMs_ * 1000) * audioRate / 1000000;
+    return true;
 }
 
 qint64 CaptureFrames::videoTime(qint64 deviceUs, qint64 arrivalUs)
@@ -1009,6 +1026,22 @@ QSize streamCanvasSize(int videoHeight)
     return {((videoHeight * 16 + 9) / 18) * 2, videoHeight};
 }
 
+void LiveStreamControls::setLink(const psk::LinkConfig& link)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto& old = link_.config;
+    if (old.mode == link.mode && old.fec == link.fec && old.sampleSnrDb == link.sampleSnrDb
+        && old.echoGain == link.echoGain && old.sampleRate == link.sampleRate) return;
+    link_.config = link;
+    ++link_.revision;
+}
+
+LiveStreamControls::LinkRevision LiveStreamControls::link() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return link_;
+}
+
 bool StreamRequest::usesHttpLiveInput() const
 {
     if (!liveInput) return false;
@@ -1074,7 +1107,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
 
     const int width = streamCanvasSize(media.videoHeight).width();
     const qsizetype captureBytes = static_cast<qsizetype>(width) * media.videoHeight * 4;
-    const auto captureLimit = static_cast<std::uint64_t>(std::ceil(media.videoSeconds * media.videoFps));
+    const auto captureLimit = request.controls ? 0 : static_cast<std::uint64_t>(std::ceil(media.videoSeconds * media.videoFps));
     const auto captureDurationNs = static_cast<qint64>(media.videoSeconds * 1e9);
     const bool avCapture = request.capture && request.audio;
     const bool deviceClockCapture = avCapture && request.capture->usesDeviceClock();
@@ -1214,13 +1247,24 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     qint64 firstCaptureNs = 0, captureBaseMs = deviceClockCapture ? 0 : -1, nextAudioSample = 0;
     std::uint64_t delayCount = 0;
     bool eofQueued = false, decoderClosed = false, encoderFinished = false, captureClosed = false, captureSealed = false;
+    bool drainingDevices = false;
     const psk::PacketObservation observation{media.instrument.get(), streamSignalSource(request), request.audio};
+    auto activeRevision = std::numeric_limits<std::uint64_t>::max();
+    const auto mediaTime = [&](qint64 frames) { return frames * 1000000 / media.videoFps; };
 
     const auto addPacket = [&](const QByteArray& bytes, bool end, qint64 started) {
         const auto index = static_cast<std::uint32_t>(result.submittedPackets++);
+        const auto selected = request.controls ? request.controls->link() : LiveStreamControls::LinkRevision{media.link, 0};
+        if (request.controls && selected.revision != activeRevision) {
+            activeRevision = selected.revision;
+            const auto& link = selected.config;
+            result.linkChanges.append(QJsonObject{{"first_packet", static_cast<qint64>(index)},
+                {"link", static_cast<int>(link.mode)}, {"sample_rate_hz", link.sampleRate}, {"snr_db", link.sampleSnrDb},
+                {"echo_gain", link.echoGain}, {"fec", link.fec}});
+        }
         sendHash.addData(bytes);
         report.sourceBytes += bytes.size();
-        pending.push_back({QtConcurrent::run(&pool, [link = media.link, bytes, index, end, observation] {
+        pending.push_back({QtConcurrent::run(&pool, [link = selected.config, bytes, index, end, observation] {
             PacketResult packet;
             try {
                 const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.constData());
@@ -1229,7 +1273,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 packet.error = QString::fromUtf8(error.what());
             }
             return packet;
-        }), started, end});
+        }), started, end, selected.config.sampleRate});
     };
 
     const auto submitBytes = [&](qsizetype size, bool end, qint64 now) {
@@ -1269,10 +1313,19 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             nextIoSampleNs = now + 100000000;
         }
 
-        if (shouldStop && shouldStop() && stopNs == 0) {
+        const auto inputTime = deviceClockCapture && result.capture.mappedVideoPts.count > 0
+            ? result.capture.mappedVideoPts.lastUs + mediaTime(1)
+            : mediaTime(request.capture ? static_cast<qint64>(result.capturedFrames) : txLog.frames);
+        const auto endUs = request.controls ? request.controls->endUs.load() : 0;
+        const bool timeToStop = endUs > 0 && request.mediaStartUs + inputTime >= endUs;
+        const bool requestedStop = shouldStop && shouldStop();
+        if (stopNs == 0 && (requestedStop || timeToStop)) {
             stopNs = now;
-            result.stopped = true;
-            if (!request.capture) encoder.write("q\n", 2);
+            result.stopped = requestedStop;
+            result.durationReached = timeToStop;
+            if (request.controls && deviceClockCapture)
+                drainingDevices = request.capture->beginDeviceDrain(request.captureAudioRate);
+            else if (!request.capture) encoder.write("q\n", 2);
         }
         if (request.capture && !captureClosed) {
             result.capture = request.capture->stats();
@@ -1283,7 +1336,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             // Hardware A/V owns its capture clock. Seal it at the source after draining the device periods.
             const bool durationReached = captureLimit > 0 && (!request.audio ? result.capturedFrames >= captureLimit
                 : !deviceClockCapture && firstCaptureNs > 0 && now - firstCaptureNs >= captureDurationNs);
-            if (!captureSealed && (stopNs != 0 || durationReached || request.capture->sealed())) {
+            if (!captureSealed && ((stopNs != 0 && !drainingDevices) || durationReached || request.capture->sealed())) {
                 if (request.audio) {
                     request.capture->seal();
                     captureSealed = true;
@@ -1379,10 +1432,11 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 });
             }
             report.message = QStringLiteral("发送压缩缓冲达到 512 KiB，链路处理速度低于输入速率。");
-            if (report.samples > 0) {
-                const double airKbps = report.recoveredBytes * 8.0 * media.link.sampleRate / (1000.0 * report.samples);
+            if (result.airtimeSeconds > 0) {
+                const double airKbps = report.recoveredBytes * 8.0 / (1000.0 * result.airtimeSeconds);
                 report.message += QStringLiteral(" 编码目标 %1 kbit/s，已送达分组的空口净速率 %2 kbit/s，复基带 %3 MS/s。")
-                    .arg(request.bitrateKbps).arg(airKbps, 0, 'f', 0).arg(media.link.sampleRate / 1e6);
+                    .arg(request.bitrateKbps).arg(airKbps, 0, 'f', 0)
+                    .arg((request.controls ? request.controls->link().config.sampleRate : media.link.sampleRate) / 1e6);
             }
             break;
         }
@@ -1437,7 +1491,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                     report.message = delivered->error;
                     break;
                 }
-                const auto onAir = static_cast<qint64>(delivered->frame.samples * 1e9 / media.link.sampleRate);
+                const auto onAir = static_cast<qint64>(delivered->frame.samples * 1e9 / waiting.sampleRate);
                 readyNs = std::max(nextAirNs, waiting.startedNs) + onAir;
                 nextAirNs = readyNs;
             }
@@ -1448,6 +1502,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             report.errors += frame.bitErrors;
             report.corrections += frame.correctedWords;
             report.samples += frame.samples;
+            result.airtimeSeconds += frame.samples / waiting.sampleRate;
             report.linkMs += frame.milliseconds;
             report.gpuBytes = std::max(report.gpuBytes, frame.gpuBytes);
             for (std::size_t i = 0; i < frame.tones.size(); ++i) report.tones[i] += frame.tones[i];
@@ -1585,6 +1640,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             }
         }
         report.encodedFrames = txLog.frames;
+        result.mediaDurationUs = deviceClockCapture && result.decodedVideoPts.count > 0
+            ? result.decodedVideoPts.lastUs + mediaTime(1) : mediaTime(report.encodedFrames);
         if (preview && now >= nextPreviewNs) {
             nextPreviewNs = now + 33000000;
             result.wallMs = ms(now);
@@ -1626,7 +1683,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     }
     else if (report.decodedFrames) result.previewDecoder = {{"decoder", "FFmpeg / NVIDIA NVDEC"},
         {"preview_width", previewWidth}, {"preview_height", previewHeight}, {"preview_format", "BGRA"},
-        {"scale", deviceClockCapture ? "NVDEC mapped-output resize" : "FFmpeg scale_cuda"},
+        {"scale", deviceClockCapture || request.controls ? "NVDEC mapped-output resize" : "FFmpeg scale_cuda"},
         {"host_transfer", "480x270 NV12 hwdownload, CPU BGRA conversion and QImage copy"}};
     if (result.audio.decodedBlocks > 0) result.audio.decodedSha256 = pcmHash.result().toHex();
     report.decodeMs = result.lastFrameMs;
@@ -1738,11 +1795,11 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     return result;
 }
 
-bool writeStreamReport(const QString& filename, const StreamRequest& request, const StreamResult& result)
+QJsonObject streamReport(const StreamRequest& request, const StreamResult& result)
 {
     const auto& media = request.media;
     const auto& stats = result.media;
-    const double air = media.link.sampleRate > 0 ? stats.samples / media.link.sampleRate : 0;
+    const double air = result.airtimeSeconds;
     const auto frameCount = [](std::uint64_t value) { return static_cast<qint64>(value); };
     QJsonObject json{
         {"version", QCoreApplication::applicationVersion()},
@@ -1820,6 +1877,13 @@ bool writeStreamReport(const QString& filename, const StreamRequest& request, co
         {"echo_samples", media.link.echoSamples}, {"fade_depth", media.link.fadeDepth},
         {"backend", media.link.backend == psk::Backend::cuda ? "CUDA" : "CPU"}
     };
+    if (request.controls) {
+        json.insert(QStringLiteral("session_start_us"), request.mediaStartUs);
+        json.insert(QStringLiteral("media_duration_us"), result.mediaDurationUs);
+        json.insert(QStringLiteral("duration_reached"), result.durationReached);
+        json.insert(QStringLiteral("duration_limit_us"), request.controls->endUs.load());
+        json.insert(QStringLiteral("link_changes"), result.linkChanges);
+    }
     if (!result.bilibiliRoomId.isEmpty()) json.insert(QStringLiteral("bilibili_room_id"), result.bilibiliRoomId);
     if (!result.bilibiliStreamFormat.isEmpty()) json.insert(QStringLiteral("bilibili_stream_format"), result.bilibiliStreamFormat);
     if (!result.compressedQueueOverflowHistory.isEmpty()) {
@@ -1899,7 +1963,12 @@ bool writeStreamReport(const QString& filename, const StreamRequest& request, co
             {"sync_absolute_max_ms", audio.syncMaxMs}, {"first_at_sink_ms", audio.firstAtSinkMs},
         });
     }
+    return json;
+}
+
+bool writeStreamReport(const QString& filename, const StreamRequest& request, const StreamResult& result)
+{
     QSaveFile file(filename);
-    const auto data = QJsonDocument(json).toJson();
+    const auto data = QJsonDocument(streamReport(request, result)).toJson();
     return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
 }

@@ -5,12 +5,14 @@
 
 #include <QElapsedTimer>
 #include <QFutureWatcher>
+#include <QPoint>
 #include <QPointer>
 #include <QWidget>
 
 #include <atomic>
 #include <deque>
 #include <limits>
+#include <optional>
 #include <vector>
 
 class CameraCapture;
@@ -143,11 +145,33 @@ public:
     ~LivePage() override;
     bool running() const;
     psk::SignalSource signalSource() const;
+    QJsonObject runReport() const;
     void requestStop();
     void closePreviews();
 
 private:
+    struct PipelineSettings {
+        QPoint preset;
+        VideoCodec codec = VideoCodec::hevc;
+        QByteArray microphone;
+        int bitrateKbps = 0;
+        int previewMode = 0;
+        bool audio = false;
+        bool hardwareInput = false;
+        bool operator==(const PipelineSettings& other) const;
+    };
+
     void start();
+    bool startSegment(const PipelineSettings& settings, QString& error);
+    void queueSettingsChange();
+    void applySettings();
+    void updateLink();
+    void updateDuration();
+    void restoreSettings(const PipelineSettings& settings);
+    void endSession(const QString& error = {});
+    PipelineSettings pipelineSettings() const;
+    psk::LinkConfig linkSettings(psk::LinkConfig base) const;
+    QString segmentOutput() const;
     void poll();
     void finish(StreamResult result);
     void startQuality();
@@ -157,7 +181,7 @@ private:
 #ifdef PSKLAB_QT_MULTIMEDIA
     void openComparison();
     void updateComparisonButton();
-    QString comparisonRecovery(const QString& original) const;
+    QString comparisonRecovery(const QString& original, qint64& offsetMs) const;
     void refreshCameras();
     void refreshMicrophones();
     QPointer<VideoCompare> comparison_;
@@ -174,6 +198,16 @@ private:
     StreamRequest request_;
     StreamResult result_;
     VideoQuality quality_;
+    std::shared_ptr<LiveStreamControls> controls_;
+    QString baseOutput_;
+    qint64 nextMediaUs_ = 0;
+    QJsonArray segments_;
+    PipelineSettings activeSettings_;
+    std::optional<PipelineSettings> previousSettings_;
+    bool pendingRollover_ = false;
+    bool restoringSettings_ = false;
+    bool segmentHasVideo_ = false;
+    std::vector<QWidget*> sourceControls_;
     std::shared_ptr<PlaybackBuffer> playback_;
     std::unique_ptr<AvPlayback> avPlayback_;
     QFutureWatcher<StreamResult> watcher_;
@@ -182,6 +216,7 @@ private:
     std::atomic_bool stopQuality_{false};
     QElapsedTimer uiRefresh_;
     QTimer* playbackTimer_ = nullptr;
+    QTimer* applyTimer_ = nullptr;
     QComboBox* source_ = nullptr;
     QComboBox* preset_ = nullptr;
     QComboBox* codec_ = nullptr;

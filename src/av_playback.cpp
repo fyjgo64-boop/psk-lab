@@ -61,11 +61,12 @@ AvPlayback::AvPlayback(const StreamRequest& request)
 
 AvPlayback::~AvPlayback() = default;
 
-bool AvPlayback::start(qint64 originMs)
+bool AvPlayback::prepareOutput()
 {
-    originMs_ = originMs;
+    if (failed()) return false;
     if (!headless_) {
 #ifdef PSKLAB_QT_MULTIMEDIA
+        if (device_) return true;
         QAudioFormat format;
         format.setSampleRate(playbackSampleRate);
         format.setChannelCount(playbackChannels);
@@ -97,6 +98,13 @@ bool AvPlayback::start(qint64 originMs)
         return false;
 #endif
     }
+    return true;
+}
+
+bool AvPlayback::start(qint64 originMs)
+{
+    originMs_ = originMs;
+    if (!prepareOutput()) return false;
     headlessAnchorUs_ = startUs_ = elapsedUs();
     return true;
 }

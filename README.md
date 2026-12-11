@@ -12,6 +12,8 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 | 文件传输 | 选源文件和接收路径，选择单载波 PSK、固定 OFDM 或自适应 OFDM。通过校验的 PDF 可在 Windows 接收端直接预览和翻页。接收视频可在暂停或播放时拖动进度条。摄像头可录制成发送片段。HEVC 或 AV1 模式使用 PATH 中的 FFmpeg 进行 NVENC 编码和 NVDEC 验证。 |
 | 连续音视频 | 选本机视频、实时流 URL 或摄像头，指定档位、码率和链路。粘贴 B 站直播间链接或 `b23.tv` 短链会自动切到实时流。文件输入时长选「完整视频」会读到文件结尾。「原片与接收片」可从同一时间轴回放对照，也可单独测量 PSNR 与 SSIM。勾选「传输并播放音轨（Opus）」启用双轨收发，摄像头模式需选择麦克风。 |
 
+连续收发期间，链路、复基带采样率、SNR、回波和 Hamming 纠错从后续通信帧生效。输入时长按本次收发累计的媒体时间计算。调整编码、码率、分辨率、音轨、源解码或接收预览时，程序保存当前 MKV 并自动接续新片段。视频文件从原片时间轴续传，直播会自动重新接入。导出的测量记录包含各片段的源时间和通信参数变化位置。
+
 ### 全局信号分析
 
 点击顶部 **信号分析** 或按 **Ctrl+I** 切换仪器。在连续音视频页可启动收发后再打开仪器，自动跟随当前收发，随时切换视图、节点或关闭采样。对短文件提前打开面板可捕获首个通信帧。已完成的通带仿真可查看最近一次运行结果，开启前导同步的运行归入「专业接收机」。
@@ -58,9 +60,12 @@ ctest --test-dir build/release --output-on-failure
 .\scripts\verify-lab.ps1 -Files -Video -Offscreen -OutputDir .local/verify-short
 .\scripts\verify-lab.ps1 -Sustained -Offscreen -OutputDir .local/verify-sustained
 .\scripts\verify-lab.ps1 -Camera -CameraName 'Integrated Camera' -OutputDir .local/verify-camera
+.\scripts\verify-lab.ps1 -CameraPresets -CameraName 'Integrated Camera' -OutputDir .local/verify-camera-presets
 ```
 
 验证脚本使用 PowerShell 7。`-Sustained` 运行 720p60 五分钟和 4K120 两分钟，并逐项校验 MKV 的编码、尺寸、包数与落盘 SHA-256。`-Offscreen` 使用 Qt 离屏绘制，结果 JSON 的 `qt_platform` 标明环境。原生预览应在可见的 Windows 桌面运行。`-Camera` 先导出 Qt 能见到的设备与格式，再测指定设备。实测数据、验收条件与未通过项见 [节点验收与实验记录](docs/实验报告.md)。理论、波形和思考题见 [课程设计报告](docs/PSK_Lab_课程设计报告.docx)。
+
+`-CameraPresets` 对指定设备顺序测试五个档位，每档默认 310 秒。使用固定 QPSK-OFDM 和 GPU 接收预览，记录实际采集尺寸、接收文件尺寸、预览尺寸、帧数及链路完整性。验收后保留测量报告与 FFprobe 结果，清理该轮生成的接收视频。可用 `-CameraName` 指定 USB 摄像头在 Qt 枚举中的设备名。
 
 1.2.1 为高于 60 fps 的纯视频文件采用 1 倍输入节拍和较小的 NVENC 码率缓冲，并通过有界的 Windows 编码器输出管道应对短时通信积压。压缩发送队列的保护阈值为 512 KiB。JSON 中 `compressed_queue_peak_bytes` 记录该队列峰值，`compressed_in_flight_peak_bytes` 还包含已提交给通信线程的帧。 [4K120 回归记录](docs/实验报告.md#121-纯视频-4k120-回归)
 
@@ -91,6 +96,8 @@ $appDir = 'build/av-stability'
 脚本需要 PowerShell 7、Python 3.11+、FFmpeg 和 FFprobe。可用 `-Python` 指定解释器。合成源同时产生闪光和音脉冲。脚本用 FFprobe 核对双轨和包数，独立解码接收 MKV 的音轨并与实际交给接收端播放时钟的 PCM 比较。输出含每帧时序 CSV、收发 JSON、独立核验 JSON 和汇总 CSV。`-LiveFixture` 使用本机 UDP 回环发送带 SMPTE 302M PCM 音轨的 MPEG-TS，独立核对恢复流的首尾时间戳和完整帧数。默认测 8 秒，用 `-LiveSeconds 4` 可复查短段边界。
 
 `-HttpBurst` 通过本机 HTTP-FLV 一次推送开头 4 秒，随后按实时节拍发送。它在 Windows 桌面以 4K120 档运行 GPU 接收预览，核对帧序、丢帧、PCM 连续性和音画同步。
+
+可用 `PSKLab.exe --live-controls-ui <D盘输出目录> <带音轨的源视频>` 核对运行中的参数切换。该用例在 Windows 桌面切换三段视频，并记录帧级链路参数、文件时间位置和实际接收设置。
 
 `-PairedShort` 默认交替开关顺序，使用同一 360p30 合成文件做三轮对照。`-Sustained -Instrument` 默认验证 720p60 五分钟及 4K120 两分钟的双轨文件。文件工况要求帧数、PCM 采样帧数精确达到目标时长，零通信错帧、零预览丢帧、零欠载和零补静音，MKV 与 PCM 的 SHA-256 一致。通信和软件音画偏差的 P95 上限分别为 250 ms 和 80 ms。使用 `-SourceFile` 可给短配对或指定单档的长测复用同一测试源，汇总记录输入的 SHA-256。 [复现与实测](docs/实验报告.md#131-双轨连续性复验)
 

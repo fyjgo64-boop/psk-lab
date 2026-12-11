@@ -29,6 +29,8 @@ public:
     explicit AvPlayback(const StreamRequest& request);
     ~AvPlayback();
 
+    bool prepareOutput();
+    QString error() const { return error_; }
     bool poll(PlaybackBuffer& buffer, StreamDisplay& display, bool endOfStream);
     bool failed() const { return !error_.isEmpty(); }
     void record(StreamAudioResult& result) const;

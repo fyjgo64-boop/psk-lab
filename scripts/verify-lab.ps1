@@ -7,6 +7,7 @@ param(
     [switch]$Sustained,
     [switch]$CaptureFixture,
     [switch]$Camera,
+    [switch]$CameraPresets,
     [switch]$Offscreen,
     [string]$CameraName = 'default',
     [ValidateRange(3, 3600)]
@@ -22,6 +23,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CameraPresets -and -not $PSBoundParameters.ContainsKey('CameraSeconds')) { $CameraSeconds = 310 }
 $sourceRoot = Split-Path -Path $PSScriptRoot -Parent
 $labBin = [IO.Path]::GetFullPath([IO.Path]::Combine($sourceRoot, $BuildDir))
 $labOutput = [IO.Path]::GetFullPath([IO.Path]::Combine($sourceRoot, $OutputDir))
@@ -45,7 +47,7 @@ foreach ($labMode in 'sweep', 'filters', 'nyquist', 'sync', 'compare', 'benchmar
         else { throw "The $labMode measurement failed." }
     }
 }
-if (-not ($Video -or $Files -or $Sustained -or $CaptureFixture -or $Camera)) { return }
+if (-not ($Video -or $Files -or $Sustained -or $CaptureFixture -or $Camera -or $CameraPresets)) { return }
 
 function Invoke-LabApp([string[]]$Arguments, [string]$LogName, [int]$TimeoutSeconds = 45) {
     $processInfo = [Diagnostics.ProcessStartInfo]::new()
@@ -100,6 +102,15 @@ function Invoke-StreamCase([string]$Name, [string]$Source, [hashtable]$Profile, 
     $hashOk = $false
     $videoOk = $false
     $mkvPackets = 0
+    $isCamera = $Options -contains 'camera'
+    $height = $Profile.height
+    $width = $Profile.width
+    $fps = $Profile.fps
+    if ($isCamera) {
+        $height = $metrics.requested_height
+        $width = [Math]::Floor(($height * 16 + 9) / 18) * 2
+        $fps = $metrics.requested_fps
+    }
     if ($metrics.written -and (Test-Path -LiteralPath $target -PathType Leaf)) {
         $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
         $hashOk = $hash -eq $metrics.tx_sha256 -and $hash -eq $metrics.rx_sha256 -and $hash -eq $metrics.sha256
@@ -107,16 +118,23 @@ function Invoke-StreamCase([string]$Name, [string]$Source, [hashtable]$Profile, 
             -show_entries stream=codec_name,width,height,r_frame_rate,nb_read_packets -of json $target | ConvertFrom-Json
         $track = $probe.streams | Select-Object -First 1
         $videoOk = $LASTEXITCODE -eq 0 -and $track -and $track.codec_name -eq $Profile.codec `
-            -and $track.width -eq $Profile.width -and $track.height -eq $Profile.height `
-            -and $track.r_frame_rate -eq "$($Profile.fps)/1"
+            -and $track.width -eq $width -and $track.height -eq $height -and $track.r_frame_rate -eq "$fps/1"
+        if ($isCamera) {
+            $probe | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$target.ffprobe.json" -Encoding utf8
+        }
         if ($track.nb_read_packets -match '^\d+$') { $mkvPackets = [int]$track.nb_read_packets }
         $videoOk = $videoOk -and $mkvPackets -eq $metrics.decoded_frames
     }
-    $expectedFrames = $Profile.fps * $Seconds
-    $minimumFrames = if ($Options -contains 'camera' -or $Options -contains 'test-capture') {
+    $expectedFrames = $fps * $Seconds
+    $minimumFrames = if ($isCamera -or $Options -contains 'test-capture') {
         [Math]::Ceiling(0.97 * $expectedFrames)
     } else { $expectedFrames }
     $complete = $metrics.encoded_frames -ge $minimumFrames -and $metrics.encoded_frames -le $expectedFrames
+    if ($isCamera -and $Options -contains 'preview-native') {
+        $complete = $complete -and $metrics.capture_input_width -gt 0 -and $metrics.capture_input_height -gt 0 `
+            -and $metrics.decoded_preview_width -eq $width -and $metrics.decoded_preview_height -eq $height
+        if ($Seconds -ge 310) { $complete = $complete -and $metrics.wall_ms -ge 300000 }
+    }
     $pass = $exitCode -eq 0 -and $hashOk -and $videoOk -and $complete -and $metrics.playback_kept_up `
         -and $metrics.submitted_packet_frames -eq $metrics.packet_frames -and $metrics.packet_errors -eq 0
     $verdict = if ($pass) { 'pass' } elseif ($metrics.capture_error) { 'camera-error' } else { 'fail' }
@@ -126,6 +144,8 @@ function Invoke-StreamCase([string]$Name, [string]$Source, [hashtable]$Profile, 
         Encoded = $metrics.encoded_frames; Decoded = $metrics.decoded_frames; Painted = $metrics.presented_frames
         MkvPackets = $mkvPackets; PaintedFps = $metrics.presentation_fps; Unpainted = $metrics.unpresented_frames
         CaptureFps = $metrics.capture_input_fps; CaptureOverwritten = $metrics.capture_overwritten_frames
+        CaptureSize = "$($metrics.capture_input_width)x$($metrics.capture_input_height)"; EncodeProfile = "${width}x${height}@${fps}"
+        PreviewSize = "$($metrics.decoded_preview_width)x$($metrics.decoded_preview_height)"
         PacketFrames = $metrics.packet_frames; RejectedPackets = $metrics.packet_errors; WireErrors = $metrics.wire_errors
         AirMbps = $metrics.effective_air_bps / 1e6; WallMbps = $metrics.effective_wall_bps / 1e6
         FirstPaintMs = $metrics.first_presented_ms; PacketP95Ms = $metrics.packet_p95_ms
@@ -228,10 +248,25 @@ if ($Video -or $CaptureFixture) {
     Record-StreamResult (Invoke-StreamCase 'synthetic-capture' 'synthetic' $labVideoCases[0] 12 @('test-capture', 'fixed'))
 }
 
-if ($Camera) {
+if ($Camera -or $CameraPresets) {
     $inventoryExit = Invoke-LabApp @('--list-cameras', (Join-Path $labOutput 'cameras.json')) 'cameras'
     if ($inventoryExit) { throw 'Qt camera enumeration failed.' }
-    Record-StreamResult (Invoke-StreamCase 'camera' $CameraName $labVideoCases[0] $CameraSeconds @('camera', 'fixed'))
+    if ($CameraPresets) {
+        foreach ($profile in $labVideoCases) {
+            $cameraProfile = $profile.Clone()
+            $cameraProfile.codec = 'hevc'
+            $name = "camera-$($profile.key)"
+            $captureFile = Join-Path $labOutput "$name.mkv"
+            if (Test-Path -LiteralPath $captureFile) { throw 'Use a fresh OutputDir for camera preset verification.' }
+            try {
+                Record-StreamResult (Invoke-StreamCase $name $CameraName $cameraProfile $CameraSeconds @('camera','fixed','preview-native','psk=4'))
+            } finally {
+                if (Test-Path -LiteralPath $captureFile) { Remove-Item -LiteralPath $captureFile }
+            }
+        }
+    } else {
+        Record-StreamResult (Invoke-StreamCase 'camera' $CameraName $labVideoCases[0] $CameraSeconds @('camera', 'fixed'))
+    }
 }
 
 if ($Sustained) {

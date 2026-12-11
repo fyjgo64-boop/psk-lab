@@ -186,7 +186,7 @@ CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request
         limitCameraEncoding(request.media, request.cameraFormatSize, request.cameraFormatMaxFps);
     }
     capture_ = std::make_shared<CaptureFrames>(request.media.videoFps, request.audio,
-        std::llround(request.media.videoSeconds * 1000000));
+        request.controls ? 0 : std::llround(request.media.videoSeconds * 1000000));
     request.capture = capture_;
     if (request.audio) {
         if (microphone.isNull()) {

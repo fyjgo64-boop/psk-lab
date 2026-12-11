@@ -13,13 +13,16 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QUrl>
 #include <QWheelEvent>
 
 #ifdef PSKLAB_QT_MULTIMEDIA
@@ -75,6 +78,119 @@ bool checkComparisonEnd(VideoCompare& comparison)
 #endif
 
 } // namespace
+
+int checkLiveControls(Window& window, const QString& directory, const QString& video)
+{
+    const QDir output(directory);
+    const QUrl url(video);
+    const bool loopback = url.scheme() == QStringLiteral("http") && url.host() == QStringLiteral("127.0.0.1");
+    if ((!loopback && !QFileInfo(video).isFile()) || directory.isEmpty() || !QDir().mkpath(directory)
+        || !waitFor([&] { return window.hasRun(); })) return 2;
+    window.selectPage(3);
+    auto* page = static_cast<LivePage*>(control<QWidget>(window, "livePage"));
+    auto* input = control<QLineEdit>(*page, "liveInput");
+    auto* destination = control<QLineEdit>(*page, "liveOutput");
+    auto* start = control<QPushButton>(*page, "liveStart");
+    auto* preset = control<QComboBox>(*page, "livePreset");
+    auto* codec = control<QComboBox>(*page, "liveCodec");
+    auto* sampleRate = control<QComboBox>(*page, "liveSampleRate");
+    auto* link = control<QComboBox>(*page, "liveLink");
+    auto* bitrate = control<QSpinBox>(*page, "liveBitrate");
+    auto* seconds = control<QSpinBox>(*page, "liveSeconds");
+    auto* snr = control<QDoubleSpinBox>(*page, "liveSnr");
+    auto* echo = control<QDoubleSpinBox>(*page, "liveEcho");
+    auto* fec = control<QCheckBox>(*page, "liveFec");
+    auto* hardware = control<QCheckBox>(*page, "liveHardwareInput");
+    auto* audio = control<QCheckBox>(*page, "liveAudio");
+    auto* preview = control<QComboBox>(*page, "livePreviewMode");
+    auto* display = static_cast<StreamDisplay*>(control<QWidget>(*page, "liveReceivedDisplay"));
+    const auto target = output.absoluteFilePath(QStringLiteral("controls.mkv"));
+    if (QFileInfo::exists(target)) return 2;
+    if (loopback) {
+        auto* source = control<QComboBox>(*page, "liveSource");
+        source->setCurrentIndex(source->findData(QStringLiteral("live-url")));
+        input->setText(video);
+    } else {
+        input->setText(QFileInfo(video).absoluteFilePath());
+    }
+    destination->setText(target);
+    preset->setCurrentIndex(0);
+    seconds->setValue(6);
+    preview->setCurrentIndex(2);
+    const auto report = [&] {
+        QSaveFile file(output.filePath(QStringLiteral("live-controls.json")));
+        const auto data = QJsonDocument(page->runReport()).toJson();
+        return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+    };
+    const auto fail = [&](int code) {
+        std::fprintf(stderr, "Live controls failed at stage %d. %s\n", code,
+            qPrintable(control<QLabel>(*page, "liveState")->text()));
+        if (page->running()) page->requestStop();
+        waitFor([&] { return !page->running(); }, 22000);
+        report();
+        return code;
+    };
+    start->click();
+    if (!waitFor([&] { return display->presentedFrames() >= 30; }) || !page->running()) return fail(3);
+    for (auto* widget : std::initializer_list<QWidget*>{preset, codec, sampleRate, link, bitrate, seconds, snr, echo, fec, hardware, audio, preview}) {
+        if (!widget->isEnabled()) return fail(4);
+    }
+    link->setCurrentIndex(1);
+    sampleRate->setCurrentIndex(sampleRate->findData(8));
+    snr->setValue(34);
+    echo->setValue(0.05);
+    fec->setChecked(false);
+    seconds->setValue(0);
+    if (!waitFor([&] { return display->presentedFrames() >= 85; }) || destination->text() != target) return fail(5);
+
+    preset->setCurrentIndex(1);
+    codec->setCurrentIndex(1);
+    bitrate->setValue(1500);
+    hardware->setChecked(true);
+    audio->setChecked(true);
+    preview->setCurrentIndex(1);
+    const auto second = output.absoluteFilePath(QStringLiteral("controls-002.mkv"));
+    if (!waitFor([&] { return destination->text() == second && display->previewFrameSize() == QSize(1280, 720)
+        && display->presentedFrames() >= 125; }, 20000)) return fail(6);
+
+    audio->setChecked(false);
+    preview->setCurrentIndex(2);
+    const auto third = output.absoluteFilePath(QStringLiteral("controls-003.mkv"));
+    if (!waitFor([&] { return destination->text() == third && display->previewFrameSize() == QSize(480, 270); }, 20000)) return fail(7);
+    const auto completed = page->runReport().value("segments").toArray();
+    if (completed.size() != 2) return fail(7);
+    const auto previous = completed.last().toObject();
+    const auto elapsedUs = previous.value("session_start_us").toInteger() + previous.value("media_duration_us").toInteger();
+    const int targetSeconds = static_cast<int>(elapsedUs / 1000000) + 5;
+    seconds->setValue(targetSeconds);
+    if (!waitFor([&] { return !page->running(); }, 15000) || !report()) return fail(8);
+
+    const auto segments = page->runReport().value("segments").toArray();
+    if (segments.size() != 3) return fail(9);
+    qint64 position = 0;
+    for (const auto& entry : segments) {
+        const auto segment = entry.toObject();
+        if (!segment.value("written").toBool() || !segment.value("recovered").toBool()
+            || segment.value("session_start_us").toInteger() != position
+            || segment.value("tx_sha256") != segment.value("rx_sha256")) return fail(9);
+        position += segment.value("media_duration_us").toInteger();
+    }
+    const auto firstPart = segments.at(0).toObject();
+    const auto revisions = firstPart.value("link_changes").toArray();
+    const auto updated = revisions.isEmpty() ? QJsonObject{} : revisions.last().toObject();
+    const auto secondPart = segments.at(1).toObject();
+    const auto thirdPart = segments.at(2).toObject();
+    if (updated.value("first_packet").toInteger() <= 0 || updated.value("link").toInt() != 1
+        || updated.value("sample_rate_hz").toDouble() != 8000000 || updated.value("snr_db").toDouble() != 34
+        || updated.value("echo_gain").toDouble() != 0.05 || updated.value("fec").toBool(true)
+        || secondPart.value("codec").toString() != QStringLiteral("AV1") || secondPart.value("requested_video_kbps").toInt() != 1500
+        || !secondPart.value("hardware_input").toBool() || secondPart.value("preview_mode").toString() != QStringLiteral("native")
+        || secondPart.value("audio").toObject().value("decoded_sample_frames").toInteger() <= 0
+        || thirdPart.contains("audio") || thirdPart.value("preview_mode").toString() != QStringLiteral("economy")
+        || !thirdPart.value("duration_reached").toBool() || position < targetSeconds * 1000000LL
+        || position > targetSeconds * 1000000LL + 1000000) return fail(10);
+    return 0;
+}
 
 int checkSignalPanel(Window& window, const QString& directory)
 {

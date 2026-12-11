@@ -11,5 +11,5 @@ struct VideoQuality {
 };
 
 VideoQuality measureQuality(const QString& source, const QString& received, const QString& workingDirectory,
-                            const TransferCancelled& cancelled = {});
+                            const TransferCancelled& cancelled = {}, qint64 sourceOffsetUs = 0);
 bool writeQualityReport(const QString& path, const VideoQuality& quality);

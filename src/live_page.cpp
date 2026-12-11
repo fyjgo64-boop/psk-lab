@@ -16,11 +16,14 @@
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHeaderView>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScopedValueRollback>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTextStream>
@@ -35,6 +38,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 #ifdef Q_OS_WIN
@@ -390,6 +394,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     : QWidget(parent), root_(std::move(outputRoot)), configuration_(std::move(configuration)), status_(std::move(status)),
       instrument_(std::move(instrument))
 {
+    setObjectName(QStringLiteral("livePage"));
     auto* column = new QVBoxLayout(this);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(9);
@@ -418,6 +423,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     auto* pathRows = new QFormLayout;
     auto* inputRow = new QHBoxLayout;
     source_ = new QComboBox;
+    source_->setObjectName(QStringLiteral("liveSource"));
     source_->addItem(QStringLiteral("视频文件"));
 #ifdef PSKLAB_QT_MULTIMEDIA
     source_->addItem(QStringLiteral("实时摄像头"));
@@ -446,9 +452,14 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     auto* save = liveButton(QStringLiteral("接收路径"));
     outputRow->addWidget(save);
     pathRows->addRow(QStringLiteral("接收端"), outputRow);
+    sourceControls_ = {source_, input_, output_, browse, save};
+#ifdef PSKLAB_QT_MULTIMEDIA
+    sourceControls_.push_back(cameraDevice_);
+#endif
     form->addLayout(pathRows);
     auto* audioRow = new QHBoxLayout;
     audio_ = new QCheckBox(QStringLiteral("传输并播放音轨（Opus）"));
+    audio_->setObjectName(QStringLiteral("liveAudio"));
     audioRow->addWidget(audio_);
 #ifdef PSKLAB_QT_MULTIMEDIA
     microphoneDevice_ = new QComboBox;
@@ -471,35 +482,47 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     preset_->addItem(QStringLiteral("4K120"), QPoint(2160, 120));
     preset_->setCurrentIndex(1);
     codec_ = new QComboBox;
+    codec_->setObjectName(QStringLiteral("liveCodec"));
     codec_->addItems({QStringLiteral("HEVC / NVENC"), QStringLiteral("AV1 / NVENC")});
     link_ = new QComboBox;
     link_->setObjectName(QStringLiteral("liveLink"));
     link_->addItems({QStringLiteral("单载波 PSK"), QStringLiteral("固定 PSK-OFDM"), QStringLiteral("自适应 PSK/QAM-OFDM")});
     link_->setCurrentIndex(2);
     sampleRate_ = new QComboBox;
+    sampleRate_->setObjectName(QStringLiteral("liveSampleRate"));
     for (auto rate : {2, 4, 8, 16, 24, 32}) sampleRate_->addItem(QStringLiteral("%1 MS/s").arg(rate), rate);
     sampleRate_->setCurrentIndex(2);
     bitrate_ = new QSpinBox;
+    bitrate_->setObjectName(QStringLiteral("liveBitrate"));
     bitrate_->setRange(100, 30000);
     bitrate_->setValue(1800);
     bitrate_->setSingleStep(100);
     bitrate_->setSuffix(QStringLiteral(" kbit/s"));
+    bitrate_->setKeyboardTracking(false);
     seconds_ = new QSpinBox;
     seconds_->setObjectName(QStringLiteral("liveSeconds"));
     seconds_->setRange(0, 1800);
     seconds_->setSpecialValueText(QStringLiteral("完整视频"));
     seconds_->setSuffix(QStringLiteral(" s"));
+    seconds_->setKeyboardTracking(false);
+    seconds_->setToolTip(QStringLiteral("运行中修改按本次实验已处理的媒体时长计时。"));
     snr_ = new QDoubleSpinBox;
+    snr_->setObjectName(QStringLiteral("liveSnr"));
     snr_->setRange(-10, 60);
     snr_->setValue(37);
     snr_->setSuffix(QStringLiteral(" dB"));
+    snr_->setKeyboardTracking(false);
     echo_ = new QDoubleSpinBox;
+    echo_->setObjectName(QStringLiteral("liveEcho"));
     echo_->setRange(0, 0.95);
     echo_->setSingleStep(0.05);
+    echo_->setKeyboardTracking(false);
     fec_ = new QCheckBox(QStringLiteral("Hamming 纠错"));
+    fec_->setObjectName(QStringLiteral("liveFec"));
     fec_->setChecked(true);
     hwInput_ = new QCheckBox(QStringLiteral("源视频 GPU 解码"));
     hwInput_->setObjectName(QStringLiteral("liveHardwareInput"));
+    hwInput_->setToolTip(QStringLiteral("适用于视频文件和实时流 URL。摄像头直接采集画面。"));
     const QStringList names{QStringLiteral("分辨率 / 帧率"), QStringLiteral("硬件编码"), QStringLiteral("通信链路"),
         QStringLiteral("复基带采样率"), QStringLiteral("视频码率"), QStringLiteral("输入时长"),
         QStringLiteral("采样 SNR"), QStringLiteral("回波增益")};
@@ -558,6 +581,10 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     column->addLayout(result, 1);
     playbackTimer_ = new QTimer(this);
     playbackTimer_->setTimerType(Qt::PreciseTimer);
+    applyTimer_ = new QTimer(this);
+    applyTimer_->setSingleShot(true);
+    applyTimer_->setInterval(250);
+    connect(applyTimer_, &QTimer::timeout, this, &LivePage::applySettings);
     showStats({});
 
     connect(browse, &QPushButton::clicked, this, [this] {
@@ -598,9 +625,27 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     connect(preset_, &QComboBox::currentIndexChanged, this, [this](int index) {
         constexpr std::array<int, 5> bitrates{900, 1800, 3500, 6500, 8000};
         constexpr std::array<int, 5> rateIndices{1, 2, 2, 3, 4};
+        if (restoringSettings_ || index < 0 || index >= static_cast<int>(bitrates.size())) return;
+        const QSignalBlocker blockBitrate(bitrate_);
+        const QSignalBlocker blockRate(sampleRate_);
         bitrate_->setValue(bitrates[static_cast<std::size_t>(index)]);
         sampleRate_->setCurrentIndex(rateIndices[static_cast<std::size_t>(index)]);
+        queueSettingsChange();
     });
+    connect(codec_, &QComboBox::currentIndexChanged, this, &LivePage::queueSettingsChange);
+    connect(previewMode_, &QComboBox::currentIndexChanged, this, &LivePage::queueSettingsChange);
+    connect(bitrate_, &QSpinBox::valueChanged, this, &LivePage::queueSettingsChange);
+    connect(hwInput_, &QCheckBox::toggled, this, &LivePage::queueSettingsChange);
+    connect(audio_, &QCheckBox::toggled, this, &LivePage::queueSettingsChange);
+#ifdef PSKLAB_QT_MULTIMEDIA
+    connect(microphoneDevice_, &QComboBox::currentIndexChanged, this, &LivePage::queueSettingsChange);
+#endif
+    connect(seconds_, &QSpinBox::valueChanged, this, &LivePage::updateDuration);
+    connect(link_, &QComboBox::currentIndexChanged, this, &LivePage::updateLink);
+    connect(sampleRate_, &QComboBox::currentIndexChanged, this, &LivePage::updateLink);
+    connect(snr_, &QDoubleSpinBox::valueChanged, this, &LivePage::updateLink);
+    connect(echo_, &QDoubleSpinBox::valueChanged, this, &LivePage::updateLink);
+    connect(fec_, &QCheckBox::toggled, this, &LivePage::updateLink);
     connect(start_, &QPushButton::clicked, this, &LivePage::start);
     connect(stopButton_, &QPushButton::clicked, this, &LivePage::requestStop);
     connect(playbackTimer_, &QTimer::timeout, this, &LivePage::poll);
@@ -624,11 +669,16 @@ void LivePage::updateComparisonButton()
     comparisonButton_->setEnabled(source_->currentIndex() == 0 && QFileInfo(input_->text().trimmed()).isFile());
 }
 
-QString LivePage::comparisonRecovery(const QString& original) const
+QString LivePage::comparisonRecovery(const QString& original, qint64& offsetMs) const
 {
-    if (result_.media.written && !request_.capture && !request_.liveInput
-        && QFileInfo(original) == QFileInfo(request_.media.input))
-        return QFileInfo(request_.media.output).absoluteFilePath();
+    for (auto i = segments_.size(); i > 0; --i) {
+        const auto segment = segments_.at(i - 1).toObject();
+        if (segment.value("written").toBool() && segment.value("source_kind").toString() == QStringLiteral("file")
+            && QFileInfo(original) == QFileInfo(segment.value("input").toString())) {
+            offsetMs = segment.value("session_start_us").toInteger() / 1000;
+            return QFileInfo(segment.value("output").toString()).absoluteFilePath();
+        }
+    }
     return {};
 }
 
@@ -641,7 +691,9 @@ void LivePage::openComparison()
         comparison_->setAttribute(Qt::WA_DeleteOnClose);
     }
     comparison_->setOriginal(original.absoluteFilePath());
-    comparison_->setRecovered(comparisonRecovery(original.absoluteFilePath()));
+    qint64 offsetMs = 0;
+    const auto recovered = comparisonRecovery(original.absoluteFilePath(), offsetMs);
+    comparison_->setRecovered(recovered, offsetMs);
     comparison_->show();
     comparison_->raise();
     comparison_->activateWindow();
@@ -666,6 +718,7 @@ void LivePage::refreshMicrophones()
     const bool select = source_->currentIndex() == 1 && audio_->isChecked();
     microphoneDevice_->setVisible(select);
     if (!select) return;
+    const QSignalBlocker blocked(microphoneDevice_);
     const auto previous = microphoneDevice_->currentData();
     microphoneDevice_->clear();
     microphoneDevice_->addItem(QStringLiteral("请选择要使用的麦克风"));
@@ -680,7 +733,7 @@ QString LivePage::suggestedOutput() const
     return QDir(root_).filePath(QStringLiteral("连续接收-%1.mkv").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss-zzz"))));
 }
 
-bool LivePage::running() const { return playback_ || qualityWatcher_.isRunning(); }
+bool LivePage::running() const { return controls_ || qualityWatcher_.isRunning(); }
 
 psk::SignalSource LivePage::signalSource() const
 {
@@ -693,13 +746,17 @@ psk::SignalSource LivePage::signalSource() const
 
 void LivePage::requestStop()
 {
+    applyTimer_->stop();
+    pendingRollover_ = false;
+    previousSettings_.reset();
     stop_ = true;
     stopQuality_ = true;
     stopButton_->setEnabled(false);
     state_->setText(QStringLiteral("正在结束并排空链路…"));
 #ifdef PSKLAB_QT_MULTIMEDIA
-    if (camera_) camera_->stop();
+    if (camera_ && !request_.audio) camera_->stop();
 #endif
+    if (controls_ && !playback_) endSession();
 }
 
 void LivePage::closePreviews()
@@ -712,41 +769,111 @@ void LivePage::closePreviews()
     image_->reset();
 }
 
+bool LivePage::PipelineSettings::operator==(const PipelineSettings& other) const
+{
+    return std::tie(preset, codec, microphone, bitrateKbps, previewMode, audio, hardwareInput)
+        == std::tie(other.preset, other.codec, other.microphone, other.bitrateKbps, other.previewMode, other.audio, other.hardwareInput);
+}
+
+LivePage::PipelineSettings LivePage::pipelineSettings() const
+{
+    PipelineSettings settings;
+    settings.preset = preset_->currentData().toPoint();
+    settings.codec = codec_->currentIndex() == 0 ? VideoCodec::hevc : VideoCodec::av1;
+    settings.bitrateKbps = bitrate_->value();
+    settings.previewMode = previewMode_->currentIndex();
+    settings.audio = audio_->isChecked();
+    settings.hardwareInput = hwInput_->isEnabled() && hwInput_->isChecked();
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (source_->currentIndex() == 1 && settings.audio) settings.microphone = microphoneDevice_->currentData().toByteArray();
+#endif
+    return settings;
+}
+
+psk::LinkConfig LivePage::linkSettings(psk::LinkConfig link) const
+{
+    link.mode = static_cast<psk::PhysicalLink>(link_->currentIndex());
+    link.sampleRate = sampleRate_->currentData().toInt() * 1e6;
+    link.sampleSnrDb = snr_->value();
+    link.echoGain = echo_->value();
+    link.fec = fec_->isChecked();
+    return link;
+}
+
+QString LivePage::segmentOutput() const
+{
+    if (segments_.isEmpty()) return baseOutput_;
+    const QFileInfo base(baseOutput_);
+    for (auto part = segments_.size() + 1; ; ++part) {
+        const auto candidate = base.dir().filePath(QStringLiteral("%1-%2.mkv").arg(base.completeBaseName()).arg(part, 3, 10, u'0'));
+        if (!QFileInfo::exists(candidate)) return candidate;
+    }
+}
+
 void LivePage::start()
 {
     if (running()) return;
+    auto destination = output_->text().trimmed();
+    if (QFileInfo::exists(destination)) {
+        destination = QFileDialog::getSaveFileName(this, QStringLiteral("确认接收视频路径"), destination,
+            QStringLiteral("Matroska 视频 (*.mkv)"), nullptr, fileOptions);
+        if (destination.isEmpty()) return;
+    }
+    const QFileInfo file(destination);
+    if (destination.isEmpty() || file.suffix().compare(QStringLiteral("mkv"), Qt::CaseInsensitive) != 0 || !file.dir().exists()) {
+        state_->setText(QStringLiteral("请选择已有目录中的 MKV 接收路径。"));
+        return;
+    }
+
     const auto config = configuration_();
+    psk::LinkConfig link;
+    link.modulation = config.modulation;
+    link.backend = config.backend;
+    link.seed = config.channel.seed;
+    link.echoSamples = config.channel.echoSamples;
+    link.fadeDepth = config.channel.fadeDepth;
+    controls_ = std::make_shared<LiveStreamControls>(linkSettings(link));
+    updateDuration();
+    baseOutput_ = file.absoluteFilePath();
+    nextMediaUs_ = 0;
+    auto previousSegments = std::move(segments_);
+    segments_ = {};
+    previousSettings_.reset();
+    pendingRollover_ = false;
+    QString error;
+    if (!startSegment(pipelineSettings(), error)) {
+        controls_.reset();
+        segments_ = std::move(previousSegments);
+        state_->setText(error);
+        return;
+    }
+    for (auto* control : sourceControls_) control->setEnabled(false);
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (comparison_) comparison_->setRecovered({});
+#endif
+}
+
+bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
+{
     StreamRequest request;
     request.media.instrument = instrument_;
     request.media.input = input_->text().trimmed();
-    request.media.output = output_->text().trimmed();
-    if (QFileInfo::exists(request.media.output)) {
-        request.media.output = QFileDialog::getSaveFileName(this, QStringLiteral("确认接收视频路径"), request.media.output,
-            QStringLiteral("Matroska 视频 (*.mkv)"), nullptr, fileOptions);
-        if (request.media.output.isEmpty()) return;
-    }
-    const auto format = preset_->currentData().toPoint();
-    request.media.videoHeight = format.x();
-    request.media.videoFps = format.y();
+    request.media.output = segmentOutput();
+    request.media.videoHeight = settings.preset.x();
+    request.media.videoFps = settings.preset.y();
     request.media.videoSeconds = seconds_->value();
-    request.media.codec = codec_->currentIndex() == 0 ? VideoCodec::hevc : VideoCodec::av1;
-    request.media.link.mode = static_cast<psk::PhysicalLink>(link_->currentIndex());
-    request.media.link.modulation = config.modulation;
-    request.media.link.backend = config.backend;
-    request.media.link.seed = config.channel.seed;
-    request.media.link.sampleRate = sampleRate_->currentData().toInt() * 1e6;
-    request.media.link.sampleSnrDb = snr_->value();
-    request.media.link.echoGain = echo_->value();
-    request.media.link.echoSamples = config.channel.echoSamples;
-    request.media.link.fadeDepth = config.channel.fadeDepth;
-    request.media.link.fec = fec_->isChecked();
-    request.bitrateKbps = bitrate_->value();
+    request.media.codec = settings.codec;
+    request.controls = controls_;
+    request.mediaStartUs = nextMediaUs_;
+    controls_->setLink(linkSettings(controls_->link().config));
+    request.media.link = controls_->link().config;
+    request.bitrateKbps = settings.bitrateKbps;
     const bool urlSource = source_->currentData().toString() == QStringLiteral("live-url");
     const bool bilibili = (urlSource || source_->currentIndex() == 0) && isBilibiliLiveLink(request.media.input);
     request.liveInput = bilibili || urlSource;
-    request.audio = audio_->isChecked();
-    request.hardwareInput = (request.liveInput || source_->currentIndex() == 0) && hwInput_->isChecked();
-    request.workers = config.backend == psk::Backend::cuda ? 1 : 3;
+    request.audio = settings.audio;
+    request.hardwareInput = settings.hardwareInput;
+    request.workers = request.media.link.backend == psk::Backend::cuda ? 1 : 3;
 
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (source_->currentIndex() == 1) {
@@ -754,49 +881,59 @@ void LivePage::start()
         const auto id = cameraDevice_->currentData().toByteArray();
         const auto device = std::find_if(devices.cbegin(), devices.cend(), [&](const auto& item) { return item.id() == id; });
         if (device == devices.cend()) {
-            state_->setText(QStringLiteral("所选摄像头不可用。"));
-            return;
+            error = QStringLiteral("所选摄像头不可用。");
+            return false;
         }
         QAudioDevice microphone;
         if (request.audio) {
-            const auto selected = microphoneDevice_->currentData().toByteArray();
             for (const auto& candidate : QMediaDevices::audioInputs())
-                if (candidate.id() == selected) { microphone = candidate; break; }
+                if (candidate.id() == settings.microphone) { microphone = candidate; break; }
             if (microphone.isNull()) {
-                state_->setText(QStringLiteral("请选择可用的麦克风，或取消音轨传输。"));
-                return;
+                error = QStringLiteral("请选择可用的麦克风，或取消音轨传输。");
+                return false;
             }
         }
         camera_ = std::make_unique<CameraCapture>(*device, request, microphone);
     }
 #endif
+
     request_.nativePreview.reset();
-    result_ = {};
-    quality_ = {};
-#ifdef PSKLAB_QT_MULTIMEDIA
-    if (comparison_) comparison_->setRecovered({});
-#endif
-    stop_ = false;
-    playback_ = std::make_shared<PlaybackBuffer>(request.audio);
-    if (request.audio) avPlayback_ = std::make_unique<AvPlayback>(request);
     const bool windows = QGuiApplication::platformName() == QStringLiteral("windows");
     const bool pacedPreview = !request.audio && !request.capture && !request.liveInput && windows;
     image_->reset(pacedPreview ? request.media.videoFps : 0);
-    const bool forceNative = previewMode_->currentIndex() == 1;
-    const bool autoNative = previewMode_->currentIndex() == 0 && windows && (!request.liveInput || bilibili);
+    const bool forceNative = settings.previewMode == 1;
+    const bool autoNative = settings.previewMode == 0 && windows && (!request.liveInput || bilibili);
     if ((forceNative || autoNative) && image_->configureNative(windows, image_->size(), false, -1))
         request.nativePreview = image_->nativePreview();
     if (forceNative && !request.nativePreview) {
 #ifdef PSKLAB_QT_MULTIMEDIA
         camera_.reset();
 #endif
-        avPlayback_.reset();
-        playback_.reset();
         StreamResult failure;
         image_->recordPlayback(failure, 0);
-        state_->setText(failure.previewFallback);
-        return;
+        error = failure.previewFallback;
+        return false;
     }
+
+    if (request.audio) {
+        avPlayback_ = std::make_unique<AvPlayback>(request);
+        // The audio endpoint can take time to open, especially after a track switch.
+        if (!avPlayback_->prepareOutput()) {
+            error = avPlayback_->error();
+            avPlayback_.reset();
+#ifdef PSKLAB_QT_MULTIMEDIA
+            camera_.reset();
+#endif
+            image_->reset();
+            return false;
+        }
+    }
+    quality_ = {};
+    result_ = {};
+    activeSettings_ = settings;
+    segmentHasVideo_ = false;
+    stop_ = false;
+    playback_ = std::make_shared<PlaybackBuffer>(request.audio);
     request_ = request;
     instrument_->clear(streamSignalSource(request_));
     uiRefresh_.start();
@@ -805,8 +942,10 @@ void LivePage::start()
     qualityButton_->setEnabled(false);
     exportButton_->setEnabled(false);
     output_->setText(request.media.output);
-    state_->setText(bilibili ? QStringLiteral("正在解析 B 站直播间并接入收发链路…")
-                           : QStringLiteral("正在启动硬件编码、通信链路和接收解码…"));
+    state_->setText(segments_.isEmpty()
+        ? (bilibili ? QStringLiteral("正在解析 B 站直播间并接入收发链路…")
+                    : QStringLiteral("正在启动硬件编码、通信链路和接收解码…"))
+        : QStringLiteral("正在使用新设置连接第 %1 段…").arg(segments_.size() + 1));
     const bool nativeClock = image_->startNativeClock([this] { poll(); });
     playbackTimer_->setSingleShot(pacedPreview && !nativeClock);
     if (!nativeClock) playbackTimer_->start(request.audio ? (request.nativePreview ? 2 : 4)
@@ -818,6 +957,58 @@ void LivePage::start()
     }));
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (camera_) camera_->start();
+#endif
+    return true;
+}
+
+void LivePage::queueSettingsChange()
+{
+    if (controls_ && playback_ && !stop_ && !restoringSettings_) applyTimer_->start();
+}
+
+void LivePage::applySettings()
+{
+    if (!controls_ || !playback_ || stop_) return;
+    const auto settings = pipelineSettings();
+    if (settings == activeSettings_) {
+        updateLink();
+        return;
+    }
+    if (request_.cameraInput && settings.audio && settings.microphone.isEmpty()) {
+        updateLink();
+        state_->setText(QStringLiteral("选择麦克风后会启用音轨。"));
+        return;
+    }
+    pendingRollover_ = true;
+    stop_ = true;
+    state_->setText(QStringLiteral("正在保存当前接收片段并切换设置…"));
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (camera_ && !request_.audio) camera_->stop();
+#endif
+}
+
+void LivePage::updateLink()
+{
+    if (!controls_ || !playback_ || stop_ || applyTimer_->isActive() || restoringSettings_) return;
+    controls_->setLink(linkSettings(controls_->link().config));
+}
+
+void LivePage::updateDuration()
+{
+    if (controls_) controls_->endUs = seconds_->value() * 1000000LL;
+}
+
+void LivePage::restoreSettings(const PipelineSettings& settings)
+{
+    const QScopedValueRollback restoring(restoringSettings_, true);
+    preset_->setCurrentIndex(preset_->findData(QVariant::fromValue(settings.preset)));
+    codec_->setCurrentIndex(settings.codec == VideoCodec::hevc ? 0 : 1);
+    bitrate_->setValue(settings.bitrateKbps);
+    previewMode_->setCurrentIndex(settings.previewMode);
+    hwInput_->setChecked(settings.hardwareInput);
+    audio_->setChecked(settings.audio);
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (!settings.microphone.isEmpty()) microphoneDevice_->setCurrentIndex(microphoneDevice_->findData(settings.microphone));
 #endif
 }
 
@@ -833,6 +1024,19 @@ void LivePage::poll()
         image_->displayPending(*playback_, finished);
         drained = playback_->empty();
     }
+    if (!segmentHasVideo_ && image_->presentedFrames() > 0) {
+        segmentHasVideo_ = true;
+        previousSettings_.reset();
+        if (!stop_) {
+            auto message = QStringLiteral("连续收发中 · 第 %1 段").arg(segments_.size() + 1);
+            if (request_.cameraInput) {
+                const auto size = streamCanvasSize(request_.media.videoHeight);
+                message += QStringLiteral(" · 摄像头实际编码 %1×%2 @ %3 fps")
+                    .arg(size.width()).arg(size.height()).arg(request_.media.videoFps);
+            }
+            state_->setText(message);
+        }
+    }
     if (uiRefresh_.elapsed() >= 200) {
         showStats(playback_->stats());
         uiRefresh_.restart();
@@ -845,6 +1049,7 @@ void LivePage::poll()
 void LivePage::finish(StreamResult result)
 {
     playbackTimer_->stop();
+    applyTimer_->stop();
     image_->stopNativeClock();
     image_->recordPlayback(result, playback_->dropped());
     if (avPlayback_) {
@@ -860,13 +1065,69 @@ void LivePage::finish(StreamResult result)
     }
 #endif
     result_ = std::move(result);
+    segments_.append(streamReport(request_, result_));
+    if (result_.media.written) nextMediaUs_ = request_.mediaStartUs + result_.mediaDurationUs;
+    const bool naturalEnd = result_.recovered && !result_.stopped;
+    const bool changedSettings = pendingRollover_ && !naturalEnd && !result_.durationReached;
+    const bool rollback = !changedSettings && !result_.durationReached && previousSettings_ && !segmentHasVideo_
+        && (!result_.recovered || !result_.audio.error.isEmpty() || !result_.previewError.isEmpty());
+    if (changedSettings || rollback) {
+        pendingRollover_ = true;
+        const auto backup = rollback ? *previousSettings_ : activeSettings_;
+        const auto why = result_.media.message;
+        QTimer::singleShot(0, this, [this, session = controls_, backup, rollback, why] {
+            if (controls_ != session || !pendingRollover_) return;
+            pendingRollover_ = false;
+            const auto endUs = controls_->endUs.load();
+            if (endUs > 0 && nextMediaUs_ >= endUs) {
+                endSession();
+                return;
+            }
+            auto settings = pipelineSettings();
+            if (rollback) {
+                restoreSettings(backup);
+                settings = backup;
+                previousSettings_.reset();
+            } else {
+                previousSettings_ = backup;
+            }
+            QString error;
+            if (startSegment(settings, error)) {
+                if (rollback) status_(QStringLiteral("切换失败，已恢复上一组设置。%1").arg(why));
+                return;
+            }
+            if (!(settings == backup)) {
+                previousSettings_.reset();
+                restoreSettings(backup);
+                QString backupError;
+                if (startSegment(backup, backupError)) {
+                    status_(QStringLiteral("切换失败，已恢复上一组设置。%1").arg(error));
+                    return;
+                }
+                error += u'\n' + backupError;
+            }
+            endSession(error);
+        });
+        return;
+    }
+    endSession();
+}
+
+void LivePage::endSession(const QString& error)
+{
+    pendingRollover_ = false;
+    previousSettings_.reset();
+    controls_.reset();
+    for (auto* control : sourceControls_) control->setEnabled(true);
     const auto& media = result_.media;
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (comparison_ && comparison_->isVisible() && source_->currentIndex() == 0) {
         const QFileInfo original(input_->text().trimmed());
         if (original.isFile()) {
             comparison_->setOriginal(original.absoluteFilePath());
-            comparison_->setRecovered(comparisonRecovery(original.absoluteFilePath()));
+            qint64 offsetMs = 0;
+            const auto recovered = comparisonRecovery(original.absoluteFilePath(), offsetMs);
+            comparison_->setRecovered(recovered, offsetMs);
         }
     }
 #endif
@@ -879,8 +1140,13 @@ void LivePage::finish(StreamResult result)
     if (!result_.audio.error.isEmpty()) state_->setText(state_->text() + u'\n' + result_.audio.error);
     if (!result_.previewError.isEmpty()) state_->setText(state_->text() + u'\n' + result_.previewError);
     if (!result_.previewFallback.isEmpty()) state_->setText(state_->text() + u'\n' + QStringLiteral("省资源预览。") + result_.previewFallback);
-    status_(media.written ? QStringLiteral("连续流恢复完成") : QStringLiteral("连续流未完成"));
+    const auto saved = std::count_if(segments_.cbegin(), segments_.cend(), [](const auto& item) {
+        return item.toObject().value(QStringLiteral("written")).toBool();
+    });
+    if (segments_.size() > 1) state_->setText(state_->text() + QStringLiteral(" 已保存 %1 段接收文件。").arg(saved));
+    if (!error.isEmpty()) state_->setText(state_->text() + u'\n' + error);
     showStats(result_);
+    status_(media.written && error.isEmpty() ? QStringLiteral("连续流恢复完成") : QStringLiteral("连续流未完成"));
 }
 
 void LivePage::startQuality()
@@ -892,9 +1158,17 @@ void LivePage::startQuality()
     state_->setText(QStringLiteral("正在对齐源画面与接收画面并计算 PSNR / SSIM…"));
     const QString input = request_.media.input;
     const QString output = request_.media.output;
-    qualityWatcher_.setFuture(QtConcurrent::run([this, input, output] {
-        return measureQuality(input, output, QFileInfo(output).absolutePath(), [this] { return stopQuality_.load(); });
+    const auto offsetUs = request_.mediaStartUs;
+    qualityWatcher_.setFuture(QtConcurrent::run([this, input, output, offsetUs] {
+        return measureQuality(input, output, QFileInfo(output).absolutePath(), [this] { return stopQuality_.load(); }, offsetUs);
     }));
+}
+
+QJsonObject LivePage::runReport() const
+{
+    auto report = segments_.isEmpty() ? streamReport(request_, result_) : segments_.last().toObject();
+    if (segments_.size() > 1) report.insert(QStringLiteral("segments"), segments_);
+    return report;
 }
 
 void LivePage::exportReport()
@@ -902,7 +1176,9 @@ void LivePage::exportReport()
     const auto file = QFileDialog::getSaveFileName(this, QStringLiteral("导出连续实验测量"), result_.media.output + QStringLiteral(".json"),
         QStringLiteral("JSON 文件 (*.json)"), nullptr, fileOptions);
     if (file.isEmpty()) return;
-    const bool ok = writeStreamReport(file, request_, result_);
+    QSaveFile output(file);
+    const auto document = QJsonDocument(runReport()).toJson();
+    const bool ok = output.open(QIODevice::WriteOnly) && output.write(document) == document.size() && output.commit();
     if (ok && quality_.error.isEmpty() && quality_.frames > 0) writeQualityReport(file + QStringLiteral(".quality.json"), quality_);
     status_(ok ? QStringLiteral("连续链路测量已导出  %1").arg(file) : QStringLiteral("导出测量失败"));
 }
@@ -910,7 +1186,7 @@ void LivePage::exportReport()
 void LivePage::showStats(const StreamResult& stats)
 {
     const auto& media = stats.media;
-    const double airtime = request_.media.link.sampleRate > 0 ? media.samples / request_.media.link.sampleRate : 0;
+    const double airtime = stats.airtimeSeconds;
     const auto count = playback_ ? image_->presentedFrames() : stats.presentedFrames;
     const auto previewFps = playback_ ? image_->framesPerSecond() : stats.presentationFps;
     const auto capture = playback_ && request_.capture ? request_.capture->stats() : stats.capture;
@@ -920,6 +1196,7 @@ void LivePage::showStats(const StreamResult& stats)
     };
     const auto videoStage = request_.nativePreview ? QStringLiteral("GPU 提交") : QStringLiteral("预览绘制");
     QStringList labels{QStringLiteral("编码 / 解码 / %1帧").arg(videoStage), QStringLiteral("解码 / %1帧率").arg(videoStage),
+        QStringLiteral("已处理媒体时长"),
         QStringLiteral("通信帧错误 / 总数"), QStringLiteral("纠错前位错误 / 总数"), QStringLiteral("视频丢帧 / 采集覆盖"),
         QStringLiteral("采集分辨率 / 实测帧率"), QStringLiteral("摄像头编码尺寸 / 帧率"),
         QStringLiteral("接收预览分辨率"), QStringLiteral("采集限速 / 预览队列丢帧"),
@@ -928,6 +1205,7 @@ void LivePage::showStats(const StreamResult& stats)
         QStringLiteral("PSNR / SSIM")};
     QStringList values{QStringLiteral("%1 / %2 / %3").arg(media.encodedFrames).arg(media.decodedFrames).arg(count),
         QStringLiteral("%1 / %2 fps").arg(stats.decodedFps(), 0, 'f', 1).arg(previewFps, 0, 'f', 1),
+        QStringLiteral("%1 s").arg((request_.mediaStartUs + stats.mediaDurationUs) / 1e6, 0, 'f', 1),
         QStringLiteral("%1 / %2").arg(media.dropped).arg(media.frames), QStringLiteral("%1 / %2").arg(media.errors).arg(media.bits),
         QStringLiteral("%1 / %2").arg(playback_ ? 0 : std::max(0, media.encodedFrames - media.decodedFrames)).arg(capture.overwritten),
         capture.received > 0 ? QStringLiteral("%1×%2 / %3 fps").arg(capture.inputSize.width()).arg(capture.inputSize.height())

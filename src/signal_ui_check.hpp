@@ -4,6 +4,7 @@ class QString;
 class Window;
 
 int checkSignalPanel(Window& window, const QString& directory);
+int checkLiveControls(Window& window, const QString& directory, const QString& video);
 int checkMediaUi(Window& window, const QString& directory, const QString& video,
                  const QString& fullRecovery, const QString& pdf, int onlyPreset);
 int checkPdfPreview(Window& window, const QString& directory, const QString& pdf);

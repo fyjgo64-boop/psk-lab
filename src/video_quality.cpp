@@ -47,7 +47,7 @@ Command run(const QString& executable, const QStringList& arguments, const QStri
 } // namespace
 
 VideoQuality measureQuality(const QString& source, const QString& received, const QString& workingDirectory,
-                            const TransferCancelled& cancelled)
+                            const TransferCancelled& cancelled, qint64 sourceOffsetUs)
 {
     const auto ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
     const auto ffprobe = QStandardPaths::findExecutable(QStringLiteral("ffprobe"));
@@ -71,11 +71,14 @@ VideoQuality measureQuality(const QString& source, const QString& received, cons
         "[0:v]fps=%1,scale=%2:%3,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[refp][refs];"
         "[1:v]format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS,split=2[rxp][rxs];"
         "[rxp][refp]psnr=shortest=1[p];[rxs][refs]ssim=shortest=1[s]").arg(fps).arg(width).arg(height);
-    const auto compare = run(ffmpeg, {QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("info"),
-        QStringLiteral("-nostdin"), QStringLiteral("-progress"), QStringLiteral("pipe:1"), QStringLiteral("-nostats"),
+    QStringList arguments{QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("info"),
+        QStringLiteral("-nostdin"), QStringLiteral("-progress"), QStringLiteral("pipe:1"), QStringLiteral("-nostats")};
+    if (sourceOffsetUs > 0) arguments << QStringLiteral("-ss") << QString::number(sourceOffsetUs / 1e6, 'f', 6);
+    arguments += {
         QStringLiteral("-i"), source, QStringLiteral("-i"), received, QStringLiteral("-filter_complex_threads"), QStringLiteral("2"),
         QStringLiteral("-filter_complex"), filters, QStringLiteral("-map"), QStringLiteral("[p]"), QStringLiteral("-map"),
-        QStringLiteral("[s]"), QStringLiteral("-f"), QStringLiteral("null"), QStringLiteral("-")}, workingDirectory, cancelled);
+        QStringLiteral("[s]"), QStringLiteral("-f"), QStringLiteral("null"), QStringLiteral("-")};
+    const auto compare = run(ffmpeg, arguments, workingDirectory, cancelled);
     const QString log = QString::fromLocal8Bit(compare.diagnostics);
     const auto psnr = QRegularExpression(QStringLiteral("PSNR.*?average:([0-9.]+|inf)")).match(log);
     const auto ssim = QRegularExpression(QStringLiteral("SSIM.*?All:([0-9.]+)")).match(log);

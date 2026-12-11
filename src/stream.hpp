@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -117,6 +118,7 @@ public:
     void startDevices();
     qint64 arrivalUs() const;
     DeviceState deviceState() const;
+    bool beginDeviceDrain(int audioRate);
     void submit(QImage image, qint64 deviceUs = -1, qint64 arrivalUs = -1);
     void submitAudio(QByteArray pcm, int sampleRate, int channels, qint64 arrivalUs = -1);
     void recordAudioInput(const AudioCaptureInputStats& input);
@@ -135,7 +137,7 @@ private:
 
     const int targetFps_;
     const bool synchronizeDevices_;
-    const qint64 durationUs_;
+    qint64 durationUs_;
     mutable std::mutex mutex_;
     std::deque<TimedCaptureFrame> frames_;
     std::deque<TimedCaptureFrame> audio_;
@@ -161,6 +163,23 @@ private:
     bool videoBoundarySeen_ = false;
     bool devicesStarted_ = false;
     bool closed_ = false;
+};
+
+class LiveStreamControls {
+public:
+    struct LinkRevision {
+        psk::LinkConfig config;
+        std::uint64_t revision = 0;
+    };
+
+    explicit LiveStreamControls(const psk::LinkConfig& link) : link_{link, 0} {}
+    void setLink(const psk::LinkConfig& link);
+    LinkRevision link() const;
+    std::atomic<qint64> endUs{0};
+
+private:
+    mutable std::mutex mutex_;
+    LinkRevision link_;
 };
 
 struct StreamRequest {
@@ -189,6 +208,8 @@ struct StreamRequest {
     double cameraFormatMaxFps = 0;
     QString cameraPixelFormat;
     std::shared_ptr<CaptureFrames> capture;
+    std::shared_ptr<LiveStreamControls> controls;
+    qint64 mediaStartUs = 0;
 
     bool usesHttpLiveInput() const;
 };
@@ -225,6 +246,9 @@ struct StreamAudioResult {
 
 struct StreamResult {
     MediaResult media;
+    qint64 mediaDurationUs = 0;
+    double airtimeSeconds = 0;
+    QJsonArray linkChanges;
     double wallMs = 0;
     double firstFrameMs = 0;
     double lastFrameMs = 0;
@@ -272,6 +296,7 @@ struct StreamResult {
     bool recovered = false;
     bool previewEnabled = false;
     bool stopped = false;
+    bool durationReached = false;
     bool keptUp = false;
     QJsonArray realtimeFailures;
     bool audioEnabled = false;
@@ -285,4 +310,5 @@ QSize streamCanvasSize(int videoHeight);
 psk::SignalSource streamSignalSource(const StreamRequest& request);
 StreamResult streamVideo(const StreamRequest& request, const StreamPreview& preview = {},
                          const TransferCancelled& shouldStop = {});
+QJsonObject streamReport(const StreamRequest& request, const StreamResult& result);
 bool writeStreamReport(const QString& filename, const StreamRequest& request, const StreamResult& result);

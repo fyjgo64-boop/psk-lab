@@ -89,7 +89,10 @@ VideoCompare::VideoCompare(QString scratchRoot, QWidget* parent)
         originalStatus_->setText(QStringLiteral("原片时长 %1").arg(clockText(original_->duration())));
         updatePosition(original_->position());
     });
-    connect(original_, &QMediaPlayer::seekableChanged, this, [this] { updatePosition(original_->position()); });
+    connect(original_, &QMediaPlayer::seekableChanged, this, [this](bool seekable) {
+        if (seekable && original_->position() < recoveryStartMs_) original_->setPosition(recoveryStartMs_);
+        updatePosition(original_->position());
+    });
     connect(original_, &QMediaPlayer::playbackStateChanged, this, [this](auto state) {
         play_->setText(state == QMediaPlayer::PlayingState ? QStringLiteral("暂停") : QStringLiteral("播放"));
         alignRecovered(original_->position(), true);
@@ -157,13 +160,15 @@ void VideoCompare::clearIndex()
     lastAlignment_.invalidate();
 }
 
-void VideoCompare::setRecovered(const QString& path)
+void VideoCompare::setRecovered(const QString& path, qint64 sourceOffsetMs)
 {
-    if (path == recoveryPath_) return;
+    if (path == recoveryPath_ && sourceOffsetMs == recoveryStartMs_) return;
     clearIndex();
     recoveryPath_ = path;
+    recoveryStartMs_ = sourceOffsetMs;
     recoveredPane_->setVisible(!path.isEmpty());
     if (path.isEmpty()) return;
+    if (original_->isSeekable() && sourceOffsetMs > 0) original_->setPosition(sourceOffsetMs);
     scratch_ = std::make_unique<QTemporaryDir>(QDir(scratchRoot_).filePath(QStringLiteral("comparison-XXXXXX")));
     const auto ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
     if (ffmpeg.isEmpty() || !scratch_->isValid()) {
@@ -207,6 +212,13 @@ void VideoCompare::alignRecovered(qint64 position, bool force)
 {
     const qint64 duration = recovered_->duration();
     if (duration <= 0 || !recovered_->isSeekable()) return;
+    if (position < recoveryStartMs_) {
+        if (recovered_->playbackState() == QMediaPlayer::PlayingState) recovered_->pause();
+        if (recovered_->position() > 0) recovered_->setPosition(0);
+        recoveredStatus_->setText(QStringLiteral("接收片段从原片 %1 开始").arg(clockText(recoveryStartMs_)));
+        return;
+    }
+    position -= recoveryStartMs_;
     if (position >= duration) {
         if (recovered_->playbackState() == QMediaPlayer::PlayingState) recovered_->pause();
         recoveredStatus_->setText(QStringLiteral("接收片已结束（%1）").arg(clockText(duration)));
