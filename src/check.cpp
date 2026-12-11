@@ -249,6 +249,15 @@ void linkObservations()
     monitor.setActive(true);
     monitor.publish(std::move(stale));
     require(!monitor.latest(SignalSource::imageFile), "freezing invalidates an in-flight capture");
+    auto oldStream = monitor.begin(SignalSource::continuousVideo);
+    require(static_cast<bool>(oldStream), "first continuous stream can be observed");
+    monitor.clear(SignalSource::continuousVideo);
+    monitor.publish(std::move(oldStream));
+    require(!monitor.latest(SignalSource::continuousVideo), "new stream cannot publish the previous capture");
+    auto newStream = monitor.begin(SignalSource::continuousVideo);
+    require(static_cast<bool>(newStream), "a new stream resets the capture throttle");
+    monitor.publish(std::move(newStream));
+    require(monitor.latest(SignalSource::continuousVideo)->sourceCaptures == 1, "new stream restarts its capture count");
     config.mode = PhysicalLink::fixedOfdm;
     config.sampleSnrDb = -24;
     const auto rejected = transmit(config, payload, 91, true, tap);

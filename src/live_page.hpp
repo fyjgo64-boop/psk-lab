@@ -5,6 +5,7 @@
 
 #include <QElapsedTimer>
 #include <QFutureWatcher>
+#include <QPointer>
 #include <QWidget>
 
 #include <atomic>
@@ -13,6 +14,7 @@
 #include <vector>
 
 class CameraCapture;
+class VideoCompare;
 class AvPlayback;
 class QCheckBox;
 class QComboBox;
@@ -138,7 +140,9 @@ public:
              QWidget* parent = nullptr);
     ~LivePage() override;
     bool running() const;
+    psk::SignalSource signalSource() const;
     void requestStop();
+    void closePreviews();
 
 private:
     void start();
@@ -149,8 +153,13 @@ private:
     void showStats(const StreamResult& stats);
     QString suggestedOutput() const;
 #ifdef PSKLAB_QT_MULTIMEDIA
+    void openComparison();
+    void updateComparisonButton();
+    QString comparisonRecovery(const QString& original) const;
     void refreshCameras();
     void refreshMicrophones();
+    QPointer<VideoCompare> comparison_;
+    QPushButton* comparisonButton_ = nullptr;
     std::unique_ptr<CameraCapture> camera_;
     QComboBox* cameraDevice_ = nullptr;
     QComboBox* microphoneDevice_ = nullptr;

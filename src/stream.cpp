@@ -343,6 +343,7 @@ struct ProcessLog {
 
     void read(QProcess& process)
     {
+        if (!process.isOpen()) return;
         const auto data = process.readAllStandardError();
         if (data.isEmpty()) return;
         tail = (tail + data).right(8192);
@@ -972,6 +973,15 @@ bool StreamResult::playbackKeptUp(int expectedFps) const
             && audio.syncSamples > 0 && audio.syncP95Ms <= 80));
 }
 
+psk::SignalSource streamSignalSource(const StreamRequest& request)
+{
+    using psk::SignalSource;
+    if (request.cameraInput) return SignalSource::camera;
+    if (request.capture) return SignalSource::captureFixture;
+    if (request.liveInput) return SignalSource::liveUrl;
+    return request.audio ? SignalSource::continuousAv : SignalSource::continuousVideo;
+}
+
 StreamResult streamVideo(const StreamRequest& request, const StreamPreview& preview, const TransferCancelled& shouldStop)
 {
     StreamResult result;
@@ -1157,10 +1167,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     qint64 firstCaptureNs = 0, captureBaseMs = deviceClockCapture ? 0 : -1, nextAudioSample = 0;
     std::uint64_t delayCount = 0;
     bool eofQueued = false, decoderClosed = false, encoderFinished = false, captureClosed = false, captureSealed = false;
-    using psk::SignalSource;
-    const auto signalSource = request.cameraInput ? SignalSource::camera : request.capture ? SignalSource::captureFixture
-        : request.liveInput ? SignalSource::liveUrl : request.audio ? SignalSource::continuousAv : SignalSource::continuousVideo;
-    const psk::PacketObservation observation{media.instrument.get(), signalSource, request.audio};
+    const psk::PacketObservation observation{media.instrument.get(), streamSignalSource(request), request.audio};
 
     const auto addPacket = [&](const QByteArray& bytes, bool end, qint64 started) {
         const auto index = static_cast<std::uint32_t>(result.submittedPackets++);
@@ -1325,6 +1332,11 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 });
             }
             report.message = QStringLiteral("发送压缩缓冲达到 512 KiB，链路处理速度低于输入速率。");
+            if (report.samples > 0) {
+                const double airKbps = report.recoveredBytes * 8.0 * media.link.sampleRate / (1000.0 * report.samples);
+                report.message += QStringLiteral(" 编码目标 %1 kbit/s，已送达分组的空口净速率 %2 kbit/s，复基带 %3 MS/s。")
+                    .arg(request.bitrateKbps).arg(airKbps, 0, 'f', 0).arg(media.link.sampleRate / 1e6);
+            }
             break;
         }
         const auto readSize = result.encoderBackpressure
@@ -1593,6 +1605,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     const auto checkRealtime = [&](bool passed, const char* key) {
         if (!passed) result.realtimeFailures.append(QString::fromLatin1(key));
     };
+    checkRealtime(result.compressedQueueOverflowHistory.isEmpty(), "send_queue_overflow");
     checkRealtime(result.encoderOk && result.decoderOk, "codec");
     checkRealtime(report.dropped == 0, "crc");
     checkRealtime(report.encodedFrames == report.decodedFrames && report.decodedFrames >= 2 * media.videoFps, "frame_count");

@@ -28,6 +28,7 @@
 
 #ifdef PSKLAB_QT_MULTIMEDIA
 #include "camera_capture.hpp"
+#include "video_compare.hpp"
 #include <QMediaDevices>
 #endif
 
@@ -390,10 +391,18 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     column->setSpacing(9);
     auto* heading = new QHBoxLayout;
     heading->addWidget(liveLabel(QStringLiteral("连续音视频链路"), "title"), 1);
+#ifdef PSKLAB_QT_MULTIMEDIA
+    comparisonButton_ = liveButton(QStringLiteral("原片与接收片"));
+    comparisonButton_->setObjectName(QStringLiteral("liveCompare"));
+    comparisonButton_->setEnabled(false);
+    heading->addWidget(comparisonButton_);
+    connect(comparisonButton_, &QPushButton::clicked, this, &LivePage::openComparison);
+#endif
     qualityButton_ = liveButton(QStringLiteral("测量 PSNR / SSIM"));
     qualityButton_->setEnabled(false);
     heading->addWidget(qualityButton_);
     exportButton_ = liveButton(QStringLiteral("导出测量 JSON"));
+    exportButton_->setObjectName(QStringLiteral("liveExport"));
     exportButton_->setEnabled(false);
     heading->addWidget(exportButton_);
     column->addLayout(heading);
@@ -412,6 +421,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     source_->addItem(QStringLiteral("实时流 URL"), QStringLiteral("live-url"));
     inputRow->addWidget(source_);
     input_ = new QLineEdit;
+    input_->setObjectName(QStringLiteral("liveInput"));
     input_->setPlaceholderText(QStringLiteral("按媒体时间读取本机视频"));
     inputRow->addWidget(input_, 1);
 #ifdef PSKLAB_QT_MULTIMEDIA
@@ -427,6 +437,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     pathRows->addRow(QStringLiteral("发送端"), inputRow);
     auto* outputRow = new QHBoxLayout;
     output_ = new QLineEdit(suggestedOutput());
+    output_->setObjectName(QStringLiteral("liveOutput"));
     outputRow->addWidget(output_, 1);
     auto* save = liveButton(QStringLiteral("接收路径"));
     outputRow->addWidget(save);
@@ -448,6 +459,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
 
     auto* options = new QGridLayout;
     preset_ = new QComboBox;
+    preset_->setObjectName(QStringLiteral("livePreset"));
     preset_->addItem(QStringLiteral("360p30"), QPoint(360, 30));
     preset_->addItem(QStringLiteral("720p60"), QPoint(720, 60));
     preset_->addItem(QStringLiteral("1080p60"), QPoint(1080, 60));
@@ -457,6 +469,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     codec_ = new QComboBox;
     codec_->addItems({QStringLiteral("HEVC / NVENC"), QStringLiteral("AV1 / NVENC")});
     link_ = new QComboBox;
+    link_->setObjectName(QStringLiteral("liveLink"));
     link_->addItems({QStringLiteral("单载波 PSK"), QStringLiteral("固定 PSK-OFDM"), QStringLiteral("自适应 PSK/QAM-OFDM")});
     link_->setCurrentIndex(2);
     sampleRate_ = new QComboBox;
@@ -468,8 +481,9 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     bitrate_->setSingleStep(100);
     bitrate_->setSuffix(QStringLiteral(" kbit/s"));
     seconds_ = new QSpinBox;
+    seconds_->setObjectName(QStringLiteral("liveSeconds"));
     seconds_->setRange(0, 1800);
-    seconds_->setSpecialValueText(QStringLiteral("完整 / 手动停止"));
+    seconds_->setSpecialValueText(QStringLiteral("完整视频"));
     seconds_->setSuffix(QStringLiteral(" s"));
     snr_ = new QDoubleSpinBox;
     snr_->setRange(-10, 60);
@@ -481,6 +495,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     fec_ = new QCheckBox(QStringLiteral("Hamming 纠错"));
     fec_->setChecked(true);
     hwInput_ = new QCheckBox(QStringLiteral("源视频 GPU 解码"));
+    hwInput_->setObjectName(QStringLiteral("liveHardwareInput"));
     const QStringList names{QStringLiteral("分辨率 / 帧率"), QStringLiteral("硬件编码"), QStringLiteral("通信链路"),
         QStringLiteral("复基带采样率"), QStringLiteral("视频码率"), QStringLiteral("输入时长"),
         QStringLiteral("采样 SNR"), QStringLiteral("回波增益")};
@@ -494,6 +509,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     options->addWidget(fec_, 2, 0, 1, 2);
     options->addWidget(hwInput_, 2, 2, 1, 2);
     previewMode_ = new QComboBox;
+    previewMode_->setObjectName(QStringLiteral("livePreviewMode"));
     previewMode_->addItems({QStringLiteral("自动"), QStringLiteral("GPU 全分辨率"), QStringLiteral("省资源（480×270）")});
     previewMode_->setToolTip(QStringLiteral("自动模式在 Windows 文件预览中使用 GPU 全分辨率。摄像头沿用低延迟预览。"));
     options->addWidget(liveLabel(QStringLiteral("接收预览")), 2, 4);
@@ -503,11 +519,14 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
 
     auto* actions = new QHBoxLayout;
     state_ = liveLabel(QStringLiteral("NVENC → 分帧 / 解调 → NVDEC → 接收端画面"));
+    state_->setObjectName(QStringLiteral("liveState"));
     state_->setWordWrap(true);
     actions->addWidget(state_, 1);
     start_ = liveButton(QStringLiteral("开始连续收发"));
+    start_->setObjectName(QStringLiteral("liveStart"));
     start_->setProperty("primary", true);
     stopButton_ = liveButton(QStringLiteral("停止"));
+    stopButton_->setObjectName(QStringLiteral("liveStop"));
     stopButton_->setEnabled(false);
     actions->addWidget(start_);
     actions->addWidget(stopButton_);
@@ -520,6 +539,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     video->setContentsMargins(7, 6, 7, 7);
     video->addWidget(liveLabel(QStringLiteral("接收端播放"), "section"));
     image_ = new StreamDisplay;
+    image_->setObjectName(QStringLiteral("liveReceivedDisplay"));
     video->addWidget(image_, 1);
     result->addWidget(screen, 3);
     metrics_ = new QTableWidget;
@@ -555,12 +575,17 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
                                        : QStringLiteral("按媒体时间读取本机视频"));
         browse->setVisible(index == 0);
         hwInput_->setEnabled(index == 0 || url);
+        seconds_->setSpecialValueText(index == 0 ? QStringLiteral("完整视频") : QStringLiteral("手动停止"));
 #ifdef PSKLAB_QT_MULTIMEDIA
+        updateComparisonButton();
         cameraDevice_->setVisible(!url && index == 1);
         refreshCameras();
         refreshMicrophones();
 #endif
     });
+#ifdef PSKLAB_QT_MULTIMEDIA
+    connect(input_, &QLineEdit::textChanged, this, &LivePage::updateComparisonButton);
+#endif
     connect(preset_, &QComboBox::currentIndexChanged, this, [this](int index) {
         constexpr std::array<int, 5> bitrates{900, 1800, 3500, 6500, 8000};
         constexpr std::array<int, 5> rateIndices{1, 2, 2, 3, 4};
@@ -585,6 +610,34 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
 LivePage::~LivePage() = default;
 
 #ifdef PSKLAB_QT_MULTIMEDIA
+void LivePage::updateComparisonButton()
+{
+    comparisonButton_->setEnabled(source_->currentIndex() == 0 && QFileInfo(input_->text().trimmed()).isFile());
+}
+
+QString LivePage::comparisonRecovery(const QString& original) const
+{
+    if (result_.media.written && !request_.capture && !request_.liveInput
+        && QFileInfo(original) == QFileInfo(request_.media.input))
+        return QFileInfo(request_.media.output).absoluteFilePath();
+    return {};
+}
+
+void LivePage::openComparison()
+{
+    const QFileInfo original(input_->text().trimmed());
+    if (source_->currentIndex() != 0 || !original.isFile()) return;
+    if (!comparison_) {
+        comparison_ = new VideoCompare(root_, this);
+        comparison_->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    comparison_->setOriginal(original.absoluteFilePath());
+    comparison_->setRecovered(comparisonRecovery(original.absoluteFilePath()));
+    comparison_->show();
+    comparison_->raise();
+    comparison_->activateWindow();
+}
+
 void LivePage::refreshCameras()
 {
     if (source_->currentIndex() != 1) return;
@@ -620,6 +673,15 @@ QString LivePage::suggestedOutput() const
 
 bool LivePage::running() const { return playback_ || qualityWatcher_.isRunning(); }
 
+psk::SignalSource LivePage::signalSource() const
+{
+    using psk::SignalSource;
+    if (playback_) return streamSignalSource(request_);
+    if (source_->currentData().toString() == QStringLiteral("live-url")) return SignalSource::liveUrl;
+    if (source_->currentIndex() != 0) return SignalSource::camera;
+    return audio_->isChecked() ? SignalSource::continuousAv : SignalSource::continuousVideo;
+}
+
 void LivePage::requestStop()
 {
     stop_ = true;
@@ -629,6 +691,16 @@ void LivePage::requestStop()
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (camera_) camera_->stop();
 #endif
+}
+
+void LivePage::closePreviews()
+{
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (comparison_) comparison_->close();
+#endif
+    image_->stopNativeClock();
+    request_.nativePreview.reset();
+    image_->reset();
 }
 
 void LivePage::start()
@@ -690,6 +762,9 @@ void LivePage::start()
     request_.nativePreview.reset();
     result_ = {};
     quality_ = {};
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (comparison_) comparison_->setRecovered({});
+#endif
     stop_ = false;
     playback_ = std::make_shared<PlaybackBuffer>(request.audio);
     if (request.audio) avPlayback_ = std::make_unique<AvPlayback>(request);
@@ -712,6 +787,7 @@ void LivePage::start()
         return;
     }
     request_ = request;
+    instrument_->clear(streamSignalSource(request_));
     uiRefresh_.start();
     start_->setEnabled(false);
     stopButton_->setEnabled(true);
@@ -773,6 +849,15 @@ void LivePage::finish(StreamResult result)
 #endif
     result_ = std::move(result);
     const auto& media = result_.media;
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (comparison_ && comparison_->isVisible() && source_->currentIndex() == 0) {
+        const QFileInfo original(input_->text().trimmed());
+        if (original.isFile()) {
+            comparison_->setOriginal(original.absoluteFilePath());
+            comparison_->setRecovered(comparisonRecovery(original.absoluteFilePath()));
+        }
+    }
+#endif
     start_->setEnabled(true);
     stopButton_->setEnabled(false);
     qualityButton_->setEnabled(media.written && !request_.capture && !request_.liveInput);

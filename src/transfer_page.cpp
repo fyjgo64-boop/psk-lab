@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -18,12 +19,17 @@
 #include <QMimeDatabase>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSignalBlocker>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
+#ifdef Q_OS_WIN
+#include "pdf_preview.hpp"
+#endif
 #ifdef PSKLAB_QT_MULTIMEDIA
 #include <QAudioOutput>
 #include <QCamera>
@@ -36,6 +42,14 @@
 #endif
 
 namespace {
+
+#ifdef PSKLAB_QT_MULTIMEDIA
+QString playbackTime(qint64 milliseconds)
+{
+    const auto seconds = qMax<qint64>(0, milliseconds / 1000);
+    return QStringLiteral("%1:%2").arg(seconds / 60, 2, 10, u'0').arg(seconds % 60, 2, 10, u'0');
+}
+#endif
 
 QPushButton* action(const QString& caption)
 {
@@ -215,6 +229,13 @@ QWidget* Window::buildMedia()
     receiverLayout->setContentsMargins(11, 10, 11, 11);
     auto* controlsLine = new QHBoxLayout;
     controlsLine->addWidget(mediaLabel(QStringLiteral("接收端预览"), "section"), 1);
+    openReceivedFolder_ = action(QStringLiteral("打开所在文件夹"));
+    openReceivedFolder_->hide();
+    controlsLine->addWidget(openReceivedFolder_);
+    connect(openReceivedFolder_, &QPushButton::clicked, this, [this] {
+        if (media_.written && !QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(media_.output).absolutePath())))
+            setStatus(QStringLiteral("无法打开接收文件所在文件夹。"));
+    });
     play_ = action(QStringLiteral("播放"));
     play_->hide();
     controlsLine->addWidget(play_);
@@ -227,6 +248,20 @@ QWidget* Window::buildMedia()
     preview_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     previews_->addWidget(preview_);
     receiverLayout->addWidget(previews_, 1);
+#ifdef PSKLAB_QT_MULTIMEDIA
+    mediaPlaybackControls_ = new QWidget;
+    auto* positionRow = new QHBoxLayout(mediaPlaybackControls_);
+    positionRow->setContentsMargins(0, 0, 0, 0);
+    mediaTimeline_ = new QSlider(Qt::Horizontal);
+    mediaTimeline_->setObjectName(QStringLiteral("receivedMediaTimeline"));
+    mediaTimeline_->setAccessibleName(QStringLiteral("接收文件播放进度"));
+    mediaTimeline_->setRange(0, 10000);
+    mediaTime_ = mediaLabel({}, "muted");
+    positionRow->addWidget(mediaTimeline_, 1);
+    positionRow->addWidget(mediaTime_);
+    receiverLayout->addWidget(mediaPlaybackControls_);
+    mediaPlaybackControls_->hide();
+#endif
     details->addWidget(receiver, 1);
     stack->addLayout(details, 1);
 
@@ -243,35 +278,63 @@ QWidget* Window::buildMedia()
 
 #ifdef PSKLAB_QT_MULTIMEDIA
     connect(play_, &QPushButton::clicked, this, [this] {
-        if (player_ == nullptr) {
-            player_ = new QMediaPlayer(this);
-            auto* audio = new QAudioOutput(player_);
-            audio->setVolume(0.55f);
-            player_->setAudioOutput(audio);
-            auto* screen = new QVideoWidget;
-            previews_->addWidget(screen);
-            player_->setVideoOutput(screen);
-            connect(player_, &QMediaPlayer::errorOccurred, this, [this](auto, const QString& error) {
-                previews_->setCurrentIndex(0);
-                preview_->setText(QStringLiteral("系统播放器无法解码\n%1").arg(error));
-            });
-            connect(player_, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
-                play_->setText(state == QMediaPlayer::PlayingState ? QStringLiteral("暂停") : QStringLiteral("播放"));
-            });
-        }
-        const auto url = QUrl::fromLocalFile(media_.output);
-        if (player_->source() != url) player_->setSource(url);
-        if (player_->playbackState() == QMediaPlayer::PlayingState) {
-            player_->pause();
-        } else {
-            const auto mime = QMimeDatabase().mimeTypeForFile(media_.output).name();
-            if (!mime.startsWith(QStringLiteral("audio/"))) previews_->setCurrentIndex(1);
-            player_->play();
-        }
+        if (!player_) return;
+        if (player_->playbackState() == QMediaPlayer::PlayingState) player_->pause();
+        else player_->play();
     });
 #endif
     return page;
 }
+
+#ifdef PSKLAB_QT_MULTIMEDIA
+void Window::loadReceivedMedia(bool showVideo)
+{
+    if (!player_) {
+        player_ = new QMediaPlayer(this);
+        player_->setObjectName(QStringLiteral("receivedMediaPlayer"));
+        auto* audio = new QAudioOutput(player_);
+        audio->setVolume(0.55f);
+        player_->setAudioOutput(audio);
+        auto* screen = new QVideoWidget;
+        previews_->addWidget(screen);
+        player_->setVideoOutput(screen);
+        connect(player_, &QMediaPlayer::errorOccurred, this, [this](auto, const QString& error) {
+            previews_->setCurrentWidget(preview_);
+            mediaPlaybackControls_->hide();
+            play_->hide();
+            preview_->setText(QStringLiteral("系统播放器无法解码\n%1").arg(error));
+        });
+        connect(player_, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
+            play_->setText(state == QMediaPlayer::PlayingState ? QStringLiteral("暂停") : QStringLiteral("播放"));
+        });
+        const auto updatePosition = [this] {
+            const auto duration = player_->duration();
+            const auto position = player_->position();
+            if (!mediaTimeline_->isSliderDown()) {
+                const QSignalBlocker blocked(mediaTimeline_);
+                mediaTimeline_->setValue(duration > 0 ? qRound(double(position) / duration * mediaTimeline_->maximum()) : 0);
+            }
+            mediaTimeline_->setEnabled(player_->isSeekable() && duration > 0);
+            mediaTime_->setText(QStringLiteral("%1 / %2").arg(playbackTime(position), playbackTime(duration)));
+        };
+        const auto seek = [this] {
+            if (player_->isSeekable())
+                player_->setPosition(qRound64(double(mediaTimeline_->value()) / mediaTimeline_->maximum() * player_->duration()));
+        };
+        connect(player_, &QMediaPlayer::positionChanged, this, updatePosition);
+        connect(player_, &QMediaPlayer::durationChanged, this, updatePosition);
+        connect(player_, &QMediaPlayer::seekableChanged, this, updatePosition);
+        connect(mediaTimeline_, &QSlider::sliderReleased, this, seek);
+        connect(mediaTimeline_, &QSlider::valueChanged, this, [this, seek] { if (!mediaTimeline_->isSliderDown()) seek(); });
+    }
+    previews_->setCurrentWidget(showVideo ? qobject_cast<QWidget*>(player_->videoOutput()) : preview_);
+    play_->show();
+    mediaPlaybackControls_->show();
+    mediaTimeline_->setEnabled(false);
+    player_->setSource(QUrl::fromLocalFile(QFileInfo(media_.output).absoluteFilePath()));
+    if (showVideo) player_->pause();
+}
+#endif
 
 void Window::startMedia()
 {
@@ -311,9 +374,14 @@ void Window::startMedia()
     transferButton_->setEnabled(false);
     cancelButton_->setEnabled(true);
     play_->hide();
+    openReceivedFolder_->hide();
+#ifdef Q_OS_WIN
+    if (pdfPreview_) pdfPreview_->setFile({});
+#endif
     previews_->setCurrentIndex(0);
     preview_->setText(QStringLiteral("等待接收文件"));
 #ifdef PSKLAB_QT_MULTIMEDIA
+    mediaPlaybackControls_->hide();
     if (player_ != nullptr) {
         player_->stop();
         player_->setSource({});
@@ -388,7 +456,19 @@ void Window::showMedia()
         return;
     }
     show(QStringLiteral("接收 SHA-256"), QString::fromLatin1(media_.sha256));
+    openReceivedFolder_->show();
     const auto mime = QMimeDatabase().mimeTypeForFile(media_.output).name();
+#ifdef Q_OS_WIN
+    if (mime == QStringLiteral("application/pdf")) {
+        if (!pdfPreview_) {
+            pdfPreview_ = new PdfPreview(previews_);
+            previews_->addWidget(pdfPreview_);
+        }
+        pdfPreview_->setFile(QFileInfo(media_.output).absoluteFilePath());
+        previews_->setCurrentWidget(pdfPreview_);
+        return;
+    }
+#endif
     if (mime.startsWith(QStringLiteral("image/"))) {
         QImageReader reader(media_.output);
         const auto dimensions = reader.size();
@@ -404,8 +484,7 @@ void Window::showMedia()
     }
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (mime.startsWith(QStringLiteral("audio/")) || mime.startsWith(QStringLiteral("video/")) || media_.decoded) {
-        previews_->setCurrentIndex(0);
-        play_->show();
+        loadReceivedMedia(!mime.startsWith(QStringLiteral("audio/")));
     }
 #endif
 }

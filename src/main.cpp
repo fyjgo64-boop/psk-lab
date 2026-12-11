@@ -44,8 +44,15 @@ QString optionValue(const QStringList& options, const QString& key)
     return {};
 }
 
-void applyLinkOptions(psk::LinkConfig& link, const QStringList& options)
+bool applyLinkOptions(psk::LinkConfig& link, const QStringList& options)
 {
+    const auto modulation = optionValue(options, QStringLiteral("psk"));
+    if (!modulation.isEmpty()) {
+        bool ok = false;
+        const int order = modulation.toInt(&ok);
+        if (!ok || (order != 2 && order != 4 && order != 8)) return false;
+        link.modulation = static_cast<psk::Psk>(order);
+    }
     if (options.contains(QStringLiteral("adaptive"))) link.mode = psk::PhysicalLink::adaptiveOfdm;
     if (options.contains(QStringLiteral("single"))) link.mode = psk::PhysicalLink::singleCarrier;
     if (options.contains(QStringLiteral("fixed"))) link.mode = psk::PhysicalLink::fixedOfdm;
@@ -53,6 +60,7 @@ void applyLinkOptions(psk::LinkConfig& link, const QStringList& options)
     if (options.contains(QStringLiteral("poor-channel"))) link.sampleSnrDb = -8;
     if (options.contains(QStringLiteral("echo"))) link.echoGain = 0.45;
     if (options.contains(QStringLiteral("mild-echo"))) link.echoGain = 0.2;
+    return true;
 }
 
 int listCameras(const QString& filename)
@@ -84,7 +92,7 @@ int fileExperiment(const QStringList& arguments)
     if (arguments.size() > 6) request.videoFps = arguments.at(6).toInt();
     if (arguments.size() > 7) request.videoSeconds = arguments.at(7).toDouble();
     const auto options = arguments.mid(8);
-    applyLinkOptions(request.link, options);
+    if (!applyLinkOptions(request.link, options)) return 2;
     const auto instrumentFile = optionValue(options, QStringLiteral("instrument"));
     if (!instrumentFile.isEmpty()) {
         request.instrument = std::make_shared<psk::SignalMonitor>();
@@ -189,7 +197,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     request.workers = flag("cuda") ? 1 : 3;
     request.media.link.sampleSnrDb = 37;
     request.media.link.mode = psk::PhysicalLink::adaptiveOfdm;
-    applyLinkOptions(request.media.link, options);
+    if (!applyLinkOptions(request.media.link, options)) return 2;
     if (!instrumentFile.isEmpty()) request.media.instrument = std::make_shared<psk::SignalMonitor>();
 
     const auto save = [&](const StreamResult& result) {
@@ -476,6 +484,24 @@ int main(int argc, char** argv)
     Window window;
     window.show();
     if (arguments.value(1) == QStringLiteral("--instrument-ui")) return checkSignalPanel(window, arguments.value(2));
+    if (arguments.value(1) == QStringLiteral("--media-ui") && (arguments.size() == 6 || arguments.size() == 7)) {
+        bool presetOk = false;
+        const int preset = arguments.size() == 7 ? arguments.at(6).toInt(&presetOk) : -1;
+        if (arguments.size() == 7 && (!presetOk || preset < 0 || preset > 4)) return 2;
+        app.setQuitOnLastWindowClosed(false);
+        QTimer::singleShot(0, &window, [&] {
+            const int status = checkMediaUi(window, arguments.at(2), arguments.at(3), arguments.at(4), arguments.at(5), preset);
+            window.close();
+            QTimer::singleShot(0, &app, [&app, status] { app.exit(status); });
+        });
+        return app.exec();
+    }
+    if (arguments.value(1) == QStringLiteral("--pdf-preview-check") && arguments.size() == 4)
+        return checkPdfPreview(window, arguments.at(2), arguments.at(3));
+    if (arguments.value(1) == QStringLiteral("--comparison-check") && arguments.size() == 5)
+        return checkComparison(window, arguments.at(2), arguments.at(3), arguments.at(4));
+    if (arguments.value(1) == QStringLiteral("--received-video-check") && arguments.size() == 4)
+        return checkReceivedVideo(window, arguments.at(2), arguments.at(3));
     if (arguments.value(1) == QStringLiteral("--snapshot") && arguments.size() >= 3) {
         QTimer ready;
         ready.setInterval(50);
@@ -505,11 +531,9 @@ int main(int argc, char** argv)
             QWidget* target = &window;
             if (page == QStringLiteral("instrument")) target = window.findChild<QWidget*>(QStringLiteral("globalSignalPanel"));
             if (page == QStringLiteral("surface")) {
-                auto* control = window.findChild<QPushButton*>(QStringLiteral("surfaceButton"));
-                if (!control->isEnabled()) { app.exit(3); return; }
-                if (++checks == 1) control->click();
-                if (checks < 15) return;
-                target = window.findChild<QWidget*>(QStringLiteral("berSurface"));
+                const auto* surface = window.findChild<QWidget*>(QStringLiteral("berSurface"));
+                if (!surface || !surface->isVisible() || surface->isWindow()) { app.exit(3); return; }
+                if (++checks < 15) return;
             }
             app.exit(target && target->grab().save(arguments.at(2)) ? 0 : 1);
         });

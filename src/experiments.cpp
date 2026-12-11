@@ -2,7 +2,6 @@
 
 #include <QCheckBox>
 #include <QComboBox>
-#include <QDialog>
 #include <QDir>
 #include <QFileDialog>
 #include <QHeaderView>
@@ -70,17 +69,9 @@ QWidget* Window::buildBer()
     auto* title = new QLabel(QStringLiteral("误码率实验"));
     title->setObjectName(QStringLiteral("title"));
     header->addWidget(title, 1);
-    surfaceButton_ = new QPushButton(QStringLiteral("三维对照"));
-    surfaceButton_->setObjectName(QStringLiteral("surfaceButton"));
-    surfaceButton_->setEnabled(false);
-#ifndef PSKLAB_QT_GRAPHS
-    surfaceButton_->hide();
-#endif
     auto* exportButton = new QPushButton(QStringLiteral("导出 CSV"));
-    header->addWidget(surfaceButton_);
     header->addWidget(exportButton);
     stack->addLayout(header);
-    connect(surfaceButton_, &QPushButton::clicked, this, &Window::showSurface);
     connect(exportButton, &QPushButton::clicked, this, &Window::exportCsv);
 
     auto* controls = new QHBoxLayout;
@@ -103,7 +94,16 @@ QWidget* Window::buildBer()
 
     berPlot_ = new Plot;
     berPlot_->setPlot(QStringLiteral("BER 与 Eb/N₀"), QStringLiteral("−8 至 16 dB，间隔 4 dB"), {}, {}, {});
-    stack->addWidget(berPlot_, 3);
+    auto* charts = new QHBoxLayout;
+    charts->setSpacing(10);
+    charts->addWidget(berPlot_, 3);
+#ifdef PSKLAB_QT_GRAPHS
+    berSurface_ = new QWidget;
+    berSurface_->setObjectName(QStringLiteral("berSurface"));
+    berSurface_->hide();
+    charts->addWidget(berSurface_, 2);
+#endif
+    stack->addLayout(charts, 3);
     sweepNote_ = new QLabel(QStringLiteral("每个采样率使用同一随机比特序列。空心点表示零次误码的 95% 单侧上限。"));
     sweepNote_->setObjectName(QStringLiteral("muted"));
     sweepNote_->setWordWrap(true);
@@ -131,7 +131,6 @@ void Window::startSweep()
         ? std::vector<int>(psk::sampleRates.begin(), psk::sampleRates.end()) : std::vector<int>{config.sampleRate};
     const auto count = static_cast<std::size_t>(sweepBits_->currentData().toInt());
     sweepButton_->setEnabled(false);
-    surfaceButton_->setEnabled(false);
     sweepNote_->setText(QStringLiteral("正在计算 %1 个参数组合…").arg(rates.size() * levels.size()));
     setStatus(QStringLiteral("正在扫描 Eb/N₀…"));
     sweepWatcher_.setFuture(QtConcurrent::run([config, rates, count] {
@@ -158,7 +157,6 @@ void Window::showSweep()
     }
     sweep_ = std::move(result);
     const auto& points = sweep_.points;
-    surfaceButton_->setEnabled(points.size() > levels.size());
     QVector<Trace> traces;
     double floor = -1;
     double totalMs = 0;
@@ -190,6 +188,7 @@ void Window::showSweep()
     berPlot_->setPlot(QStringLiteral("BER 与 Eb/N₀"), QStringLiteral("%1 个参数组合 · 每点 %2 位")
         .arg(points.size()).arg(points.front().bits), QStringLiteral("Eb/N₀ / dB"), QStringLiteral("BER"),
         std::move(traces), QRectF(levels.front() - 0.6, floor, levels.back() - levels.front() + 1.2, -floor), true);
+    updateBerSurface();
     berTable_->setRowCount(static_cast<int>(points.size()));
     for (int i = 0; i < static_cast<int>(points.size()); ++i) {
         const auto& point = points[i];
@@ -207,23 +206,34 @@ void Window::showSweep()
     setStatus(QStringLiteral("扫描完成   %1 个实验点   /   链路耗时 %2 ms").arg(points.size()).arg(totalMs, 0, 'f', 1));
 }
 
-void Window::showSurface()
+void Window::updateBerSurface()
 {
 #ifdef PSKLAB_QT_GRAPHS
-    if (sweep_.points.size() <= levels.size()) return;
-    auto* popup = new QDialog(this);
-    popup->setObjectName(QStringLiteral("berSurface"));
-    popup->setAttribute(Qt::WA_DeleteOnClose);
-    popup->setWindowTitle(QStringLiteral("采样率与 BER 三维对照"));
-    popup->resize(840, 580);
-    auto* layout = new QVBoxLayout(popup);
-    auto* info = new QLabel(QStringLiteral("四条网格对应四种离散采样率。纵轴为 log₁₀(BER)，零误码点显示 95% 上限。"));
-    info->setWordWrap(true);
-    layout->addWidget(info);
-    auto* widget = new SurfaceWidget;
-    layout->addWidget(widget, 1);
-    auto* graph = widget->graph.get();
-    auto* series = new QSurface3DSeries;
+    if (sweep_.points.size() <= levels.size()) {
+        berSurface_->hide();
+        return;
+    }
+    if (!berSurfaceSeries_) {
+        auto* layout = new QVBoxLayout(berSurface_);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(4);
+        layout->addWidget(new QLabel(QStringLiteral("采样率与 BER 三维对照")));
+        auto* widget = new SurfaceWidget;
+        layout->addWidget(widget, 1);
+        auto* graph = widget->graph.get();
+        berSurfaceSeries_ = new QSurface3DSeries;
+        berSurfaceSeries_->setDrawMode(QSurface3DSeries::DrawSurfaceAndWireframe);
+        graph->addSeries(berSurfaceSeries_);
+        if (auto* theme = graph->activeTheme()) {
+            theme->setColorScheme(QGraphsTheme::ColorScheme::Dark);
+            theme->setSeriesColors({QColor("#49bdba")});
+        }
+        graph->axisX()->setTitle(QStringLiteral("Eb/N₀ (dB)"));
+        graph->axisY()->setTitle(QStringLiteral("log₁₀(BER)"));
+        graph->axisZ()->setTitle(QStringLiteral("采样率 (kHz)"));
+        for (auto* axis : {graph->axisX(), graph->axisY(), graph->axisZ()}) axis->setTitleVisible(true);
+        graph->setCameraPosition(42, 22, 123);
+    }
     QSurfaceDataArray grid;
     for (auto rate = psk::sampleRates.crbegin(); rate != psk::sampleRates.crend(); ++rate) {
         QSurfaceDataRow samples;
@@ -237,19 +247,8 @@ void Window::showSurface()
         }
         if (!samples.isEmpty()) grid.append(samples);
     }
-    series->dataProxy()->resetArray(std::move(grid));
-    series->setDrawMode(QSurface3DSeries::DrawSurfaceAndWireframe);
-    graph->addSeries(series);
-    if (auto* theme = graph->activeTheme()) {
-        theme->setColorScheme(QGraphsTheme::ColorScheme::Dark);
-        theme->setSeriesColors({QColor("#49bdba")});
-    }
-    graph->axisX()->setTitle(QStringLiteral("Eb/N₀ (dB)"));
-    graph->axisY()->setTitle(QStringLiteral("log₁₀(BER)"));
-    graph->axisZ()->setTitle(QStringLiteral("采样率 (kHz)"));
-    for (auto* axis : {graph->axisX(), graph->axisY(), graph->axisZ()}) axis->setTitleVisible(true);
-    graph->setCameraPosition(42, 22, 123);
-    popup->show();
+    berSurfaceSeries_->dataProxy()->resetArray(std::move(grid));
+    berSurface_->show();
 #endif
 }
 

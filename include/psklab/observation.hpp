@@ -88,6 +88,7 @@ public:
     };
 
     void setActive(bool active);
+    void clear(SignalSource source);
     std::unique_ptr<Capture> begin(SignalSource source);
     void publish(std::unique_ptr<Capture> capture);
     void observeRun(const Run& run, std::uint64_t sequence, std::chrono::system_clock::time_point completed);
@@ -98,6 +99,7 @@ private:
         std::chrono::steady_clock::time_point next = std::chrono::steady_clock::time_point::min();
         std::shared_ptr<const SignalSnapshot> latest;
         std::uint64_t published = 0;
+        std::uint64_t firstCaptureId = 0;
     };
     mutable std::mutex mutex_;
     std::atomic_bool active_{false};

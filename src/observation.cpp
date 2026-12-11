@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace psk {
 
@@ -40,6 +41,17 @@ void SignalMonitor::setActive(bool active)
     active_.store(active, std::memory_order_relaxed);
 }
 
+void SignalMonitor::clear(SignalSource source)
+{
+    Slot previous;
+    {
+        const std::lock_guard lock(mutex_);
+        auto& slot = slots_.at(static_cast<std::size_t>(source));
+        previous = std::exchange(slot, {});
+        slot.firstCaptureId = nextId_ + 1;
+    }
+}
+
 std::unique_ptr<SignalMonitor::Capture> SignalMonitor::begin(SignalSource source)
 {
     if (!active_.load(std::memory_order_relaxed)) return {};
@@ -63,7 +75,8 @@ void SignalMonitor::publish(std::unique_ptr<Capture> capture)
         std::lock_guard<std::mutex> lock(mutex_);
         auto& data = capture->snapshot;
         auto& slot = slots_.at(static_cast<std::size_t>(data.source));
-        if (capture->generation != generation_ || (slot.latest && slot.latest->captureId >= data.captureId)) return;
+        if (capture->generation != generation_ || data.captureId < slot.firstCaptureId
+            || (slot.latest && slot.latest->captureId >= data.captureId)) return;
         data.sourceCaptures = ++slot.published;
         superseded = std::move(slot.latest);
         slot.latest = std::make_shared<SignalSnapshot>(std::move(data));

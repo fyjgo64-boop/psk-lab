@@ -1,4 +1,5 @@
 #include "signal_ui_check.hpp"
+#include "live_page.hpp"
 #include "window.hpp"
 #include "signal_panel.hpp"
 
@@ -6,27 +7,42 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QEvent>
 #include <QDoubleSpinBox>
-#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSlider>
+#include <QSpinBox>
 #include <QTemporaryDir>
-#include <QThread>
 #include <QTimer>
 #include <QWheelEvent>
 
+#ifdef PSKLAB_QT_MULTIMEDIA
+#include "video_compare.hpp"
+#include <QAudioOutput>
+#include <QMediaPlayer>
+#include <QVideoFrame>
+#include <QVideoSink>
+#endif
+
+#include <cstdio>
+
 namespace {
 
-template <typename Predicate> bool waitFor(Predicate ready)
+template <typename Predicate> bool waitFor(Predicate ready, int timeout = 10000)
 {
-    QElapsedTimer elapsed;
-    elapsed.start();
-    while (!ready() && elapsed.elapsed() < 10000) {
-        QCoreApplication::processEvents();
-        QThread::msleep(5);
-    }
+    if (ready()) return true;
+    QEventLoop loop;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] { if (ready()) loop.quit(); });
+    QTimer::singleShot(timeout, &loop, &QEventLoop::quit);
+    poll.start(20);
+    loop.exec();
     return ready();
 }
 
@@ -34,6 +50,29 @@ template <typename Widget> Widget* control(QWidget& parent, const char* name)
 {
     return parent.findChild<Widget*>(QString::fromLatin1(name));
 }
+
+#ifdef PSKLAB_QT_MULTIMEDIA
+bool checkComparisonEnd(VideoCompare& comparison)
+{
+    auto* original = comparison.findChild<QMediaPlayer*>(QStringLiteral("comparisonOriginalPlayer"));
+    auto* received = comparison.findChild<QMediaPlayer*>(QStringLiteral("comparisonReceivedPlayer"));
+    auto* play = control<QPushButton>(comparison, "comparisonPlay");
+    auto* timeline = control<QSlider>(comparison, "comparisonTimeline");
+    original->audioOutput()->setMuted(true);
+    if (!waitFor([&] { return original->isSeekable() && original->duration() > 3000
+        && received->isSeekable() && received->duration() >= original->duration() - 1000; }, 25000)) return false;
+    const auto nearEnd = original->duration() - 2500;
+    timeline->setValue(qRound(double(nearEnd) / original->duration() * timeline->maximum()));
+    play->click();
+    if (!waitFor([&] {
+        return original->videoSink()->videoFrame().startTime() / 1000 >= nearEnd - 100
+            && received->videoSink()->videoFrame().startTime() / 1000 >= nearEnd - 100;
+    }) || !waitFor([&] { return original->mediaStatus() == QMediaPlayer::EndOfMedia; })) return false;
+    std::fprintf(stderr, "Comparison decoded the tail and reached end-of-media. Source %lld ms, recovered %lld ms.\n",
+        static_cast<long long>(original->duration()), static_cast<long long>(received->duration()));
+    return true;
+}
+#endif
 
 } // namespace
 
@@ -47,8 +86,9 @@ int checkSignalPanel(Window& window, const QString& directory)
         window.selectPage(page);
         if (!launch->isVisible() || !launch->isEnabled()) return 3;
         launch->click();
-        if (!instrument->isVisible()) return 3;
+        if (!instrument->isVisible() || !launch->isChecked()) return 3;
         instrument->close();
+        if (launch->isChecked()) return 3;
     }
     launch->click();
     auto* source = control<QComboBox>(*instrument, "signalSource");
@@ -142,4 +182,171 @@ int checkSignalPanel(Window& window, const QString& directory)
     if (!transfer(QStringLiteral("received-while-closed.txt"))) return 10;
     launch->click();
     return save(QStringLiteral("ui-ofdm-reopened")) ? 0 : 10;
+}
+
+int checkMediaUi(Window& window, const QString& directory, const QString& video,
+                 const QString& fullRecovery, const QString& pdf, int onlyPreset)
+{
+#if defined(PSKLAB_QT_MULTIMEDIA) && defined(Q_OS_WIN)
+    const QDir output(directory);
+    if (directory.isEmpty() || !QDir().mkpath(directory) || !waitFor([&] { return window.hasRun(); })) return 20;
+    window.selectPage(3);
+    control<QLineEdit>(window, "liveInput")->setText(video);
+    auto* start = control<QPushButton>(window, "liveStart");
+    auto* stop = control<QPushButton>(window, "liveStop");
+    auto* compare = control<QPushButton>(window, "liveCompare");
+    auto* preset = control<QComboBox>(window, "livePreset");
+    auto* launch = control<QPushButton>(window, "signalPanelButton");
+    auto* display = static_cast<StreamDisplay*>(control<QWidget>(window, "liveReceivedDisplay"));
+    auto* panel = static_cast<SignalPanel*>(control<QDialog>(window, "globalSignalPanel"));
+    auto* signalExport = control<QPushButton>(*panel, "signalExport");
+    auto* details = control<QLabel>(*panel, "signalDetails");
+    auto* view = control<QComboBox>(*panel, "signalView");
+    control<QCheckBox>(window, "liveHardwareInput")->setChecked(true);
+    control<QComboBox>(window, "livePreviewMode")->setCurrentIndex(1);
+    control<QComboBox>(window, "liveLink")->setCurrentIndex(static_cast<int>(psk::PhysicalLink::adaptiveOfdm));
+    control<QSpinBox>(window, "liveSeconds")->setValue(12);
+
+    for (int index = 0; index < preset->count(); ++index) {
+        if (onlyPreset >= 0 && index != onlyPreset) continue;
+        preset->setCurrentIndex(index);
+        const auto name = preset->currentText();
+        const auto fps = preset->currentData().toPoint().y();
+        const auto recovered = output.filePath(name + QStringLiteral(".mkv"));
+        control<QLineEdit>(window, "liveOutput")->setText(recovered);
+        start->click();
+        const auto running = [&] { return !start->isEnabled() && stop->isEnabled(); };
+        const auto fail = [&](int code) {
+            if (launch->isChecked()) launch->click();
+            if (running()) stop->click();
+            waitFor([&] { return start->isEnabled(); });
+            std::fprintf(stderr, "Live preset %s failed at step %d: %s\n", qPrintable(name), code,
+                qPrintable(control<QLabel>(window, "liveState")->text()));
+            return code;
+        };
+        if (!running() || launch->isChecked() || !waitFor([&] { return display->presentedFrames() >= fps; }, 13000))
+            return fail(21 + index);
+        launch->click();
+        const auto first = output.filePath(name + QStringLiteral("-first.json"));
+        const auto last = output.filePath(name + QStringLiteral("-resumed.json"));
+        view->setCurrentIndex(1);
+        if (!waitFor([&] { return signalExport->isEnabled(); }) || !panel->exportSnapshot(first) || !running())
+            return fail(26 + index);
+        const auto observed = details->text();
+        const auto resumeAt = display->presentedFrames() + fps;
+        launch->click();
+        if (panel->isVisible() || launch->isChecked() || !waitFor([&] { return display->presentedFrames() >= resumeAt; }, 6000)
+            || !running()) return fail(31 + index);
+        launch->click();
+        if (!waitFor([&] { return signalExport->isEnabled() && details->text() != observed; }, 6000)
+            || !panel->exportSnapshot(last) || !running()) return fail(36 + index);
+
+        if (!waitFor([&] { return start->isEnabled(); }, 30000) || !QFileInfo(recovered).isFile())
+            return fail(41 + index);
+        launch->click();
+        QTimer::singleShot(0, &window, [] {
+            if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+                QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
+            }
+        });
+        control<QPushButton>(window, "liveExport")->click();
+        if (!QFileInfo(recovered + QStringLiteral(".json")).isFile()) return 46 + index;
+        std::fprintf(stderr, "Live preset %s recovered %llu displayed frames and passed the instrument toggle.\n",
+            qPrintable(name), static_cast<unsigned long long>(display->presentedFrames()));
+    }
+
+    compare->click();
+    auto* comparison = static_cast<VideoCompare*>(control<QDialog>(window, "videoCompare"));
+    if (!comparison || !comparison->isVisible()) return 51;
+    auto* original = comparison->findChild<QMediaPlayer*>(QStringLiteral("comparisonOriginalPlayer"));
+    auto* received = comparison->findChild<QMediaPlayer*>(QStringLiteral("comparisonReceivedPlayer"));
+    original->audioOutput()->setMuted(true);
+    auto* play = control<QPushButton>(*comparison, "comparisonPlay");
+    auto* timeline = control<QSlider>(*comparison, "comparisonTimeline");
+    if (!waitFor([&] { return original->isSeekable() && received->isSeekable() && received->duration() > 0; }, 20000))
+        return 52;
+    timeline->setValue(qRound(2000.0 / original->duration() * timeline->maximum()));
+    play->click();
+    if (!waitFor([&] { return original->position() >= 2500 && received->position() >= 2350
+        && qAbs(received->position() - original->position()) < 220; })) return 53;
+    play->click();
+    comparison->setRecovered(fullRecovery);
+    if (!checkComparisonEnd(*comparison)) return 55;
+    comparison->close();
+    QCoreApplication::sendPostedEvents(comparison, QEvent::DeferredDelete);
+    return checkPdfPreview(window, directory, pdf);
+#else
+    return 2;
+#endif
+}
+
+int checkPdfPreview(Window& window, const QString& directory, const QString& pdf)
+{
+#ifdef Q_OS_WIN
+    const QDir output(directory);
+    if (!QDir().mkpath(directory) || !waitFor([&] { return window.hasRun(); })) return 2;
+    window.selectPage(2);
+    control<QLineEdit>(window, "transferInput")->setText(pdf);
+    control<QLineEdit>(window, "transferOutput")->setText(output.filePath(QStringLiteral("received.pdf")));
+    control<QComboBox>(window, "transferLink")->setCurrentIndex(1);
+    control<QPushButton>(window, "transferStart")->click();
+    QLabel* pdfPage = nullptr;
+    if (!waitFor([&] {
+        pdfPage = control<QLabel>(window, "receivedPdfPage");
+        return pdfPage && pdfPage->isVisible() && !pdfPage->pixmap().isNull();
+    })) return 56;
+    if (!pdfPage->grab().save(output.filePath(QStringLiteral("received-pdf-preview.png")))) return 57;
+    std::fprintf(stderr, "Recovered PDF rendered in the file transfer page.\n");
+    return 0;
+#else
+    return 2;
+#endif
+}
+
+int checkComparison(Window& window, const QString& directory, const QString& video, const QString& recovery)
+{
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (!QDir().mkpath(directory) || !waitFor([&] { return window.hasRun(); })) return 2;
+    VideoCompare comparison(directory, &window);
+    comparison.setOriginal(video);
+    comparison.setRecovered(recovery);
+    comparison.show();
+    return checkComparisonEnd(comparison) ? 0 : 3;
+#else
+    return 2;
+#endif
+}
+
+int checkReceivedVideo(Window& window, const QString& directory, const QString& video)
+{
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (!QDir().mkpath(directory) || !waitFor([&] { return window.hasRun(); })) return 2;
+    window.selectPage(2);
+    const auto recovered = QDir(directory).filePath(QStringLiteral("received.mp4"));
+    control<QLineEdit>(window, "transferInput")->setText(video);
+    control<QLineEdit>(window, "transferOutput")->setText(recovered);
+    control<QComboBox>(window, "transferLink")->setCurrentIndex(1);
+    control<QPushButton>(window, "transferStart")->click();
+    auto* timeline = control<QSlider>(window, "receivedMediaTimeline");
+    QMediaPlayer* media = nullptr;
+    if (!waitFor([&] {
+        media = window.findChild<QMediaPlayer*>(QStringLiteral("receivedMediaPlayer"));
+        return media && timeline->isVisible() && timeline->isEnabled() && media->duration() >= 2000;
+    })) return 3;
+    media->audioOutput()->setMuted(true);
+    const qint64 target = media->duration() * 7 / 10;
+    timeline->setSliderDown(true);
+    timeline->setSliderPosition(timeline->maximum() * 7 / 10);
+    timeline->setSliderDown(false);
+    if (!waitFor([&] {
+        const auto preview = media->videoSink()->videoFrame();
+        return preview.isValid() && qAbs(media->position() - target) < 80
+            && qAbs(preview.startTime() / 1000 - target) < 180;
+    })) return 4;
+    std::fprintf(stderr, "Recovered video slider reached %lld ms and decoded the matching preview frame.\n",
+        static_cast<long long>(media->position()));
+    return 0;
+#else
+    return 2;
+#endif
 }

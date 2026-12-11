@@ -275,6 +275,7 @@ struct StreamResult {
 };
 
 using StreamPreview = std::function<void(TimedCaptureFrame, const StreamResult&)>;
+psk::SignalSource streamSignalSource(const StreamRequest& request);
 StreamResult streamVideo(const StreamRequest& request, const StreamPreview& preview = {},
                          const TransferCancelled& shouldStop = {});
 bool writeStreamReport(const QString& filename, const StreamRequest& request, const StreamResult& result);

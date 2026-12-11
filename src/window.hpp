@@ -18,10 +18,13 @@ class QLineEdit;
 class QMediaPlayer;
 class QProgressBar;
 class QPushButton;
+class QSlider;
 class QSpinBox;
 class QStackedWidget;
 class QTableWidget;
+class QSurface3DSeries;
 class LivePage;
+class PdfPreview;
 class SignalPanel;
 
 class Window final : public QMainWindow {
@@ -59,12 +62,15 @@ private:
     void updateWave();
     void updateFilter();
     void updateSync();
-    void openSignalPanel();
+    void setSignalPanelVisible(bool visible);
     void startSweep();
     void showSweep();
-    void showSurface();
+    void updateBerSurface();
     void startMedia();
     void showMedia();
+#ifdef PSKLAB_QT_MULTIMEDIA
+    void loadReceivedMedia(bool showVideo);
+#endif
     void captureVideo();
     void exportCsv();
     void saveCharts();
@@ -134,7 +140,8 @@ private:
     QComboBox* sweepBits_ = nullptr;
     QCheckBox* allRates_ = nullptr;
     QPushButton* sweepButton_ = nullptr;
-    QPushButton* surfaceButton_ = nullptr;
+    QWidget* berSurface_ = nullptr;
+    QSurface3DSeries* berSurfaceSeries_ = nullptr;
     QLabel* sweepNote_ = nullptr;
     Plot* berPlot_ = nullptr;
     QTableWidget* berTable_ = nullptr;
@@ -156,8 +163,13 @@ private:
     QTableWidget* report_ = nullptr;
     QStackedWidget* previews_ = nullptr;
     QLabel* preview_ = nullptr;
+    PdfPreview* pdfPreview_ = nullptr;
+    QPushButton* openReceivedFolder_ = nullptr;
     QPushButton* play_ = nullptr;
     QMediaPlayer* player_ = nullptr;
+    QWidget* mediaPlaybackControls_ = nullptr;
+    QSlider* mediaTimeline_ = nullptr;
+    QLabel* mediaTime_ = nullptr;
     LivePage* livePage_ = nullptr;
 };
 

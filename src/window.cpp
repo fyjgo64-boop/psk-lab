@@ -24,6 +24,7 @@
 #include <QRegularExpressionValidator>
 #include <QSaveFile>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTextStream>
@@ -200,11 +201,18 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     topLine->addWidget(choice(pages_, QStringLiteral("连续音视频"), 3, "nav"));
     topLine->addStretch();
     auto* instrumentButton = button(QStringLiteral("信号分析"), "signalPanelButton");
-    instrumentButton->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
-    instrumentButton->setToolTip(QStringLiteral("打开独立的全局信号分析面板（Ctrl+I）"));
+    instrumentButton->setCheckable(true);
+    instrumentButton->setToolTip(QStringLiteral("显示或收起信号分析（Ctrl+I）"));
     topLine->addWidget(instrumentButton);
-    signalPanel_ = new SignalPanel(instrument_, outputRoot_, this);
-    connect(instrumentButton, &QPushButton::clicked, this, &Window::openSignalPanel);
+    signalPanel_ = new SignalPanel(instrument_, outputRoot_, this, [this]() -> std::optional<psk::SignalSource> {
+        if (livePage_ && workspaces_->currentWidget() == livePage_) return livePage_->signalSource();
+        return std::nullopt;
+    });
+    connect(instrumentButton, &QPushButton::toggled, this, &Window::setSignalPanelVisible);
+    connect(signalPanel_, &QDialog::finished, instrumentButton, [instrumentButton] { instrumentButton->setChecked(false); });
+    auto* instrumentShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+I")), this);
+    instrumentShortcut->setContext(Qt::ApplicationShortcut);
+    connect(instrumentShortcut, &QShortcut::activated, instrumentButton, &QPushButton::click);
     engine_ = label(gpuName_.isEmpty() ? QStringLiteral("CPU 后端") : QStringLiteral("CPU / CUDA 可用"), "engine");
     engine_->setToolTip(gpuName_);
     topLine->addWidget(engine_);
@@ -774,12 +782,17 @@ void Window::selectPage(int page)
     workspaces_->setCurrentIndex(page);
 }
 
-void Window::openSignalPanel()
+void Window::setSignalPanelVisible(bool visible)
 {
+    if (!visible) {
+        signalPanel_->hide();
+        return;
+    }
     signalPanel_->show();
     signalPanel_->raise();
     signalPanel_->activateWindow();
-    if (hasRun()) instrument_->observeRun(observations_.run, runSequence_, lastRunCompleted_);
+    if (workspaces_->currentWidget() != livePage_ && hasRun())
+        instrument_->observeRun(observations_.run, runSequence_, lastRunCompleted_);
     signalPanel_->refresh();
 }
 
@@ -817,6 +830,7 @@ void Window::closeEvent(QCloseEvent* event)
         return;
     }
     signalPanel_->close();
+    if (livePage_) livePage_->closePreviews();
     QMainWindow::closeEvent(event);
 }
 

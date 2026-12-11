@@ -3,6 +3,7 @@
 #include "psklab/observation.hpp"
 
 #include <QDialog>
+#include <functional>
 
 class QLabel;
 class QComboBox;
@@ -13,7 +14,8 @@ class Plot;
 
 class SignalPanel final : public QDialog {
 public:
-    SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString outputRoot, QWidget* parent = nullptr);
+    SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString outputRoot, QWidget* parent = nullptr,
+                std::function<std::optional<psk::SignalSource>()> activeSource = {});
     void refresh();
     bool exportSnapshot(const QString& filename) const;
 
@@ -28,6 +30,7 @@ private:
 
     const std::shared_ptr<psk::SignalMonitor> monitor_;
     const QString root_;
+    const std::function<std::optional<psk::SignalSource>()> activeSource_;
     std::shared_ptr<const psk::SignalSnapshot> snapshot_;
     std::uint64_t rendered_ = 0;
     QComboBox* source_;

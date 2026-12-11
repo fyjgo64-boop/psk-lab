@@ -186,8 +186,10 @@ QString eyeReason()
 
 } // namespace
 
-SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString outputRoot, QWidget* parent)
+SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString outputRoot, QWidget* parent,
+                         std::function<std::optional<SignalSource>()> activeSource)
     : QDialog(parent, Qt::Window), monitor_(std::move(monitor)), root_(std::move(outputRoot)),
+      activeSource_(std::move(activeSource)),
       source_(new QComboBox(this)), view_(new QComboBox(this)), node_(new QComboBox(this)),
       details_(new QLabel(this)), measurements_(new QLabel(this)), placeholder_(new QLabel(this)),
       contents_(new QStackedWidget(this)), plot_(new Plot(this)),
@@ -208,7 +210,7 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     source_->setObjectName(QStringLiteral("signalSource"));
     view_->setObjectName(QStringLiteral("signalView"));
     node_->setObjectName(QStringLiteral("signalNode"));
-    source_->addItem(QStringLiteral("跟随最新采样"), -1);
+    source_->addItem(QStringLiteral("自动跟随"), -1);
     for (int i = 0; i < static_cast<int>(SignalSource::count); ++i)
         source_->addItem(signalSourceName(static_cast<SignalSource>(i)), i);
     view_->addItems({QStringLiteral("时域 I/Q"), QStringLiteral("FFT 频谱"), QStringLiteral("眼图"),
@@ -305,7 +307,9 @@ void SignalPanel::refresh()
 {
     if (!isVisible() || freeze_->isChecked()) return;
     const int selected = source_->currentData().toInt();
-    auto next = monitor_->latest(selected < 0 ? std::nullopt : std::optional{static_cast<SignalSource>(selected)});
+    const auto source = selected >= 0 ? std::optional{static_cast<SignalSource>(selected)}
+        : activeSource_ ? activeSource_() : std::nullopt;
+    auto next = monitor_->latest(source);
     if (next == snapshot_) return;
     const bool sameLink = next && snapshot_ && next->source == snapshot_->source && next->mode == snapshot_->mode
         && next->sampleRate == snapshot_->sampleRate;
