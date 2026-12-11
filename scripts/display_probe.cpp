@@ -561,6 +561,9 @@ struct Player {
 
 int record(bool timingOnly, const std::filesystem::path& output, int timeout, int argc, wchar_t** argv)
 {
+    const bool fullscreenTest = !timingOnly && std::any_of(argv + 1, argv + argc, [](const wchar_t* argument) {
+        return std::wstring_view(argument) == L"preview-fullscreen";
+    });
     const auto display = primaryDisplay();
     reportDisplay(display.description);
     reportOutputColor(display.output.Get());
@@ -605,7 +608,14 @@ int record(bool timingOnly, const std::filesystem::path& output, int timeout, in
     bool frameOwned = false;
     try {
         while (WaitForSingleObject(child.process.hProcess, 0) == WAIT_TIMEOUT && seconds(ticks()) < timeout) {
-            if (!preview.window) EnumWindows(findPreview, reinterpret_cast<LPARAM>(&preview));
+            if (!preview.window) {
+                EnumWindows(findPreview, reinterpret_cast<LPARAM>(&preview));
+                if (fullscreenTest && preview.window) {
+                    const BOOL raised = SetWindowPos(preview.window, HWND_TOPMOST, 0, 0, 0, 0,
+                                                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    std::cout << "TestWindowTopmost=" << (raised ? "yes" : "unavailable") << '\n';
+                }
+            }
             RECT client{};
             const bool visible = preview.window && IsWindowVisible(preview.window) && GetClientRect(preview.window, &client);
             if (visible && !reportedBounds) {

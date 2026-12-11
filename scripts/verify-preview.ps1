@@ -12,6 +12,7 @@ param(
     [switch]$Desktop,
     [switch]$DeviceAudio,
     [string]$PresentMon,
+    [switch]$RequirePresentMon,
     [double]$RefreshHz = 180.076,
     [ValidateRange(0, 65534)][int]$Snapshot = 60,
     [ValidateRange(100, 30000)][int]$BitrateKbps = 8000
@@ -31,6 +32,7 @@ if ($Desktop -and -not (Test-Path -LiteralPath $probe -PathType Leaf)) { throw "
 if (($Economy -and $Desktop) -or ($DeviceAudio -and -not $Desktop) -or ($PresentMon -and -not $Desktop)) {
     throw 'Desktop verification uses the native preview. PresentMon and device audio require Desktop.'
 }
+if ($RequirePresentMon -and -not $PresentMon) { throw 'Specify the PresentMon executable with -PresentMon.' }
 if ($PresentMon) { $PresentMon = (Get-Item -LiteralPath $PresentMon).FullName }
 if ($Preset -eq '720p60') { $width = 1280; $height = 720; $fps = 60; $rate = 8; $BitrateKbps = 1800 }
 else { $width = 3840; $height = 2160; $fps = 120; $rate = 24 }
@@ -82,14 +84,19 @@ function Save-EvidenceProcess($Run, [string]$Name, [int]$WaitSeconds) {
 $run = $null
 $pm = $null
 $pmResult = $null
+$pmStartError = $null
 $runResult = $null
 try {
     if ($PresentMon) {
         $pmSession = "PSKLab-$([Guid]::NewGuid().ToString('N').Substring(0, 12))"
-        $pm = Start-EvidenceProcess $PresentMon @('--process_name','PSKLab.exe','--session_name',$pmSession,
-            '--output_file',$presentMonCsv,'--qpc_time','--v1_metrics','--no_console_stats','--no_track_input',
-            '--timed',"$($timeout + 3)",'--terminate_after_timed','--terminate_on_proc_exit') $false
-        Start-Sleep -Milliseconds 800
+        try {
+            $pm = Start-EvidenceProcess $PresentMon @('--process_name','PSKLab.exe','--session_name',$pmSession,
+                '--output_file',$presentMonCsv,'--qpc_time','--v1_metrics','--no_console_stats','--no_track_input',
+                '--timed',"$($timeout + 3)",'--terminate_after_timed','--terminate_on_proc_exit') $false
+            [void]$pm.Process.WaitForExit(800)
+        } catch {
+            $pmStartError = $_.Exception.Message
+        }
     }
     if ($Desktop) {
         $run = Start-EvidenceProcess $probe (@('desktop',$desktopCsv,"$timeout",$app) + $options) $true
@@ -102,10 +109,20 @@ try {
     if ($pm) { $pmResult = Save-EvidenceProcess $pm 'presentmon' ([Math]::Max(3, $timeout - $Seconds + 4)) }
 }
 
+$pmHasTrace = $PresentMon -and (Test-Path -LiteralPath $presentMonCsv -PathType Leaf) -and
+    (Get-Item -LiteralPath $presentMonCsv).Length -gt 0
+$pmComplete = $pmHasTrace -and $pmResult.Exit -eq 0 -and -not $pmResult.TimedOut
+if ($PresentMon -and -not $pmComplete) {
+    $pmDetail = if ($pmStartError) { $pmStartError } else { "exit=$($pmResult.Exit), timed out=$($pmResult.TimedOut)" }
+    if ($pmHasTrace) { Write-Warning "PresentMon exited before completing ($pmDetail). The existing CSV will be checked." }
+    else { Write-Warning "PresentMon did not produce a CSV ($pmDetail). Desktop evidence will be used." }
+}
 $summary = [ordered]@{
     app_sha256 = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
     app_path = $app; command_arguments = $options; process = $runResult
     desktop_enabled = $Desktop.IsPresent; presentmon = $pmResult; instrument_enabled = $Instrument.IsPresent
+    presentmon_csv_available = $pmHasTrace; presentmon_required = $RequirePresentMon.IsPresent; presentmon_start_error = $pmStartError
+    dual_track_passed = $null; instrument_passed = $null; preview_evidence_passed = $null
 }
 $metricsPath = "$target.json"
 if (-not (Test-Path -LiteralPath $metricsPath)) {
@@ -126,15 +143,30 @@ if ($pass) {
         $pass = $pass -and $summary.instrument_passed
     }
     if (-not $Economy) {
-        $evidence = @('evidence',$sourcePath,$target,$trace,(Join-Path $output 'evidence.json'),'--seconds',"$Seconds",'--fps',"$fps")
+        $evidencePath = Join-Path $output 'evidence.json'
+        $evidence = @('evidence',$sourcePath,$target,$trace,$evidencePath,'--seconds',"$Seconds",'--fps',"$fps")
         if ($Desktop) { $evidence += @('--desktop-csv',$desktopCsv,'--refresh',"$RefreshHz") }
-        if ($PresentMon -and (Test-Path -LiteralPath $presentMonCsv)) { $evidence += @('--presentmon-csv',$presentMonCsv) }
+        if ($pmHasTrace) { $evidence += @('--presentmon-csv',$presentMonCsv) }
         & $Python (Join-Path $PSScriptRoot 'verify-preview.py') @evidence
         $summary.preview_evidence_passed = $LASTEXITCODE -eq 0
         $pass = $pass -and $summary.preview_evidence_passed
     }
 }
-$summary.passed = $pass -and $runResult.Exit -eq 0 -and (-not $PresentMon -or ($pmResult.Exit -eq 0 -and (Test-Path -LiteralPath $presentMonCsv)))
+$summary.passed = $pass -and $runResult.Exit -eq 0 -and (-not $RequirePresentMon -or $pmComplete)
+if (-not $summary.passed) {
+    $summary.failed_checks = @(
+        if ($runResult.Exit -ne 0 -or $runResult.TimedOut -or -not $metrics.written) { 'preview process' }
+        if ($summary.dual_track_passed -eq $false) { 'dual-track recovery' }
+        if ($summary.instrument_passed -eq $false) { 'signal snapshot' }
+        if ($summary.preview_evidence_passed -eq $false) {
+            if (Test-Path -LiteralPath $evidencePath -PathType Leaf) {
+                $checks = (Get-Content -Raw -LiteralPath $evidencePath | ConvertFrom-Json).checks
+                $checks.PSObject.Properties | Where-Object { $_.Value -eq $false } | ForEach-Object Name
+            } else { 'preview evidence' }
+        }
+        if ($RequirePresentMon -and -not $pmComplete) { 'PresentMon CSV' }
+    )
+}
 $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'run.json') -Encoding utf8
-if (-not $summary.passed) { throw "Preview acceptance did not pass. See $output." }
+if (-not $summary.passed) { throw "Preview acceptance did not pass ($($summary.failed_checks -join ', ')). See $output." }
 Write-Host "Preview accepted. See $output."

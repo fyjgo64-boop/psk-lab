@@ -131,18 +131,77 @@ def read_csv(path):
         return list(csv.DictReader(stream))
 
 
-def desktop_sequence(path, expected, frequency, refresh):
+def corroborate_desktop_gaps(distinct, unreadable_ticks, trace, statistics, frequency, refresh):
+    markers, ticks = zip(*distinct) if distinct else ((), ())
+    if len(markers) < 2 or any(right <= left for left, right in zip(markers, markers[1:])):
+        return []
+    if any(right <= left for left, right in zip(ticks, ticks[1:])):
+        return []
+
+    # GetLastPresentCount identifies the submission. GetFrameStatistics identifies a flip at a vblank.
+    presents = [int(row['present_count']) for row in trace if int(row['dxgi_status']) == 0]
+    if any(right <= left for left, right in zip(presents, presents[1:])):
+        return []
+    observations = {}
+    last_present = last_refresh = last_qpc = 0
+    for row in statistics:
+        present, refresh_count, sync_count, qpc = (int(row[key]) for key in
+            ('present_count', 'present_refresh_count', 'sync_refresh_count', 'sync_qpc'))
+        if present <= last_present or refresh_count <= last_refresh or qpc <= last_qpc:
+            return []
+        last_present, last_refresh, last_qpc = present, refresh_count, qpc
+        if refresh_count == sync_count:
+            observations[present] = (refresh_count, qpc)
+
+    # Tie each recovered ID to a different unreadable desktop sample near that observed refresh.
+    tolerance = round(frequency / (2 * refresh))
+    samples = sorted(unreadable_ticks)
+    last_sample = -1
+    confirmed = []
+    captured = set(markers)
+    for frame in trace:
+        marker, present = int(frame['marker_id']), int(frame['present_count'])
+        if marker in captured or present not in observations or int(frame['dxgi_status']) != 0:
+            continue
+        index = bisect.bisect_left(markers, marker)
+        if not 0 < index < len(markers):
+            continue
+        refresh_count, qpc = observations[present]
+        if not ticks[index - 1] < qpc < ticks[index] or not 0 < int(frame['present_call_qpc']) <= qpc:
+            continue
+        sample = bisect.bisect_left(samples, max(ticks[index - 1] + 1, qpc - tolerance), lo=last_sample + 1)
+        if sample == len(samples) or samples[sample] >= ticks[index] or samples[sample] > qpc + tolerance:
+            continue
+        last_sample = sample
+        confirmed.append({'marker_id': marker, 'present_id': present, 'refresh_count': refresh_count,
+                          'sync_qpc': qpc, 'unreadable_sample_qpc': samples[sample]})
+    return confirmed
+
+
+def desktop_sequence(path, expected, frequency, refresh, trace, statistics_path):
     rows = read_csv(path)
     desktop = [(int(row['marker_id']), int(row['qpc_ticks'])) for row in rows if row['sample_status'] == 'marker']
     distinct = [(marker, tick) for index, (marker, tick) in enumerate(desktop)
                 if index == 0 or desktop[index - 1][0] != marker]
     ticks = [tick for _, tick in distinct]
+    pixel_sequence = marker_sequence([marker for marker, _ in distinct], expected)
+    confirmed = []
+    verified = distinct
+    if pixel_sequence['missing'] and statistics_path.is_file():
+        unreadable_ticks = [int(row['qpc_ticks']) for row in rows if row['sample_status'] == 'invalid-marker']
+        confirmed = corroborate_desktop_gaps(distinct, unreadable_ticks, trace, read_csv(statistics_path), frequency, refresh)
+        if confirmed:
+            flip_samples = [(item['marker_id'], item['sync_qpc']) for item in confirmed]
+            verified = sorted(distinct + flip_samples, key=lambda item: item[1])
     slots = {}
     for delta in np.diff(ticks):
         count = round(int(delta) * refresh / frequency)
         slots[str(count)] = slots.get(str(count), 0) + 1
-    return {'marker_sequence': marker_sequence([marker for marker, _ in distinct], expected),
+    return {'marker_sequence': pixel_sequence,
             'composition_cadence': intervals(ticks, frequency), 'refresh_hz': refresh, 'approx_refresh_intervals': slots,
+            'confirmed_by_flip_statistics': confirmed,
+            'verified_sequence': marker_sequence([marker for marker, _ in verified], expected),
+            'verified_cadence': intervals([tick for _, tick in verified], frequency),
             'consecutive_same_marker_samples': len(desktop) - len(distinct),
             'accumulated_frames_gt_one_rows': sum(int(row['accumulated_frames']) > 1 for row in rows),
             'readback_backlog_rows': sum(row['sample_status'] == 'readback-backlog' for row in rows)}
@@ -253,9 +312,10 @@ def evidence(args):
         'realtime_application': args.fps * 0.97 <= analysis['application']['submitted_cadence'].get('fps', 0) <= args.fps * 1.05,
     }
     if args.desktop_csv:
-        analysis['desktop'] = desktop_sequence(args.desktop_csv, expected, clock, args.refresh)
-        checks['desktop'] = analysis['desktop']['marker_sequence']['complete_order'] and display_cadence_passes(
-            analysis['desktop']['composition_cadence'], args.fps, args.refresh)
+        analysis['desktop'] = desktop_sequence(args.desktop_csv, expected, clock, args.refresh, rows,
+                                               Path(str(args.trace) + '.dxgi.csv'))
+        checks['desktop'] = analysis['desktop']['verified_sequence']['complete_order'] and display_cadence_passes(
+            analysis['desktop']['verified_cadence'], args.fps, args.refresh)
     if args.presentmon_csv:
         analysis['presentmon'] = presentmon_sequence(args.presentmon_csv, rows, expected, clock)
         checks['presentmon'] = analysis['presentmon']['displayed_sequence']['complete_order'] and display_cadence_passes(

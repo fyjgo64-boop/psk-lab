@@ -119,7 +119,7 @@ foreach ($state in 'off', 'on') {
     -Source .local/task12/source-720p60.mov -OutputDir .local/task12/retest-720p -Instrument
 ```
 
-脚本默认使用 2560×1440 D3D11 离屏目标和接收 PCM 软件时钟。`gpu-frames.csv.decode.csv` 记录每个 NVDEC 映射与纹理移交，`gpu-frames.csv` 记录 GPU 缩放及应用提交。`-Desktop` 通过可见窗口测实际桌面编号序列，可用 `-PresentMon` 加入 OS 呈现时序。现场步骤、目标采样范围及结果见 [任务 12 验收](docs/实验报告.md#任务-12-4k120-全分辨率解码与-2k-高刷显示)。
+脚本默认使用 2560×1440 D3D11 离屏目标和接收 PCM 软件时钟。`gpu-frames.csv.decode.csv` 记录每个 NVDEC 映射与纹理移交，`gpu-frames.csv` 记录 GPU 缩放及应用提交。`-Desktop` 记录实际桌面编号和 DXGI 翻转统计。桌面采样读不出编号的刷新需要匹配该帧的实际呈现 ID，原始读号与复核结果均保存在 `evidence.json`。`-PresentMon` 补采独立 CSV，可用 `-RequirePresentMon` 将 CSV 列为通过条件。现场步骤、目标采样范围及结果见 [任务 12 验收](docs/实验报告.md#任务-12-4k120-全分辨率解码与-2k-高刷显示)。
 
 ### 麦克风采集连续性
 
