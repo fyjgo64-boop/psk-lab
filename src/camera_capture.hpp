@@ -11,6 +11,7 @@
 #include <QVideoSink>
 
 QJsonObject cameraInventory();
+int checkCameraFormatChoice();
 class CameraMicrophone;
 
 class CameraCapture {

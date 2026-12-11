@@ -1,7 +1,10 @@
 #include "av_playback.hpp"
 
 #include "av_container.hpp"
+#include "bilibili_live.hpp"
 #include "live_page.hpp"
+
+#include <QUrl>
 
 #ifdef PSKLAB_QT_MULTIMEDIA
 #include <QAudioSink>
@@ -20,8 +23,12 @@ int playbackPrefillMs(const StreamRequest& request, bool deviceClockCapture)
 {
     if (deviceClockCapture) return 650;
     if (request.media.videoFps > 60) return 250;
-    // A paced local file can deliver a decoder burst after a gap longer than the
-    // old 200 ms reserve. Keep more real PCM queued without changing live URLs.
+    if (request.liveInput) {
+        const auto scheme = QUrl(request.media.input).scheme();
+        // HTTP-FLV and HLS can deliver audio in bursts around video decoding.
+        if (scheme == QStringLiteral("http") || scheme == QStringLiteral("https")
+            || isBilibiliLiveLink(request.media.input)) return 700;
+    }
     return !request.liveInput && !request.capture ? 400 : 200;
 }
 

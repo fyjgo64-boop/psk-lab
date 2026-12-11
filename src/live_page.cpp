@@ -1,6 +1,7 @@
 #include "live_page.hpp"
 #include "av_container.hpp"
 #include "av_playback.hpp"
+#include "bilibili_live.hpp"
 #include "native_preview.hpp"
 
 #include <QCheckBox>
@@ -201,6 +202,7 @@ StreamDisplay::StreamDisplay(QWidget* parent) : QWidget(parent)
 void StreamDisplay::display(QImage image)
 {
     if (image.isNull()) return;
+    previewFrameSize_ = image.size();
     image_ = std::move(image);
     changed_ = true;
     repaint();
@@ -210,6 +212,7 @@ bool StreamDisplay::submit(TimedCaptureFrame frame)
 {
     if (frame.gpuImage) {
         if (!native_ || !native_->submit(*frame.gpuImage, frame.videoIndex, frame.ptsMs)) return false;
+        previewFrameSize_ = NativePreview::frameSize(*frame.gpuImage);
         recordPresented();
         return true;
     }
@@ -299,6 +302,7 @@ void StreamDisplay::reset(int pacedFps, bool tracePaint, qint64 captureIndex)
     captured_ = {};
     captureIndex_ = captureIndex;
     image_ = {};
+    previewFrameSize_ = QSize{};
     presented_ = 0;
     firstPresentationNs_ = 0;
     lastPresentationNs_ = 0;
@@ -511,7 +515,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     previewMode_ = new QComboBox;
     previewMode_->setObjectName(QStringLiteral("livePreviewMode"));
     previewMode_->addItems({QStringLiteral("自动"), QStringLiteral("GPU 全分辨率"), QStringLiteral("省资源（480×270）")});
-    previewMode_->setToolTip(QStringLiteral("自动模式在 Windows 文件预览中使用 GPU 全分辨率。摄像头沿用低延迟预览。"));
+    previewMode_->setToolTip(QStringLiteral("Windows 自动模式优先以 GPU 全分辨率预览文件、摄像头和 B 站直播。省资源模式固定为 480×270。"));
     options->addWidget(liveLabel(QStringLiteral("接收预览")), 2, 4);
     options->addWidget(previewMode_, 2, 5, 1, 3);
     form->addLayout(options);
@@ -571,7 +575,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     connect(source_, &QComboBox::currentIndexChanged, this, [this, browse](int index) {
         const bool url = source_->currentData().toString() == QStringLiteral("live-url");
         input_->setVisible(index == 0 || url);
-        input_->setPlaceholderText(url ? QStringLiteral("输入实时源地址（如 RTSP 或 SRT）")
+        input_->setPlaceholderText(url ? QStringLiteral("粘贴 B 站直播间链接或实时媒体流地址")
                                        : QStringLiteral("按媒体时间读取本机视频"));
         browse->setVisible(index == 0);
         hwInput_->setEnabled(index == 0 || url);
@@ -583,9 +587,14 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
         refreshMicrophones();
 #endif
     });
+    connect(input_, &QLineEdit::textChanged, this, [this](const QString& text) {
+        if (!running() && source_->currentIndex() == 0 && isBilibiliLiveLink(text)) {
+            source_->setCurrentIndex(source_->findData(QStringLiteral("live-url")));
+        }
 #ifdef PSKLAB_QT_MULTIMEDIA
-    connect(input_, &QLineEdit::textChanged, this, &LivePage::updateComparisonButton);
+        updateComparisonButton();
 #endif
+    });
     connect(preset_, &QComboBox::currentIndexChanged, this, [this](int index) {
         constexpr std::array<int, 5> bitrates{900, 1800, 3500, 6500, 8000};
         constexpr std::array<int, 5> rateIndices{1, 2, 2, 3, 4};
@@ -732,7 +741,9 @@ void LivePage::start()
     request.media.link.fadeDepth = config.channel.fadeDepth;
     request.media.link.fec = fec_->isChecked();
     request.bitrateKbps = bitrate_->value();
-    request.liveInput = source_->currentData().toString() == QStringLiteral("live-url");
+    const bool urlSource = source_->currentData().toString() == QStringLiteral("live-url");
+    const bool bilibili = (urlSource || source_->currentIndex() == 0) && isBilibiliLiveLink(request.media.input);
+    request.liveInput = bilibili || urlSource;
     request.audio = audio_->isChecked();
     request.hardwareInput = (request.liveInput || source_->currentIndex() == 0) && hwInput_->isChecked();
     request.workers = config.backend == psk::Backend::cuda ? 1 : 3;
@@ -770,9 +781,9 @@ void LivePage::start()
     if (request.audio) avPlayback_ = std::make_unique<AvPlayback>(request);
     const bool windows = QGuiApplication::platformName() == QStringLiteral("windows");
     const bool pacedPreview = !request.audio && !request.capture && !request.liveInput && windows;
-    image_->reset(pacedPreview ? format.y() : 0);
-    const bool forceNative = previewMode_->currentIndex() == 1 && !request.capture;
-    const bool autoNative = previewMode_->currentIndex() == 0 && windows && !request.capture && !request.liveInput;
+    image_->reset(pacedPreview ? request.media.videoFps : 0);
+    const bool forceNative = previewMode_->currentIndex() == 1;
+    const bool autoNative = previewMode_->currentIndex() == 0 && windows && (!request.liveInput || bilibili);
     if ((forceNative || autoNative) && image_->configureNative(windows, image_->size(), false, -1))
         request.nativePreview = image_->nativePreview();
     if (forceNative && !request.nativePreview) {
@@ -794,11 +805,12 @@ void LivePage::start()
     qualityButton_->setEnabled(false);
     exportButton_->setEnabled(false);
     output_->setText(request.media.output);
-    state_->setText(QStringLiteral("正在启动硬件编码、通信链路和接收解码…"));
+    state_->setText(bilibili ? QStringLiteral("正在解析 B 站直播间并接入收发链路…")
+                           : QStringLiteral("正在启动硬件编码、通信链路和接收解码…"));
     const bool nativeClock = image_->startNativeClock([this] { poll(); });
     playbackTimer_->setSingleShot(pacedPreview && !nativeClock);
     if (!nativeClock) playbackTimer_->start(request.audio ? (request.nativePreview ? 2 : 4)
-        : pacedPreview ? image_->nextPreviewPollMs() : previewPollIntervalMs(format.y()));
+        : pacedPreview ? image_->nextPreviewPollMs() : previewPollIntervalMs(request.media.videoFps));
     watcher_.setFuture(QtConcurrent::run([this, request, playback = playback_] {
         return streamVideo(request, [playback](TimedCaptureFrame frame, const StreamResult& stats) {
             playback->update(std::move(frame), stats);
@@ -903,10 +915,14 @@ void LivePage::showStats(const StreamResult& stats)
     const auto previewFps = playback_ ? image_->framesPerSecond() : stats.presentationFps;
     const auto capture = playback_ && request_.capture ? request_.capture->stats() : stats.capture;
     const auto mibText = [](std::uint64_t bytes) { return bytes ? QStringLiteral("%1 MiB").arg(bytes / mib, 0, 'f', 1) : QStringLiteral("—"); };
+    const auto resolution = [](QSize size) {
+        return size.isEmpty() ? QStringLiteral("—") : QStringLiteral("%1×%2").arg(size.width()).arg(size.height());
+    };
     const auto videoStage = request_.nativePreview ? QStringLiteral("GPU 提交") : QStringLiteral("预览绘制");
     QStringList labels{QStringLiteral("编码 / 解码 / %1帧").arg(videoStage), QStringLiteral("解码 / %1帧率").arg(videoStage),
         QStringLiteral("通信帧错误 / 总数"), QStringLiteral("纠错前位错误 / 总数"), QStringLiteral("视频丢帧 / 采集覆盖"),
-        QStringLiteral("采集分辨率 / 实测帧率"), QStringLiteral("采集限速 / 预览队列丢帧"),
+        QStringLiteral("采集分辨率 / 实测帧率"), QStringLiteral("摄像头编码尺寸 / 帧率"),
+        QStringLiteral("接收预览分辨率"), QStringLiteral("采集限速 / 预览队列丢帧"),
         QStringLiteral("净空口吞吐"), QStringLiteral("首帧到达"), QStringLiteral("通信延迟 P95 / 峰值"),
         QStringLiteral("三进程工作集峰值"), QStringLiteral("GPU 显存基线 / 峰值"), QStringLiteral("压缩在途峰值"),
         QStringLiteral("PSNR / SSIM")};
@@ -916,6 +932,9 @@ void LivePage::showStats(const StreamResult& stats)
         QStringLiteral("%1 / %2").arg(playback_ ? 0 : std::max(0, media.encodedFrames - media.decodedFrames)).arg(capture.overwritten),
         capture.received > 0 ? QStringLiteral("%1×%2 / %3 fps").arg(capture.inputSize.width()).arg(capture.inputSize.height())
             .arg(capture.inputFps, 0, 'f', 1) : QStringLiteral("—"),
+        request_.cameraInput ? QStringLiteral("%1 / %2 fps").arg(resolution(streamCanvasSize(request_.media.videoHeight)))
+            .arg(request_.media.videoFps) : QStringLiteral("—"),
+        resolution(image_->previewFrameSize()),
         QStringLiteral("%1 / %2").arg(capture.rateLimited).arg(playback_ ? playback_->dropped() : stats.previewDroppedFrames),
         airtime > 0 ? QStringLiteral("%1 kbit/s").arg(media.recoveredBytes * 8 / airtime / 1000, 0, 'f', 1) : QStringLiteral("—"),
         stats.firstFrameMs > 0 ? QStringLiteral("%1 ms").arg(stats.firstFrameMs, 0, 'f', 1) : QStringLiteral("—"),
@@ -935,7 +954,8 @@ void LivePage::showStats(const StreamResult& stats)
     }
     metrics_->setRowCount(labels.size());
     for (int i = 0; i < labels.size(); ++i) {
-        if (!metrics_->item(i, 0)) metrics_->setItem(i, 0, new QTableWidgetItem(labels.at(i)));
+        if (!metrics_->item(i, 0)) metrics_->setItem(i, 0, new QTableWidgetItem);
+        metrics_->item(i, 0)->setText(labels.at(i));
         if (!metrics_->item(i, 1)) metrics_->setItem(i, 1, new QTableWidgetItem);
         auto* item = metrics_->item(i, 1);
         item->setText(values.at(i));

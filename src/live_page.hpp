@@ -102,6 +102,7 @@ public:
     bool traceTailReady() const;
     int nextPreviewPollMs() const;
     std::uint64_t presentedFrames() const { return presented_; }
+    QSize previewFrameSize() const { return previewFrameSize_; }
     double framesPerSecond() const;
     void recordPlayback(StreamResult& result, std::uint64_t queueDrops) const;
 
@@ -120,6 +121,7 @@ private:
     std::vector<PaintSample> paintSamples_;
     bool tracePaint_ = false;
     QImage image_;
+    QSize previewFrameSize_;
     QImage captured_;
     qint64 captureIndex_ = -1;
     QWidget* nativeSurface_ = nullptr;

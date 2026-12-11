@@ -35,16 +35,16 @@ if(PSKLAB_CUDA)
 endif()
 
 if(PSKLAB_GUI)
-    find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets Concurrent)
+    find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets Concurrent Network)
     find_package(Qt6 6.12 QUIET COMPONENTS GraphsWidgets)
     find_package(Qt6 6.12 QUIET COMPONENTS MultimediaWidgets)
     add_executable(PSKLab WIN32
         src/main.cpp src/window.cpp src/plot.cpp src/media.cpp src/experiments.cpp src/transfer_page.cpp
-        src/stream.cpp src/live_page.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
+        src/stream.cpp src/bilibili_live.cpp src/live_page.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
         src/native_preview.cpp
         src/signal_panel.cpp src/signal_report.cpp src/signal_ui_check.cpp
     )
-    target_link_libraries(PSKLab PRIVATE psk_core Qt6::Widgets Qt6::Concurrent)
+    target_link_libraries(PSKLab PRIVATE psk_core Qt6::Widgets Qt6::Concurrent Qt6::Network)
     if(WIN32)
         target_sources(PSKLab PRIVATE src/pdf_preview.cpp)
         target_link_libraries(PSKLab PRIVATE d3d11 dxgi d3dcompiler)
@@ -78,9 +78,13 @@ include(CTest)
 if(BUILD_TESTING)
     add_test(NAME dsp_and_link COMMAND psklab_check)
     if(PSKLAB_GUI)
+        add_test(NAME bilibili_live_resolver COMMAND PSKLab --test-bilibili-live)
+        set_tests_properties(bilibili_live_resolver PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         add_test(NAME av_capture_timing COMMAND PSKLab --test-av-timing)
         set_tests_properties(av_capture_timing PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         if(TARGET Qt6::MultimediaWidgets)
+            add_test(NAME camera_format_choice COMMAND PSKLab --test-camera-format)
+            set_tests_properties(camera_format_choice PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
             add_test(NAME microphone_capture COMMAND PSKLab --test-microphone-capture)
             set_tests_properties(microphone_capture PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1")
         endif()

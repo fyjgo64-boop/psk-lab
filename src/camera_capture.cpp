@@ -15,6 +15,43 @@
 #include <cmath>
 #include <tuple>
 
+namespace {
+
+auto formatRank(QSize size, double minFps, double maxFps, int height, int fps)
+{
+    const double shortfall = std::max(0.0, fps - maxFps);
+    const double highMinimum = std::max(0.0, minFps - fps);
+    const double sizeDifference = std::abs(size.height() - height) + std::abs(size.width() - size.height() * (16.0 / 9));
+    // Keep the requested spatial detail when the sensor cannot supply both the size and frame rate.
+    return std::tuple(sizeDifference, maxFps < fps * 0.97, shortfall + highMinimum, std::abs(maxFps - fps));
+}
+
+void limitCameraEncoding(MediaRequest& media, QSize resolution, double maxFps)
+{
+    if (resolution.isValid()) {
+        const int height = resolution.height() - (resolution.height() % 2);
+        media.videoHeight = std::min(media.videoHeight, std::max(360, height));
+    }
+    if (maxFps > 0) media.videoFps = std::min(media.videoFps, std::max(1, qRound(maxFps)));
+}
+
+} // namespace
+
+int checkCameraFormatChoice()
+{
+    if (!(formatRank({1280, 720}, 30, 30, 720, 60) < formatRank({640, 480}, 60, 60, 720, 60))
+        || !(formatRank({1280, 720}, 30, 30, 720, 60) < formatRank({1280, 720}, 10, 10, 720, 60))) return 1;
+    MediaRequest media;
+    media.videoHeight = 2160;
+    media.videoFps = 120;
+    limitCameraEncoding(media, {1280, 720}, 29.97);
+    if (media.videoHeight != 720 || media.videoFps != 30) return 2;
+    media.videoHeight = 360;
+    media.videoFps = 30;
+    limitCameraEncoding(media, {1920, 1080}, 60);
+    return media.videoHeight == 360 && media.videoFps == 30 ? 0 : 3;
+}
+
 class CameraMicrophone final : public QObject {
 public:
     CameraMicrophone(const QAudioDevice& device, const QAudioFormat& format, std::shared_ptr<CaptureFrames> capture)
@@ -124,12 +161,31 @@ QJsonObject cameraInventory()
 }
 
 CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request, const QAudioDevice& microphone)
-    : camera_(device), capture_(std::make_shared<CaptureFrames>(request.media.videoFps, request.audio,
-          std::llround(request.media.videoSeconds * 1000000)))
+    : camera_(device)
 {
     request.cameraInput = true;
     request.cameraName = device.description();
     request.media.input = request.cameraName;
+    request.cameraPresetHeight = request.media.videoHeight;
+    request.cameraPresetFps = request.media.videoFps;
+    const auto formats = device.videoFormats();
+    if (!formats.isEmpty()) {
+        const auto score = [&](const QCameraFormat& format) {
+            return formatRank(format.resolution(), format.minFrameRate(), format.maxFrameRate(),
+                              request.media.videoHeight, request.media.videoFps);
+        };
+        const auto selected = std::min_element(formats.cbegin(), formats.cend(),
+            [&](const auto& left, const auto& right) { return score(left) < score(right); });
+        camera_.setCameraFormat(*selected);
+        const auto negotiated = camera_.cameraFormat();
+        request.cameraFormatSize = negotiated.resolution();
+        request.cameraFormatMinFps = negotiated.minFrameRate();
+        request.cameraFormatMaxFps = negotiated.maxFrameRate();
+        request.cameraPixelFormat = QVideoFrameFormat::pixelFormatToString(negotiated.pixelFormat());
+        limitCameraEncoding(request.media, request.cameraFormatSize, request.cameraFormatMaxFps);
+    }
+    capture_ = std::make_shared<CaptureFrames>(request.media.videoFps, request.audio,
+        std::llround(request.media.videoSeconds * 1000000));
     request.capture = capture_;
     if (request.audio) {
         if (microphone.isNull()) {
@@ -150,27 +206,6 @@ CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request
                 microphoneDevice_ = microphone;
             }
         }
-    }
-    const auto formats = device.videoFormats();
-    if (!formats.isEmpty()) {
-        const auto score = [&](const QCameraFormat& candidate) {
-            const auto size = candidate.resolution();
-            const double fpsShortfall = std::max(0.0, request.media.videoFps - static_cast<double>(candidate.maxFrameRate()));
-            const double highMinimum = std::max(0.0, static_cast<double>(candidate.minFrameRate()) - request.media.videoFps);
-            const double heightDifference = std::abs(size.height() - request.media.videoHeight);
-            const double aspectDifference = std::abs(size.width() - size.height() * (16.0 / 9));
-            const bool tooSlow = candidate.maxFrameRate() < request.media.videoFps * 0.97;
-            return std::tuple(tooSlow, tooSlow ? fpsShortfall : 0.0, heightDifference + aspectDifference,
-                              fpsShortfall + highMinimum, std::abs(candidate.maxFrameRate() - request.media.videoFps));
-        };
-        const auto selected = std::min_element(formats.cbegin(), formats.cend(),
-            [&](const auto& left, const auto& right) { return score(left) < score(right); });
-        camera_.setCameraFormat(*selected);
-        const auto negotiated = camera_.cameraFormat();
-        request.cameraFormatSize = negotiated.resolution();
-        request.cameraFormatMinFps = negotiated.minFrameRate();
-        request.cameraFormatMaxFps = negotiated.maxFrameRate();
-        request.cameraPixelFormat = QVideoFrameFormat::pixelFormatToString(negotiated.pixelFormat());
     }
     session_.setCamera(&camera_);
     session_.setVideoSink(&sink_);

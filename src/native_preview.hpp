@@ -25,6 +25,7 @@ public:
     QJsonObject report();
     QImage snapshot();
     bool writeTrace(const QString& filename);
+    static QSize frameSize(const GpuVideoFrame& frame);
     static int markerLightness(const GpuVideoFrame& frame);
 
 private:

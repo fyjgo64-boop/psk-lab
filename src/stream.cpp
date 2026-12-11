@@ -1,5 +1,6 @@
 #include "stream.hpp"
 #include "av_container.hpp"
+#include "bilibili_live.hpp"
 #include "native_preview.hpp"
 
 #include "psklab/resources.hpp"
@@ -16,6 +17,7 @@
 #include <QLibrary>
 #include <QPainter>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QThread>
@@ -337,6 +339,7 @@ private:
 
 struct ProcessLog {
     VideoPacketTimestamps* videoTimestamps = nullptr;
+    bool redactUrls = false;
     QByteArray tail;
     QByteArray pending;
     int frames = 0;
@@ -379,7 +382,12 @@ struct ProcessLog {
             if (!line.trimmed().isEmpty() && !line.contains('=') && !line.startsWith("psk-video-ts "))
                 errors.push_back(QString::fromLocal8Bit(line).trimmed());
         }
-        return errors.mid(std::max<qsizetype>(0, errors.size() - 5)).join(u'\n');
+        auto diagnostic = errors.mid(std::max<qsizetype>(0, errors.size() - 5)).join(u'\n');
+        if (redactUrls) {
+            static const QRegularExpression address(QStringLiteral(R"(https?://[^\s"'<>]+)"));
+            diagnostic.replace(address, QStringLiteral("[B 站直播流]"));
+        }
+        return diagnostic;
     }
 };
 
@@ -432,7 +440,8 @@ void addVideoTimestampLog(QStringList& arguments)
               << QStringLiteral("-stats_mux_pre_fmt:v") << QStringLiteral("psk-video-ts {tb} {pts} {dts}");
 }
 
-QStringList encodeArguments(const StreamRequest& request, int width, bool deviceClockCapture)
+QStringList encodeArguments(const StreamRequest& request, int width, bool deviceClockCapture,
+                            const BilibiliLiveSource& bilibili)
 {
     const auto& media = request.media;
     const QString fps = QString::number(media.videoFps);
@@ -468,6 +477,9 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
         }
         if (request.liveInput) {
             arguments << QStringLiteral("-rw_timeout") << QStringLiteral("5000000");
+            if (!bilibili.stream.isEmpty()) {
+                arguments << QStringLiteral("-referer") << (QStringLiteral("https://live.bilibili.com/") + bilibili.roomId);
+            }
             if (QUrl(media.input).scheme().compare(QStringLiteral("rtsp"), Qt::CaseInsensitive) == 0)
                 arguments << QStringLiteral("-rtsp_transport") << QStringLiteral("tcp") << QStringLiteral("-timeout") << QStringLiteral("5000000");
         }
@@ -480,7 +492,9 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
                       << QStringLiteral("-hwaccel_output_format") << QStringLiteral("cuda")
                       << QStringLiteral("-threads") << QStringLiteral("1");
         }
-        arguments << QStringLiteral("-i") << (request.liveInput ? media.input : QFileInfo(media.input).absoluteFilePath());
+        const auto input = !bilibili.stream.isEmpty() ? QString::fromUtf8(bilibili.stream.toEncoded())
+            : request.liveInput ? media.input : QFileInfo(media.input).absoluteFilePath();
+        arguments << QStringLiteral("-i") << input;
         const QString resize = request.hardwareInput
             ? QStringLiteral("scale_cuda=%1:%2:format=nv12:force_original_aspect_ratio=decrease:force_divisible_by=2").arg(width).arg(media.videoHeight)
             : QStringLiteral("scale=%1:%2:force_original_aspect_ratio=decrease:force_divisible_by=2,format=nv12").arg(width).arg(media.videoHeight);
@@ -982,11 +996,17 @@ psk::SignalSource streamSignalSource(const StreamRequest& request)
     return request.audio ? SignalSource::continuousAv : SignalSource::continuousVideo;
 }
 
+QSize streamCanvasSize(int videoHeight)
+{
+    return {((videoHeight * 16 + 9) / 18) * 2, videoHeight};
+}
+
 StreamResult streamVideo(const StreamRequest& request, const StreamPreview& preview, const TransferCancelled& shouldStop)
 {
     StreamResult result;
     auto& report = result.media;
     const auto& media = request.media;
+    const bool bilibiliInput = request.liveInput && isBilibiliLiveLink(media.input);
     report.output = media.output;
     result.previewEnabled = static_cast<bool>(preview);
     result.audioEnabled = request.audio;
@@ -1008,7 +1028,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         || !std::isfinite(media.videoSeconds) || media.videoSeconds < 0
         || media.videoSeconds >= std::numeric_limits<qint64>::max() / 1e9
         || request.bitrateKbps < 100 || request.bitrateKbps > 30000 || request.workers < 1 || request.workers > 8
-        || (request.liveInput && (request.repeatFile || request.capture || !validLiveSource(media.input)))
+        || (request.liveInput && (request.repeatFile || request.capture || (!bilibiliInput && !validLiveSource(media.input))))
         || (request.capture && request.audio && (request.captureAudioRate < 8000 || request.captureAudioChannels < 1))
         || (!request.capture && !request.liveInput
             && (!source.isFile() || source.canonicalFilePath().compare(target.canonicalFilePath(), Qt::CaseInsensitive) == 0))) {
@@ -1020,13 +1040,24 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         report.message = QStringLiteral("PATH 中未找到支持 NVENC/NVDEC 的 FFmpeg。");
         return result;
     }
+    BilibiliLiveSource bilibili;
+    if (bilibiliInput) {
+        bilibili = resolveBilibiliLive(media.input, shouldStop);
+        result.bilibiliRoomId = bilibili.roomId;
+        result.bilibiliStreamFormat = bilibili.format;
+        if (!bilibili.error.isEmpty()) {
+            result.stopped = shouldStop && shouldStop();
+            report.message = bilibili.error;
+            return result;
+        }
+    }
     QSaveFile output(media.output);
     if (!request.metricsOnly && !output.open(QIODevice::WriteOnly)) {
         report.message = output.errorString();
         return result;
     }
 
-    const int width = ((media.videoHeight * 16 + 9) / 18) * 2;
+    const int width = streamCanvasSize(media.videoHeight).width();
     const qsizetype captureBytes = static_cast<qsizetype>(width) * media.videoHeight * 4;
     const auto captureLimit = static_cast<std::uint64_t>(std::ceil(media.videoSeconds * media.videoFps));
     const auto captureDurationNs = static_cast<qint64>(media.videoSeconds * 1e9);
@@ -1043,7 +1074,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     EncoderOutput encoderOutput(encoder);
     ProcessInput encoderInput(encoder);
     ProcessInput decoderInput(decoder);
-    configure(encoder, directory, request.metricsOnly);
+    configure(encoder, directory, request.metricsOnly || bilibiliInput);
     configure(decoder, directory, request.metricsOnly);
     DeviceMemory gpuMemory;
     result.gpuDesktopStartBytes = gpuMemory.used();
@@ -1113,7 +1144,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         terminate(decoder);
         return result;
     }
-    encoder.start(ffmpeg, encodeArguments(request, width, deviceClockCapture));
+    encoder.start(ffmpeg, encodeArguments(request, width, deviceClockCapture, bilibili));
     if (!encoder.waitForStarted(5000)) {
         report.message = encoder.errorString();
         terminate(decoder);
@@ -1151,10 +1182,11 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     QCryptographicHash recvHash(QCryptographicHash::Sha256);
     QCryptographicHash pcmHash(QCryptographicHash::Sha256);
     ProcessLog txLog;
+    txLog.redactUrls = bilibiliInput;
     ProcessLog rxLog;
     if (deviceClockCapture) {
         txLog.videoTimestamps = &result.encoderVideoTimestamps;
-        rxLog.videoTimestamps = &result.decoderVideoTimestamps;
+        if (!native) rxLog.videoTimestamps = &result.decoderVideoTimestamps;
     }
     std::array<std::uint64_t, latencyBuckets> delays{};
     std::array<SenderSample, 40> senderHistory{};
@@ -1266,7 +1298,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                     advanced = true;
                 }
                 if (!frame.isNull()) {
-                    frame = frame.scaled(width, media.videoHeight, Qt::KeepAspectRatio, Qt::FastTransformation)
+                    frame = frame.scaled(width, media.videoHeight, Qt::KeepAspectRatio, Qt::SmoothTransformation)
                                  .convertToFormat(QImage::Format_ARGB32);
                     if (frame.size() != QSize(width, media.videoHeight)) {
                         QImage padded(width, media.videoHeight, QImage::Format_ARGB32);
@@ -1624,8 +1656,9 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         const auto packetsOrdered = [&](const VideoPacketTimestamps& clock, qint64 count) {
             return clock.invalidRecords == 0 && ordered(clock.pts, count) && ordered(clock.dts, count);
         };
-        packetTimestampsOk = packetsOrdered(result.encoderVideoTimestamps, report.encodedFrames)
-            && packetsOrdered(result.decoderVideoTimestamps, report.decodedFrames);
+        const bool decodedOrdered = native ? ordered(result.decodedVideoPts, report.decodedFrames)
+                                            : packetsOrdered(result.decoderVideoTimestamps, report.decodedFrames);
+        packetTimestampsOk = packetsOrdered(result.encoderVideoTimestamps, report.encodedFrames) && decodedOrdered;
         checkRealtime(packetTimestampsOk, "video_packet_timestamps");
     }
     result.keptUp = result.realtimeFailures.isEmpty();
@@ -1707,6 +1740,7 @@ bool writeStreamReport(const QString& filename, const StreamRequest& request, co
         {"requested_video_kbps", request.bitrateKbps}, {"workers", result.workers}, {"loop_input", request.repeatFile},
         {"source_kind", request.cameraInput ? "qt-camera" : request.capture ? "synthetic-capture" : request.liveInput ? "live-url" : "file"},
         {"camera", request.cameraInput}, {"camera_name", request.cameraName},
+        {"camera_preset_height", request.cameraPresetHeight}, {"camera_preset_fps", request.cameraPresetFps},
         {"camera_format_width", std::max(0, request.cameraFormatSize.width())},
         {"camera_format_height", std::max(0, request.cameraFormatSize.height())},
         {"camera_format_min_fps", request.cameraFormatMinFps}, {"camera_format_max_fps", request.cameraFormatMaxFps},
@@ -1771,6 +1805,8 @@ bool writeStreamReport(const QString& filename, const StreamRequest& request, co
         {"echo_samples", media.link.echoSamples}, {"fade_depth", media.link.fadeDepth},
         {"backend", media.link.backend == psk::Backend::cuda ? "CUDA" : "CPU"}
     };
+    if (!result.bilibiliRoomId.isEmpty()) json.insert(QStringLiteral("bilibili_room_id"), result.bilibiliRoomId);
+    if (!result.bilibiliStreamFormat.isEmpty()) json.insert(QStringLiteral("bilibili_stream_format"), result.bilibiliStreamFormat);
     if (!result.compressedQueueOverflowHistory.isEmpty()) {
         json.insert(QStringLiteral("compressed_queue_overflow_history"), result.compressedQueueOverflowHistory);
     }

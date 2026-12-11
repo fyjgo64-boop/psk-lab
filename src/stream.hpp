@@ -182,6 +182,8 @@ struct StreamRequest {
     QString microphoneName;
     int captureAudioRate = 0;
     int captureAudioChannels = 0;
+    int cameraPresetHeight = 0;
+    int cameraPresetFps = 0;
     QSize cameraFormatSize;
     double cameraFormatMinFps = 0;
     double cameraFormatMaxFps = 0;
@@ -241,6 +243,8 @@ struct StreamResult {
     QJsonArray compressedQueueOverflowHistory;
     bool encoderBackpressure = false;
     int workers = 0;
+    QString bilibiliRoomId;
+    QString bilibiliStreamFormat;
     std::uint64_t inFlightBytesPeak = 0;
     std::uint64_t decoderBytesPeak = 0;
     QJsonObject codecIo;
@@ -275,6 +279,7 @@ struct StreamResult {
 };
 
 using StreamPreview = std::function<void(TimedCaptureFrame, const StreamResult&)>;
+QSize streamCanvasSize(int videoHeight);
 psk::SignalSource streamSignalSource(const StreamRequest& request);
 StreamResult streamVideo(const StreamRequest& request, const StreamPreview& preview = {},
                          const TransferCancelled& shouldStop = {});

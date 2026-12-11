@@ -2,6 +2,7 @@
 #include "live_page.hpp"
 #include "av_container.hpp"
 #include "av_playback.hpp"
+#include "bilibili_live.hpp"
 #include "capture_cadence_fixture.hpp"
 #include "signal_panel.hpp"
 #include "signal_report.hpp"
@@ -129,7 +130,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     const bool captureCadence = flag("capture-cadence");
     const auto microphoneGapOption = optionValue(options, QStringLiteral("capture-mic-gap"));
     const int microphoneGapMs = microphoneGapOption.toInt();
-    request.liveInput = flag("live-url");
+    request.liveInput = flag("live-url") || isBilibiliLiveLink(request.media.input);
     request.audio = flag("audio");
     request.headlessAudio = flag("headless-audio");
     request.avTiming = flag("av-timing");
@@ -164,7 +165,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
             || request.media.videoSeconds != captureCadenceFixture::seconds))
         || (!instrumentFile.isEmpty() && !flag("preview"))
         || (!paintTrace.isEmpty() && (!flag("preview") || request.audio || request.liveInput || cameraInput || syntheticInput))
-        || (forceNative && (economy || cameraInput || syntheticInput))
+        || (forceNative && (economy || request.metricsOnly))
         || ((forceNative || economy || fullscreen || request.previewMarkers || !captureOption.isEmpty() || !viewSizeOption.isEmpty()) && !flag("preview"))
         || (fullscreen && (!windows || !viewSizeOption.isEmpty()))
         || (!captureOption.isEmpty() && (!captureIndexOk || captureIndex < 0 || cameraInput || request.metricsOnly))
@@ -265,7 +266,9 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     display.reset(pacedPreview ? request.media.videoFps : 0, !paintTrace.isEmpty(), captureIndex);
     if (fullscreen) display.showFullScreen();
     else display.show();
-    const bool autoNative = windows && !economy && !request.capture && !request.liveInput;
+    const bool autoNative = windows && !economy && !request.metricsOnly
+        && (!request.capture || (cameraInput && !request.avTiming))
+        && (!request.liveInput || isBilibiliLiveLink(request.media.input));
     if ((forceNative || autoNative) && display.configureNative(windows, viewSize, !nativeTrace.isEmpty(), std::max<qint64>(0, captureIndex)))
         request.nativePreview = display.nativePreview();
     if (forceNative && !request.nativePreview) {
@@ -473,8 +476,20 @@ int main(int argc, char** argv)
     if (arguments.value(1) == QStringLiteral("--transfer")) return fileExperiment(arguments);
     if (arguments.value(1) == QStringLiteral("--list-cameras")) return listCameras(arguments.value(2));
     if (arguments.value(1) == QStringLiteral("--test-av-timing")) return checkAvTiming();
+    if (arguments.value(1) == QStringLiteral("--test-bilibili-live")) {
+        if (arguments.size() == 2) return checkBilibiliLiveResolver();
+        if (arguments.size() != 4) return 2;
+        const auto resolved = resolveBilibiliLive(arguments.at(2));
+        const QJsonObject info{{"room_id", resolved.roomId}, {"format", resolved.format},
+                               {"resolved", !resolved.stream.isEmpty()}, {"error", resolved.error}};
+        QSaveFile report(arguments.at(3));
+        const auto data = QJsonDocument(info).toJson();
+        if (!report.open(QIODevice::WriteOnly) || report.write(data) != data.size() || !report.commit()) return 3;
+        return resolved.stream.isEmpty() ? 1 : 0;
+    }
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (arguments.value(1) == QStringLiteral("--test-microphone-capture")) return checkMicrophoneCapture();
+    if (arguments.value(1) == QStringLiteral("--test-camera-format")) return checkCameraFormatChoice();
 #endif
     if (arguments.value(1) == QStringLiteral("--live")) return liveExperiment(app, arguments);
     if (arguments.value(1) == QStringLiteral("--quality") && arguments.size() == 5) {

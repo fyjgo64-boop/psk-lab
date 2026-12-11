@@ -528,6 +528,7 @@ bool NativePreview::canSubmit()
     return true;
 }
 QString NativePreview::error() const { return impl_->error; }
+QSize NativePreview::frameSize(const GpuVideoFrame& frame) { return frame.size; }
 int NativePreview::markerLightness(const GpuVideoFrame& frame) { return frame.flash; }
 
 bool NativePreview::submit(const GpuVideoFrame& frame, qint64 index, qint64 ptsMs)
@@ -989,6 +990,7 @@ bool NativePreview::submit(const GpuVideoFrame&, qint64, qint64) { return false;
 QJsonObject NativePreview::report() { return {}; }
 QImage NativePreview::snapshot() { return {}; }
 bool NativePreview::writeTrace(const QString&) { return false; }
+QSize NativePreview::frameSize(const GpuVideoFrame&) { return {}; }
 int NativePreview::markerLightness(const GpuVideoFrame&) { return 0; }
 NativeVideoDecoder::NativeVideoDecoder(NativePreview&, VideoCodec, bool, bool, bool, Picture) {}
 NativeVideoDecoder::~NativeVideoDecoder() = default;
