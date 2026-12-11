@@ -284,6 +284,7 @@ QWidget* Window::buildParameters()
     }
     form->addRow(QStringLiteral("调制方式"), modulation_);
     rate_ = new QComboBox;
+    rate_->setObjectName(QStringLiteral("courseSampleRate"));
     for (const int fs : psk::sampleRates) rate_->addItem(QStringLiteral("%1 Hz").arg(fs), fs);
     form->addRow(QStringLiteral("采样率"), rate_);
     method_ = new QComboBox;
@@ -375,6 +376,7 @@ QWidget* Window::buildLab()
     title->addWidget(subtitle_);
     header->addLayout(title, 1);
     auto* exportButton = button(QStringLiteral("导出 CSV"));
+    exportButton->setObjectName(QStringLiteral("courseExportCsv"));
     auto* snapshot = button(QStringLiteral("保存图表"));
     header->addWidget(exportButton, 0, Qt::AlignVCenter);
     header->addWidget(snapshot, 0, Qt::AlignVCenter);
@@ -406,6 +408,9 @@ QWidget* Window::buildLab()
     filterView->setProperty("view", QStringLiteral("filters"));
     selectors->addWidget(filterView);
     selectors->addWidget(choice(views, QStringLiteral("星座与同步"), 2));
+    auto* spectrumView = choice(views, QStringLiteral("频谱辨析"), 3);
+    spectrumView->setObjectName(QStringLiteral("courseSpectrumStudy"));
+    selectors->addWidget(spectrumView);
     selectors->addStretch();
     selectors->addWidget(label(QStringLiteral("滚轮缩放 · 双击复位"), "muted"));
     column->addLayout(selectors);
@@ -476,6 +481,27 @@ QWidget* Window::buildLab()
     tracking_ = new Plot;
     syncLayout->addWidget(tracking_, 1);
     labViews_->addWidget(sync);
+
+    spectrumStudyView_ = new QWidget;
+    auto* study = new QVBoxLayout(spectrumStudyView_);
+    study->setContentsMargins(0, 0, 0, 0);
+    auto* studyControls = row();
+    spectrumModel_ = new QComboBox;
+    spectrumModel_->setObjectName(QStringLiteral("courseSpectrumModel"));
+    spectrumModel_->addItems({QStringLiteral("单帧 FFT 幅度"), QStringLiteral("周期延拓谱线"), QStringLiteral("等概率随机 BPSK 功率谱")});
+    studyControls->addWidget(spectrumModel_);
+    studyControls->addStretch();
+    study->addLayout(studyControls);
+    spectrumStudyPlot_ = new Plot;
+    spectrumStudyPlot_->setObjectName(QStringLiteral("courseSpectrumPlot"));
+    study->addWidget(spectrumStudyPlot_, 1);
+    spectrumExplanation_ = label({}, "muted");
+    spectrumExplanation_->setObjectName(QStringLiteral("courseSpectrumExplanation"));
+    spectrumExplanation_->setWordWrap(true);
+    study->addWidget(spectrumExplanation_);
+    connect(spectrumModel_, &QComboBox::currentIndexChanged, this, &Window::updateSpectrumStudy);
+    labViews_->addWidget(spectrumStudyView_);
+
     column->addWidget(labViews_, 1);
     connect(views, &QButtonGroup::idClicked, labViews_, &QStackedWidget::setCurrentIndex);
 
@@ -603,6 +629,7 @@ void Window::startRun()
             };
             result.filters[0] = spectrumOfFilter(result.run.lpf);
             result.filters[1] = spectrumOfFilter(result.run.bpf);
+            result.spectrumStudy = psk::studyPassbandSpectra(result.run);
         } catch (const std::exception& error) {
             result.error = QString::fromUtf8(error.what());
         }
@@ -635,6 +662,7 @@ void Window::showRun()
     updateWave();
     updateFilter();
     updateSync();
+    updateSpectrumStudy();
     QString message = QStringLiteral("仿真完成   %1 ms   /   %2 样点   /   种子 %3")
         .arg(run.milliseconds, 0, 'f', 2).arg(run.nodes[0].size()).arg(config.channel.seed);
     if (config.backend == psk::Backend::cuda) message += QStringLiteral("   /   设备缓冲 %1 KiB").arg(run.gpuBytes / 1024.0, 0, 'f', 1);
@@ -667,9 +695,54 @@ void Window::updateWave()
     QVector<QPointF> points = xy(bins.hz, bins.amplitude);
     const double maximum = *std::max_element(bins.amplitude.begin(), bins.amplitude.end());
     const QRectF bounds(bins.hz.front(), 0, bins.hz.back() - bins.hz.front(), std::max(1e-5, maximum * 1.2));
-    spectrum_->setPlot(QStringLiteral("幅度频谱"), iq ? QStringLiteral("双边 FFT · 复基带")
+    spectrum_->setPlot(QStringLiteral("有限记录的幅度谱"), iq ? QStringLiteral("双边 FFT · 复基带")
         : QStringLiteral("单边 FFT · 栅格间隔 %1 Hz").arg(bins.hz[1] - bins.hz[0], 0, 'f', 2),
         QStringLiteral("频率 / Hz"), QStringLiteral("幅度"), {{QStringLiteral("|X(f)|"), blue, std::move(points)}}, bounds);
+}
+
+void Window::updateSpectrumStudy()
+{
+    if (!hasRun()) return;
+    const auto& run = observations_.run;
+    const auto& study = observations_.spectrumStudy;
+    const double rate = run.config.sampleRate;
+    const auto samples = run.nodes[static_cast<std::size_t>(psk::Node::modulated)].size();
+    const double durationMs = 1000.0 * samples / rate;
+    const psk::FrequencySeries* series = &study.finiteFrame;
+    QString title = QStringLiteral("单帧调制信号的 FFT 幅度");
+    QString summary = QStringLiteral("%1 个样点 · %2 ms · FFT 频点间隔 %3 Hz")
+        .arg(samples).arg(durationMs, 0, 'f', 1).arg(rate / study.finiteFrame.hz.size(), 0, 'f', 4);
+    QString yLabel = QStringLiteral("归一化幅度");
+    QString explanation = QStringLiteral("显示本次发送帧的双边 FFT 幅度（除以原始样点数）。折线连接有限帧 DTFT 的频率采样点，局部尖峰表示有限记录中的频率成分。");
+    const int mode = spectrumModel_->currentIndex();
+    if (mode == 1) {
+        series = &study.periodicLines;
+        title = QStringLiteral("同一帧周期延拓的谱线");
+        summary = QStringLiteral("重复周期 %1 ms · 谱线间隔 %2 Hz")
+            .arg(durationMs, 0, 'f', 1).arg(rate / samples, 0, 'f', 4);
+        yLabel = QStringLiteral("级数系数幅度");
+        explanation = QStringLiteral("把本次发送帧首尾相接、无限重复。每条竖线是一个傅里叶级数系数的幅度，频率落在重复频率的整数倍处。");
+    } else if (mode == 2) {
+        series = &study.randomBpskPsd;
+        title = QStringLiteral("等概率随机 BPSK 的理论功率谱密度");
+        summary = QStringLiteral("独立等概率 ±1 · %1 Hz 采样 · %2 阶发送 FIR")
+            .arg(run.config.sampleRate).arg(run.config.filterOrder);
+        yLabel = QStringLiteral("归一化功率 / Hz");
+        explanation = QStringLiteral("采用当前采样率和发送滤波器，对无限、独立等概率的 BPSK 码流计算时间平均 PSD。曲线给出单位带宽的平均功率，单个频率值有限。");
+    }
+    if (run.config.sampleRate == 2000) {
+        explanation += QStringLiteral(" 此时 ±1000 Hz 载波在奈奎斯特频率重合，双边带折叠。");
+        if (mode != 2 && run.config.modulation != psk::Psk::bpsk)
+            explanation += QStringLiteral(" 零初相发送时，Q 分量在这些采样点上消失。");
+    }
+    const double top = std::max(1e-12, 1.12 * *std::max_element(series->value.begin(), series->value.end()));
+    Trace trace{{}, mode == 1 ? amber : teal, xy(series->hz, series->value)};
+    trace.stems = mode == 1;
+    spectrumStudyPlot_->setAccessibleName(title);
+    spectrumStudyPlot_->setAccessibleDescription(summary);
+    spectrumStudyPlot_->setPlot(title, summary, QStringLiteral("频率 / Hz"), yLabel,
+        {std::move(trace)}, QRectF(-rate / 2, 0, rate, top));
+    spectrumExplanation_->setText(explanation);
 }
 
 void Window::updateFilter()

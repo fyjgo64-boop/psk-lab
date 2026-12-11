@@ -151,6 +151,65 @@ void courseWaveforms()
             "disabled AWGN trace is zero");
 }
 
+void spectrumModels()
+{
+    Configuration config;
+    const auto run = simulate(config);
+    const auto study = studyPassbandSpectra(run);
+    const auto& frame = run.nodes[static_cast<std::size_t>(Node::modulated)];
+    const auto& line = study.periodicLines;
+    const auto& finite = study.finiteFrame;
+    require(finite.hz.size() == 1024 && finite.hz[1] - finite.hz[0] == 7.8125, "padded frame FFT frequency grid");
+    require(line.hz.size() == 640 && line.hz[1] - line.hz[0] == 12.5, "periodic line frequency grid");
+    const auto carrierAmplitude = [](const FrequencySeries& series) {
+        const auto carrier = std::find(series.hz.begin(), series.hz.end(), 1000.0);
+        require(carrier != series.hz.end(), "carrier bin of the selected grid");
+        return series.value[static_cast<std::size_t>(carrier - series.hz.begin())];
+    };
+    require(std::abs(carrierAmplitude(finite) - carrierAmplitude(line)) < 1e-12, "frequency samples agree at a common bin");
+    double meanSquare = 0;
+    for (const auto sample : frame) meanSquare += std::norm(sample) / frame.size();
+    double totalLines = 0;
+    for (double amplitude : line.value) totalLines += amplitude * amplitude;
+    require(std::abs(meanSquare - totalLines) < 1e-12, "periodic line Parseval normalization");
+
+
+    for (const auto fs : sampleRates) {
+        config.sampleRate = fs;
+        auto unshaped = simulate(config);
+        unshaped.lpf = {1.0};
+        const auto psd = studyPassbandSpectra(unshaped).randomBpskPsd;
+        const double df = psd.hz[1] - psd.hz[0];
+        const double totalPower = df * std::accumulate(psd.value.begin(), psd.value.end(), 0.0);
+        // At Nyquist the real carrier alternates ±1, so its squared sample value is always 1.
+        require(std::abs(totalPower - (fs == 2000 ? 1.0 : 0.5)) < 1e-11, "BPSK PSD integrates to mean power");
+        for (std::size_t i = 1; i < psd.hz.size(); ++i) {
+            require(psd.value[i] >= 0 && std::abs(psd.value[i] - psd.value[psd.hz.size() - i]) < 1e-13,
+                    "random BPSK PSD is nonnegative and even");
+        }
+    }
+
+    config.modulation = Psk::qpsk;
+    const Bits positiveQ(16, 0);
+    Bits negativeQ = positiveQ;
+    // Gray words 00 and 10 have the same I and opposite Q.
+    for (std::size_t i = 0; i < negativeQ.size(); i += 2) negativeQ[i] = 1;
+    const auto transmittedDifference = [&](int rate) {
+        config.sampleRate = rate;
+        const auto positive = simulate(config, positiveQ);
+        const auto negative = simulate(config, negativeQ);
+        const auto node = static_cast<std::size_t>(Node::modulated);
+        double maximum = 0;
+        for (std::size_t i = 0; i < positive.nodes[node].size(); ++i) {
+            maximum = std::max(maximum, std::abs(positive.nodes[node][i] - negative.nodes[node][i]));
+        }
+        return maximum;
+    };
+    require(transmittedDifference(2000) < 1e-12, "at 2 kHz the zero-phase samples lose Q");
+    require(transmittedDifference(4000) > 1, "at 4 kHz quadrature remains observable");
+    std::cout << "Spectrum study: FFT and line spacing, PSD power at all four rates, and Nyquist quadrature verified.\n";
+}
+
 void csvCourseWaveforms(std::string_view studentId)
 {
     Configuration config;
@@ -537,6 +596,7 @@ int main(int argc, char** argv)
             filters();
             baseLink();
             courseWaveforms();
+            spectrumModels();
             packetLink();
             linkObservations();
             cudaParity();

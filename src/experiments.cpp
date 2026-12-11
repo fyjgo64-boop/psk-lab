@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QStackedWidget>
 #include <QTableWidget>
 #include <QTextStream>
 #include <QVBoxLayout>
@@ -258,7 +259,9 @@ void Window::exportCsv()
         setStatus(QStringLiteral("请先运行当前实验。"));
         return;
     }
-    const auto name = page_ == 1 ? QStringLiteral("BER.csv") : QStringLiteral("PSK-nodes.csv");
+    const bool spectrumStudy = page_ == 0 && labViews_->currentWidget() == spectrumStudyView_;
+    const auto name = page_ == 1 ? QStringLiteral("BER.csv")
+        : spectrumStudy ? QStringLiteral("PSK-spectral-models.csv") : QStringLiteral("PSK-nodes.csv");
     const auto filename = QFileDialog::getSaveFileName(this, QStringLiteral("导出实验数据"), QDir(outputRoot_).filePath(name),
         QStringLiteral("CSV 文件 (*.csv)"), nullptr, QFileDialog::DontUseNativeDialog);
     if (filename.isEmpty()) return;
@@ -269,7 +272,21 @@ void Window::exportCsv()
     }
     QTextStream out(&file);
     out.setRealNumberPrecision(12);
-    if (page_ == 1) {
+    if (spectrumStudy) {
+        const auto& run = observations_.run;
+        const auto& study = observations_.spectrumStudy;
+        const auto sampleCount = run.nodes[static_cast<std::size_t>(psk::Node::modulated)].size();
+        const auto write = [&](const char* model, const char* unit, const psk::FrequencySeries& series, int order) {
+            for (std::size_t i = 0; i < series.hz.size(); ++i) {
+                out << model << ',' << series.hz[i] << ',' << series.value[i] << ',' << unit << ','
+                    << run.config.sampleRate << ',' << sampleCount << ',' << run.config.filterOrder << ',' << order << '\n';
+            }
+        };
+        out << "model,frequency_hz,value,unit,fs_hz,frame_samples,fir_order,psk_order\n";
+        write("finite_frame_fft", "normalized_amplitude", study.finiteFrame, static_cast<int>(run.config.modulation));
+        write("periodic_extension", "fourier_coefficient_magnitude", study.periodicLines, static_cast<int>(run.config.modulation));
+        write("equiprobable_bpsk", "normalized_power_per_hz", study.randomBpskPsd, static_cast<int>(psk::Psk::bpsk));
+    } else if (page_ == 1) {
         const auto& cfg = sweep_.config;
         out << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms,seed,psk_order,fir_order,filter_method,bandwidth,phase_deg,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols\n";
         for (const auto& p : sweep_.points) {

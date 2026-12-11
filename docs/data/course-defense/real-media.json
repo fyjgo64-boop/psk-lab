@@ -1,0 +1,49 @@
+{
+  "pdf_round_trip": {
+    "link": "fixed OFDM",
+    "payload_bytes": 30130,
+    "communication_frames": 30,
+    "rejected_frames": 0,
+    "sha256_verified_locally": true,
+    "received_pdf_pages": 1
+  },
+  "screen_recording_round_trip": {
+    "source_window_seconds": 6,
+    "video_target_kbps": 900,
+    "complex_baseband_sample_rate_hz": 16000000,
+    "sample_snr_db": 37,
+    "link": "fixed QPSK-OFDM",
+    "received_codec": "HEVC",
+    "received_width": 640,
+    "received_height": 348,
+    "received_frame_rate": "30/1",
+    "runs": [
+      {
+        "preview": "Qt offscreen economy",
+        "communication_frames": 663,
+        "decoded_frames": 180,
+        "ffprobe_video_packets": 180,
+        "sha256_verified_locally": true,
+        "painted_frames": 116,
+        "preview_queue_drops": 64,
+        "communication_p95_ms": 1102
+      },
+      {
+        "preview": "Windows native hidden",
+        "communication_frames": 669,
+        "decoded_frames": 180,
+        "ffprobe_video_packets": 180,
+        "sha256_verified_locally": true,
+        "skipped_while_hidden": 180,
+        "communication_p95_ms": 33
+      }
+    ]
+  },
+  "archived_bilibili_receipt": {
+    "ffprobe_codec": "HEVC",
+    "ffprobe_width": 3840,
+    "ffprobe_height": 2160,
+    "ffprobe_stream_rate": "120/1",
+    "ffprobe_video_packets": 635
+  }
+}

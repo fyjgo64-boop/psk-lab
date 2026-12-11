@@ -6,6 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 from matplotlib import font_manager, pyplot as plt
@@ -67,7 +68,7 @@ def plot_stage(left, right, series, node, title, limit):
                          marker="o", facecolors="white", linewidths=0.85)
         bins = series["spectrum", node]
         right.plot(values(bins, "x"), values(bins, "magnitude"), color="#184b68", linewidth=0.9)
-        right.set(xlim=(-limit, limit), xlabel="频率 / Hz", ylabel="同相双边幅度")
+        right.set(xlim=(-limit, limit), xlabel="频率 / Hz", ylabel="单帧 FFT 幅度")
         right.set_ylim(bottom=0)
     for axis in (left, right):
         axis.axhline(0, color="#a9b1b8", linewidth=0.6, zorder=0)
@@ -75,6 +76,39 @@ def plot_stage(left, right, series, node, title, limit):
         axis.spines[["top", "right"]].set_visible(False)
         axis.spines[["left", "bottom"]].set_color("#617684")
         axis.tick_params(length=2.5, pad=2, labelsize=8)
+
+
+def save_spectrum_comparison(series, destination):
+    samples = series["time", "c"]
+    waveform = values(samples, "i")
+    sample_rate = 1000 / (float(samples[1]["x"]) - float(samples[0]["x"]))
+    count = len(waveform)
+    period_ms = 1000 * count / sample_rate
+    # A denser DTFT grid retains the original frame's amplitude normalization.
+    dense_size = 16384
+    dense_hz = np.fft.rfftfreq(dense_size, 1 / sample_rate)
+    dense = np.abs(np.fft.rfft(waveform, dense_size)) / count
+    harmonics = np.fft.rfftfreq(count, 1 / sample_rate)
+    coefficients = np.abs(np.fft.rfft(waveform)) / count
+    scope = (780, 1220)
+    top = 1.1 * max(dense[(dense_hz >= scope[0]) & (dense_hz <= scope[1])])
+    fig, (single, repeating) = plt.subplots(2, 1, figsize=(5.6, 3.65), layout="constrained")
+    single.plot(dense_hz, dense, color="#184b68", linewidth=1.05)
+    fft = series["spectrum", "c"]
+    fft_points = [row for row in fft if scope[0] <= float(row["x"]) <= scope[1]]
+    single.scatter(values(fft_points, "x"), values(fft_points, "magnitude"), s=10, color="#944916",
+                   label="程序 FFT 采样点", zorder=3)
+    single.legend(loc="upper right", frameon=False, fontsize=8)
+    single.set_title(f"单帧 {period_ms:g} ms：连续 DTFT 幅度", loc="left", fontsize=10)
+    single.set_ylabel("归一化幅度")
+    repeating.vlines(harmonics, 0, coefficients, color="#184b68", linewidth=1.0)
+    repeating.set_title(f"同帧无限重复：谱线间隔 {sample_rate / count:g} Hz", loc="left", fontsize=10)
+    repeating.set(xlabel="频率 / Hz", ylabel="级数系数幅度")
+    for axis in (single, repeating):
+        axis.set(xlim=scope, ylim=(0, top))
+        axis.grid(True, alpha=.32, linestyle=":", linewidth=.55)
+    fig.savefig(destination, dpi=220)
+    plt.close(fig)
 
 
 def main():
@@ -93,6 +127,7 @@ def main():
                          "axes.unicode_minus": False, "axes.labelsize": 8.4, "pdf.fonttype": 42})
     if args.images:
         args.images.mkdir(parents=True, exist_ok=True)
+        save_spectrum_comparison(series, args.images / "dsb-spectrum-models.png")
         window_response = series["response", "BPF-Hamming"]
         fig, axis = plt.subplots(figsize=(5.2, 1.55), layout="constrained")
         hz = values(window_response, "x")

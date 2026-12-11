@@ -499,6 +499,7 @@ int main(int argc, char** argv)
     Window window;
     window.show();
     if (arguments.value(1) == QStringLiteral("--instrument-ui")) return checkSignalPanel(window, arguments.value(2));
+    if (arguments.value(1) == QStringLiteral("--spectrum-study-ui")) return checkSpectrumStudy(window, arguments.value(2));
     if (arguments.value(1) == QStringLiteral("--live-controls-ui") && arguments.size() == 4)
         return checkLiveControls(window, arguments.at(2), arguments.at(3));
     if (arguments.value(1) == QStringLiteral("--auto-bitrate-ui") && (arguments.size() == 4 || arguments.size() == 5)) {

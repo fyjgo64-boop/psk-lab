@@ -200,6 +200,14 @@ void Plot::paintEvent(QPaintEvent*)
     for (const auto& trace : traces_) {
         p.setPen(QPen(trace.color, trace.dotOnly || realtimeDrawing_ ? 1 : 1.6, trace.pen));
         const qreal radius = trace.dotOnly ? 3.2 : 2.8;
+        if (trace.stems) {
+            for (const auto& point : trace.points) {
+                if (point.x() >= view_.left() && point.x() <= view_.right() && std::isfinite(point.y())) {
+                    p.drawLine(toScreen({point.x(), 0}, plot), toScreen(point, plot));
+                }
+            }
+            continue;
+        }
         if (!trace.dotOnly) {
             if (realtimeDrawing_) {
                 QVector<QPoint> pixels;

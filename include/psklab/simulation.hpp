@@ -93,6 +93,17 @@ struct ErrorPoint {
     double milliseconds;
 };
 
+struct FrequencySeries {
+    std::vector<double> hz;
+    std::vector<double> value;
+};
+
+struct PassbandSpectrumStudy {
+    FrequencySeries finiteFrame;
+    FrequencySeries periodicLines;
+    FrequencySeries randomBpskPsd;
+};
+
 int bitsPerSymbol(Psk modulation);
 Complex pskSymbol(unsigned word, Psk modulation);
 unsigned pskDecision(Complex sample, Psk modulation);
@@ -102,6 +113,7 @@ Bits randomBits(std::size_t count, std::uint64_t seed);
 Run simulate(const Configuration& config, const Bits& payload = {});
 Signal channelNoise(const Run& run);
 Signal reconstructedSymbols(const Run& run);
+PassbandSpectrumStudy studyPassbandSpectra(const Run& run);
 std::vector<ErrorPoint> sweep(Configuration config, const std::vector<int>& rates,
                               const std::vector<double>& levels, std::size_t bitCount);
 

@@ -42,6 +42,7 @@ private:
         std::array<psk::Signal, 2> courseWaveforms;
         std::array<psk::Spectrum, psk::courseNodeCodes.size()> spectrum;
         std::array<psk::Spectrum, 2> filters;
+        psk::PassbandSpectrumStudy spectrumStudy;
         QString error;
 
         const psk::Signal& waveform(std::size_t node) const
@@ -68,6 +69,7 @@ private:
     void updateWave();
     void updateFilter();
     void updateSync();
+    void updateSpectrumStudy();
     void setSignalPanelVisible(bool visible);
     void startSweep();
     void showSweep();
@@ -140,6 +142,10 @@ private:
     Plot* constellation_ = nullptr;
     Plot* eye_ = nullptr;
     Plot* tracking_ = nullptr;
+    QWidget* spectrumStudyView_ = nullptr;
+    QComboBox* spectrumModel_ = nullptr;
+    QLabel* spectrumExplanation_ = nullptr;
+    Plot* spectrumStudyPlot_ = nullptr;
     QCheckBox* acquisitionView_ = nullptr;
     QLabel* syncStatus_ = nullptr;
 

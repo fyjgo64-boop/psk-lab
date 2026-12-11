@@ -288,6 +288,60 @@ int checkAutoBitrate(Window& window, const QString& directory, const QString& vi
     return 0;
 }
 
+int checkSpectrumStudy(Window& window, const QString& directory)
+{
+    const QDir output(directory);
+    if ((!directory.isEmpty() && !QDir().mkpath(directory)) || !waitFor([&] { return window.hasRun(); })) return 2;
+    window.selectPage(0);
+    auto* view = control<QPushButton>(window, "courseSpectrumStudy");
+    auto* models = control<QComboBox>(window, "courseSpectrumModel");
+    auto* plot = static_cast<Plot*>(control<QWidget>(window, "courseSpectrumPlot"));
+    auto* explanation = control<QLabel>(window, "courseSpectrumExplanation");
+    auto* rate = control<QComboBox>(window, "courseSampleRate");
+    auto* modulation = control<QComboBox>(window, "courseModulation");
+    auto* run = control<QPushButton>(window, "run");
+    auto* exportCsv = control<QPushButton>(window, "courseExportCsv");
+    if (!view || !models || !plot || !explanation || !rate || !modulation || !run || !exportCsv || models->count() != 3) return 3;
+    const auto save = [&](const QString& name) {
+        return directory.isEmpty() || window.grab().save(output.filePath(name + QStringLiteral(".png")));
+    };
+    view->click();
+    if (!plot->isVisible() || plot->visibleDomain().width() != 8000
+        || !plot->accessibleDescription().contains(QStringLiteral("7.8125 Hz")) || !save(QStringLiteral("finite"))) return 4;
+    models->setCurrentIndex(1);
+    if (!plot->accessibleName().contains(QStringLiteral("谱线"))
+        || !plot->accessibleDescription().contains(QStringLiteral("12.5000 Hz")) || !save(QStringLiteral("periodic"))) return 5;
+    models->setCurrentIndex(2);
+    if (!plot->accessibleName().contains(QStringLiteral("功率谱密度")) || !save(QStringLiteral("random-psd"))) return 6;
+    const QTemporaryDir scratch;
+    if (!scratch.isValid()) return 9;
+    const auto csvPath = (directory.isEmpty() ? QDir(scratch.path()) : output).absoluteFilePath(QStringLiteral("spectrum-models.csv"));
+    if (QFileInfo::exists(csvPath)) return 9;
+    QTimer::singleShot(0, &window, [&] {
+        if (auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+            dialog->selectFile(csvPath);
+            QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
+        }
+    });
+    exportCsv->click();
+    QFile csv(csvPath);
+    if (!csv.open(QIODevice::ReadOnly)) return 9;
+    const auto rows = csv.readAll();
+    if (!rows.contains(",normalized_amplitude,8000,640,128,2")
+        || !rows.contains(",fourier_coefficient_magnitude,8000,640,128,2")
+        || !rows.contains(",normalized_power_per_hz,8000,640,128,2")) return 9;
+    rate->setCurrentIndex(rate->findData(2000));
+    modulation->setCurrentIndex(modulation->findData(static_cast<int>(psk::Psk::qpsk)));
+    run->click();
+    if (!waitFor([&] { return run->isEnabled() && plot->visibleDomain().width() == 2000; })
+        || !plot->accessibleDescription().contains(QStringLiteral("2000 Hz"))
+        || !explanation->text().contains(QStringLiteral("双边带折叠"))) return 7;
+    models->setCurrentIndex(1);
+    if (!plot->accessibleDescription().contains(QStringLiteral("25.0000 Hz"))
+        || !explanation->text().contains(QStringLiteral("Q 分量")) || !save(QStringLiteral("changed-rate"))) return 8;
+    return 0;
+}
+
 int checkSignalPanel(Window& window, const QString& directory)
 {
     const QDir output(directory);

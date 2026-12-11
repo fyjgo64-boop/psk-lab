@@ -16,6 +16,7 @@ struct Trace {
     Qt::PenStyle pen = Qt::SolidLine;
     bool dots = false;
     bool dotOnly = false;
+    bool stems = false;
 };
 
 class Plot final : public QWidget {

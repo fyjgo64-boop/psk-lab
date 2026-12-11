@@ -7,6 +7,7 @@
 #include <numeric>
 #include <random>
 #include <stdexcept>
+#include <utility>
 
 namespace psk {
 namespace {
@@ -377,6 +378,46 @@ Signal reconstructedSymbols(const Run& run)
         restored.insert(restored.end(), run.samplesPerSymbol, symbol);
     }
     return restored;
+}
+
+PassbandSpectrumStudy studyPassbandSpectra(const Run& run)
+{
+    const double fs = run.config.sampleRate;
+    const auto& frame = run.nodes[static_cast<std::size_t>(Node::modulated)];
+    if (frame.empty() || run.lpf.empty() || run.samplesPerSymbol <= 0 || fs <= 0) {
+        throw std::invalid_argument("a completed passband run is required");
+    }
+
+    PassbandSpectrumStudy study;
+    auto samples = spectrum(frame, fs, true, Backend::cpu);
+    study.finiteFrame = {std::move(samples.hz), std::move(samples.amplitude)};
+
+    // One unpadded frame is one period. Its DFT divided by N gives the Fourier series coefficients.
+    const auto coefficients = dft(frame);
+    const auto length = coefficients.size();
+    const auto half = static_cast<std::ptrdiff_t>(length / 2);
+    study.periodicLines.hz.reserve(length);
+    study.periodicLines.value.reserve(length);
+    for (std::size_t i = 0; i < length; ++i) {
+        const auto harmonic = static_cast<std::ptrdiff_t>(i) - half;
+        const auto bin = harmonic < 0 ? length - static_cast<std::size_t>(-harmonic) : static_cast<std::size_t>(harmonic);
+        study.periodicLines.hz.push_back(harmonic * fs / length);
+        study.periodicLines.value.push_back(std::abs(coefficients[bin]) / length);
+    }
+
+    // The carrier makes exactly five cycles per symbol here. Filter and modulate one padded unit symbol
+    // to retain the full pulse, including FIR tails and the same half-sample alignment as the experiment.
+    const auto width = static_cast<std::size_t>(run.samplesPerSymbol);
+    const auto margin = run.lpf.size() - 1;
+    Signal pulse(width + 2 * margin);
+    std::fill_n(pulse.begin() + static_cast<std::ptrdiff_t>(margin), width, Complex{1, 0});
+    pulse = alignedFir(pulse, run.lpf, Backend::cpu);
+    mix(pulse, carrierHz / fs, -2 * pi * carrierHz / fs * margin, false, Backend::cpu);
+    auto pulseResponse = spectrum(pulse, fs, true, Backend::cpu, true);
+    // Independent equiprobable ±1 symbols have zero mean and unit variance. Average over a symbol.
+    for (auto& magnitude : pulseResponse.amplitude) magnitude = magnitude * magnitude / (width * fs);
+    study.randomBpskPsd = {std::move(pulseResponse.hz), std::move(pulseResponse.amplitude)};
+    return study;
 }
 
 std::vector<ErrorPoint> sweep(Configuration config, const std::vector<int>& rates,
