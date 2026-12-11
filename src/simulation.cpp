@@ -360,6 +360,25 @@ Run simulate(const Configuration& config, const Bits& payload)
     return run;
 }
 
+Signal channelNoise(const Run& run)
+{
+    Signal noise(run.nodes[static_cast<std::size_t>(Node::channel)].size());
+    addNoise(noise, run.noiseDeviation, run.config.channel.seed, false, run.config.backend);
+    return noise;
+}
+
+Signal reconstructedSymbols(const Run& run)
+{
+    Signal restored;
+    restored.reserve(run.constellation.size() * run.samplesPerSymbol);
+    const auto modulation = run.config.modulation;
+    for (const auto sample : run.constellation) {
+        const auto symbol = pskSymbol(pskDecision(sample, modulation), modulation);
+        restored.insert(restored.end(), run.samplesPerSymbol, symbol);
+    }
+    return restored;
+}
+
 std::vector<ErrorPoint> sweep(Configuration config, const std::vector<int>& rates,
                               const std::vector<double>& levels, std::size_t bitCount)
 {

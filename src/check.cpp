@@ -60,6 +60,16 @@ void filters()
         }
     }
     require(maximum < 1e-9, "frequency sampling complex response");
+    for (const auto method : {FilterMethod::hann, FilterMethod::hamming, FilterMethod::blackman}) {
+        const Filter spec{FilterKind::bandPass, method, 128, 8000};
+        require(targetAmplitude(spec, 599) == 0 && targetAmplitude(spec, 600) == 1
+                && targetAmplitude(spec, -800) == 1 && targetAmplitude(spec, 1400) == 1
+                && targetAmplitude(spec, 1401) == 0, "course window BPF 600–1400 Hz target");
+        const auto taps = designFir(spec);
+        require(std::abs(response(taps, 2 * pi * 800 / 8000)) > 0.95
+                && std::abs(std::abs(response(taps, 2 * pi * 1000 / 8000)) - 1) < 1e-12,
+                "course window BPF lower half and carrier gain");
+    }
     std::cout << "FIR max design-bin complex error: " << maximum << '\n';
     const Signal impulse{0, 1, 0};
     require(distance(convolve(impulse, {1, 1}, Backend::cpu), Signal{0, 1, 1, 0}) < 1e-13,
@@ -118,6 +128,75 @@ void baseLink()
             "delayed QPSK frame acquisition and clock tracking");
     std::cout << "Delayed frame: start " << delayed.sync.frameStartSymbols << " T, lock estimate "
               << delayed.sync.acquisitionMs << " ms, errors " << delayed.bitErrors << "/2048\n";
+}
+
+void courseWaveforms()
+{
+    Configuration config;
+    const auto run = simulate(config);
+    const auto noise = channelNoise(run);
+    for (std::size_t i = 0; i < noise.size(); ++i) {
+        require(std::abs(noise[i] + run.nodes[2][i] - run.nodes[3][i]) < 1e-12,
+                "course AWGN trace must match the channel samples");
+    }
+    const auto restored = reconstructedSymbols(run);
+    require(restored.size() == run.received.size() * run.samplesPerSymbol, "reconstructed BPSK duration");
+    for (std::size_t i = 0; i < restored.size(); ++i) {
+        const auto expected = run.received[i / run.samplesPerSymbol] ? 1.0 : -1.0;
+        require(restored[i] == Complex(expected, 0), "course waveform must repeat each decided symbol");
+    }
+    config.channel.noise = false;
+    const auto quiet = channelNoise(simulate(config));
+    require(std::all_of(quiet.begin(), quiet.end(), [](Complex value) { return value == Complex{}; }),
+            "disabled AWGN trace is zero");
+}
+
+void csvCourseWaveforms(std::string_view studentId)
+{
+    Configuration config;
+    config.studentId = studentId;
+    const auto run = simulate(config);
+    const std::array<Signal, 2> extra{reconstructedSymbols(run), channelNoise(run)};
+    std::cout << "kind,node,index,x,i,q,magnitude,target\n";
+    for (std::size_t node = 0; node < courseNodeCodes.size(); ++node) {
+        const auto& signal = node < run.nodes.size() ? run.nodes[node] : extra[node - run.nodes.size()];
+        const auto code = courseNodeCodes[node];
+        for (std::size_t i = 0; i < signal.size(); ++i) {
+            std::cout << "time," << code << ',' << i << ',' << 1000.0 * i / config.sampleRate << ','
+                      << signal[i].real() << ',' << signal[i].imag() << ",,\n";
+        }
+        // The BPSK handout plots I in time, so its centered spectrum uses the same real trace.
+        Signal inPhase;
+        inPhase.reserve(signal.size());
+        for (const auto sample : signal) inPhase.emplace_back(sample.real(), 0);
+        const auto bins = spectrum(inPhase, config.sampleRate, true, Backend::cpu);
+        for (std::size_t k = 0; k < bins.hz.size(); ++k) {
+            std::cout << "spectrum," << code << ',' << k << ',' << bins.hz[k] << ",,," << bins.amplitude[k] << ",\n";
+        }
+    }
+    for (std::size_t i = 0; i < run.decisionSample.size(); ++i) {
+        std::cout << "decision,g," << i << ',' << 1000.0 * run.decisionSample[i] / config.sampleRate << ','
+                  << run.constellation[i].real() << ',' << run.constellation[i].imag() << ",," << static_cast<int>(run.received[i]) << '\n';
+    }
+    const auto writeFilter = [&](const char* name, const Filter& filter, const std::vector<double>& taps) {
+        for (std::size_t i = 0; i < taps.size(); ++i) {
+            std::cout << "impulse," << name << ',' << i << ',' << i << ',' << taps[i] << ",,,\n";
+        }
+        const auto bins = spectrum(Signal(taps.begin(), taps.end()), config.sampleRate, false, Backend::cpu, true);
+        for (std::size_t k = 0; k < bins.hz.size(); ++k) {
+            std::cout << "response," << name << ',' << k << ',' << bins.hz[k] << ",,," << bins.amplitude[k]
+                      << ',' << targetAmplitude(filter, bins.hz[k]) << '\n';
+        }
+    };
+    writeFilter("LPF", run.lpfSpec, run.lpf);
+    writeFilter("BPF", run.bpfSpec, run.bpf);
+    auto windowBpf = run.bpfSpec;
+    windowBpf.method = FilterMethod::hamming;
+    writeFilter("BPF-Hamming", windowBpf, designFir(windowBpf));
+    std::cout << "summary,sent_id,0," << config.studentId << ",,,,\n"
+              << "summary,recovered_id,0," << run.recoveredId << ",,,,\n"
+              << "summary,noise_sigma,0," << run.noiseDeviation << ",,,,\n"
+              << "summary,bit_errors,0," << run.bitErrors << ",,,,\n";
 }
 
 void cudaParity()
@@ -434,8 +513,11 @@ int main(int argc, char** argv)
 {
     std::cout << std::setprecision(9);
     try {
-        const auto command = argc == 2 ? std::string_view(argv[1]) : std::string_view{};
-        if (command == "--sweep") {
+        const auto command = argc >= 2 ? std::string_view(argv[1]) : std::string_view{};
+        if (command == "--course-waveforms") {
+            if (argc > 3) throw std::invalid_argument("usage: psklab_check --course-waveforms [four-digit id]");
+            csvCourseWaveforms(argc == 3 ? argv[2] : "3199");
+        } else if (command == "--sweep") {
             csvSweep();
         } else if (command == "--compare") {
             csvCompare();
@@ -454,6 +536,7 @@ int main(int argc, char** argv)
         } else {
             filters();
             baseLink();
+            courseWaveforms();
             packetLink();
             linkObservations();
             cudaParity();

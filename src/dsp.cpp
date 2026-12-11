@@ -72,13 +72,10 @@ double targetAmplitude(const Filter& filter, double frequency)
 {
     const double hz = std::abs(frequency);
     const double scale = filter.bandwidth;
-    if (filter.method != FilterMethod::frequencySampling && filter.courseWindowTarget) {
-        if (filter.kind == FilterKind::lowPass) {
-            return hz <= 400 * scale ? 1.0 : 0.0;
-        }
-        return hz >= filter.carrier && hz <= filter.carrier + 400 * scale ? 1.0 : 0.0;
-    }
     const double distance = filter.kind == FilterKind::bandPass ? std::abs(hz - filter.carrier) : hz;
+    if (filter.method != FilterMethod::frequencySampling && filter.courseWindowTarget) {
+        return distance <= 400 * scale ? 1.0 : 0.0;
+    }
     return std::clamp((300 * scale - distance) / (200 * scale), 0.0, 1.0);
 }
 
@@ -115,8 +112,7 @@ std::vector<double> designFir(const Filter& filter)
         throw std::invalid_argument("invalid FIR specification");
     }
     const double scale = filter.bandwidth;
-    const bool band = filter.kind == FilterKind::bandPass;
-    const double low = band ? filter.carrier : 0;
+    const double center = filter.kind == FilterKind::bandPass ? filter.carrier : 0;
     std::vector<double> taps(filter.order + 1);
     for (int n = 0; n <= filter.order; ++n) {
         const double index = n - filter.order / 2.0;
@@ -126,20 +122,19 @@ std::vector<double> designFir(const Filter& filter)
         };
         double impulse = 0;
         if (filter.courseWindowTarget) {
-            impulse = idealBand(low, low + 400 * scale);
+            impulse = idealBand(center - 400 * scale, center + 400 * scale);
         } else {
             // Average rectangular passbands to obtain the same linear transition as A(f).
             constexpr int steps = 64;
             for (int step = 0; step < steps; ++step) {
                 const double halfWidth = (100 + 200 * (step + 0.5) / steps) * scale;
-                impulse += idealBand(low - halfWidth, low + halfWidth) / steps;
+                impulse += idealBand(center - halfWidth, center + halfWidth) / steps;
             }
         }
         taps[n] = window(filter.method, 2 * pi * n / filter.order) * impulse;
     }
-    const double reference = band && filter.courseWindowTarget ? low + 200 * scale : low;
-    if (reference < filter.sampleRate / 2) {
-        const double gain = std::abs(response(taps, 2 * pi * reference / filter.sampleRate));
+    if (center < filter.sampleRate / 2) {
+        const double gain = std::abs(response(taps, 2 * pi * center / filter.sampleRate));
         if (gain > 1e-8) {
             for (double& sample : taps) {
                 sample /= gain;
@@ -332,8 +327,7 @@ FilterMetrics measureFilter(const Filter& filter, const Spectrum& bins)
         ? 20 * std::log10(passMax / std::max(1e-12, passMin)) : missing;
     const double rejection = stopSeen ? -20 * std::log10(std::max(1e-12, stopMax)) : missing;
     const bool band = filter.kind == FilterKind::bandPass;
-    double center = band ? filter.carrier : 0;
-    if (band && filter.courseWindowTarget && filter.method != FilterMethod::frequencySampling) center += 200 * filter.bandwidth;
+    const double center = band ? filter.carrier : 0;
     const auto first = std::lower_bound(bins.hz.begin(), bins.hz.end(), center);
     if (first == bins.hz.end()) return {ripple, rejection, missing, missing};
     const auto index = static_cast<std::ptrdiff_t>(first - bins.hz.begin());

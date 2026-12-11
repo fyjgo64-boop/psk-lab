@@ -39,9 +39,15 @@ protected:
 private:
     struct Observations {
         psk::Run run;
-        std::array<psk::Spectrum, 7> spectrum;
+        std::array<psk::Signal, 2> courseWaveforms;
+        std::array<psk::Spectrum, psk::courseNodeCodes.size()> spectrum;
         std::array<psk::Spectrum, 2> filters;
         QString error;
+
+        const psk::Signal& waveform(std::size_t node) const
+        {
+            return node < run.nodes.size() ? run.nodes[node] : courseWaveforms[node - run.nodes.size()];
+        }
     };
 
     struct SweepResult {

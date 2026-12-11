@@ -295,15 +295,16 @@ void Window::exportCsv()
             .arg(cfg.channel.fadeDepth).arg(cfg.recoverSync).arg(cfg.backend == psk::Backend::cuda ? "CUDA" : "CPU")
             .arg(cfg.channel.frameDelaySymbols);
         out << "domain,node,index,x,x_unit,i,q,magnitude,phase_deg,target,fs_hz,fir_order,filter_method,bandwidth,course_window_target,psk_order,awgn,eb_n0_db,seed,phase_deg_tx,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols\n";
-        constexpr char nodes[] = "sbcdefg";
-        for (std::size_t node = 0; node < run.nodes.size(); ++node) {
-            for (std::size_t i = 0; i < run.nodes[node].size(); ++i) {
-                out << "time," << nodes[node] << ',' << i << ',' << 1000.0 * i / cfg.sampleRate << ",ms,"
-                    << run.nodes[node][i].real() << ',' << run.nodes[node][i].imag() << ",,," << settings;
+        for (std::size_t node = 0; node < psk::courseNodeCodes.size(); ++node) {
+            const auto& waveform = observations_.waveform(node);
+            const auto code = psk::courseNodeCodes[node];
+            for (std::size_t i = 0; i < waveform.size(); ++i) {
+                out << "time," << code << ',' << i << ',' << 1000.0 * i / cfg.sampleRate << ",ms,"
+                    << waveform[i].real() << ',' << waveform[i].imag() << ",,," << settings;
             }
             const auto& bins = observations_.spectrum[node];
             for (std::size_t i = 0; i < bins.hz.size(); ++i) {
-                out << "spectrum," << nodes[node] << ',' << i << ',' << bins.hz[i] << ",Hz,,,"
+                out << "spectrum," << code << ',' << i << ',' << bins.hz[i] << ",Hz,,,"
                     << bins.amplitude[i] << ',' << bins.phase[i] << ',' << settings;
             }
         }

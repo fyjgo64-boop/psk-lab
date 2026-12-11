@@ -44,8 +44,8 @@ const QColor blue("#8aa9ff");
 const QColor amber("#f1b777");
 
 const QStringList nodeNames{QStringLiteral("数字基带"), QStringLiteral("发送低通"), QStringLiteral("PSK 调制"),
-    QStringLiteral("信道输出"), QStringLiteral("接收带通"), QStringLiteral("相干解调"), QStringLiteral("接收低通")};
-const std::array<char, 7> nodeCodes{'s', 'b', 'c', 'd', 'e', 'f', 'g'};
+    QStringLiteral("信道输出"), QStringLiteral("接收带通"), QStringLiteral("相干解调"), QStringLiteral("接收低通"),
+    QStringLiteral("判决重建"), QStringLiteral("白噪声")};
 
 QLabel* label(const QString& name, const char* role = "")
 {
@@ -138,8 +138,9 @@ QVector<QPointF> waveform(const psk::Signal& signal, double milliseconds, bool q
 
 bool iqPlot(const psk::Configuration& config, int node)
 {
-    const bool baseband = node == 0 || node == 1;
-    const bool mixed = node >= 5;
+    const auto code = psk::courseNodeCodes[node];
+    const bool baseband = code == 's' || code == 'b' || code == 'r';
+    const bool mixed = code == 'f' || code == 'g';
     return (baseband && config.modulation != psk::Psk::bpsk)
         || (mixed && (config.modulation != psk::Psk::bpsk || config.recoverSync));
 }
@@ -416,13 +417,14 @@ QWidget* Window::buildLab()
     charts->setSpacing(8);
     auto* nodes = row(5);
     auto* chain = new QButtonGroup(this);
-    for (int i = 0; i < static_cast<int>(nodeCodes.size()); ++i) {
-        const QString code = QString(QLatin1Char(nodeCodes[i]));
+    for (int i = 0; i < static_cast<int>(psk::courseNodeCodes.size()); ++i) {
+        const QString code = QString(QLatin1Char(psk::courseNodeCodes[i]));
         auto* item = choice(chain, QStringLiteral("%1  %2").arg(code, nodeNames.at(i)), i, "node");
         item->setAccessibleName(nodeNames.at(i));
         item->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         nodes->addWidget(item, 1);
-        if (i < 6) nodes->addWidget(label(QStringLiteral("›"), "arrow"));
+        if (i < 7) nodes->addWidget(label(QStringLiteral("›"), "arrow"));
+        if (i == 7) nodes->addSpacing(8);
     }
     chain->button(selectedNode_)->setChecked(true);
     charts->addLayout(nodes);
@@ -592,8 +594,9 @@ void Window::startRun()
         Observations result;
         try {
             result.run = psk::simulate(config);
+            result.courseWaveforms = {psk::reconstructedSymbols(result.run), psk::channelNoise(result.run)};
             for (int i = 0; i < static_cast<int>(result.spectrum.size()); ++i) {
-                result.spectrum[i] = psk::spectrum(result.run.nodes[i], config.sampleRate, iqPlot(config, i), config.backend);
+                result.spectrum[i] = psk::spectrum(result.waveform(i), config.sampleRate, iqPlot(config, i), config.backend);
             }
             const auto spectrumOfFilter = [&](const std::vector<double>& taps) {
                 return psk::spectrum(psk::Signal(taps.begin(), taps.end()), config.sampleRate, false, config.backend, true);
@@ -647,16 +650,17 @@ void Window::updateWave()
 {
     if (!hasRun()) return;
     const auto& run = observations_.run;
-    const auto& signal = run.nodes[selectedNode_];
+    const auto& signal = observations_.waveform(selectedNode_);
     const auto& bins = observations_.spectrum[selectedNode_];
     const bool iq = iqPlot(run.config, selectedNode_);
-    const auto tag = QStringLiteral("%1[n]  %2").arg(QChar::fromLatin1(nodeCodes[selectedNode_]), nodeNames.at(selectedNode_));
+    const auto code = psk::courseNodeCodes[selectedNode_];
+    const auto tag = QStringLiteral("%1[n]  %2").arg(QChar::fromLatin1(code), nodeNames.at(selectedNode_));
     const double step = 1000.0 / run.config.sampleRate;
     QVector<Trace> series{{iq ? QStringLiteral("同相 I") : QStringLiteral("实信号"), teal, waveform(signal, step)}};
     if (iq) series.push_back({QStringLiteral("正交 Q"), blue, waveform(signal, step, true)});
     QString sampleDetail = QStringLiteral("%1   ·   %2 样点   ·   %3 ms")
         .arg(tag).arg(signal.size()).arg(step * signal.size(), 0, 'f', 1);
-    if (selectedNode_ == 3 && run.config.channel.noise) {
+    if ((code == 'd' || code == 'w') && run.config.channel.noise) {
         sampleDetail += QStringLiteral("   ·   Eb/N₀ %1 dB").arg(run.config.channel.ebN0Db, 0, 'f', 1);
     }
     wave_->setPlot(QStringLiteral("时域波形"), sampleDetail, QStringLiteral("时间 / ms"), QStringLiteral("幅度"), std::move(series));

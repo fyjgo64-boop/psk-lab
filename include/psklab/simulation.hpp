@@ -15,6 +15,7 @@ constexpr std::array<int, 6> filterOrders{32, 33, 63, 64, 127, 128};
 
 enum class Psk { bpsk = 2, qpsk = 4, psk8 = 8 };
 enum class Node { baseband, txLowPass, modulated, channel, rxBandPass, mixed, rxLowPass };
+inline constexpr std::string_view courseNodeCodes = "sbcdefgrw";
 
 struct Channel {
     bool noise = true;
@@ -99,6 +100,8 @@ Bits encodeBcd(std::string_view digits);
 std::string decodeBcd(const Bits& bits);
 Bits randomBits(std::size_t count, std::uint64_t seed);
 Run simulate(const Configuration& config, const Bits& payload = {});
+Signal channelNoise(const Run& run);
+Signal reconstructedSymbols(const Run& run);
 std::vector<ErrorPoint> sweep(Configuration config, const std::vector<int>& rates,
                               const std::vector<double>& levels, std::size_t bitCount);
 
