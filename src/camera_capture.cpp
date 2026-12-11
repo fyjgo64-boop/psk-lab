@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <tuple>
 
 namespace {
@@ -36,10 +37,50 @@ void limitCameraEncoding(MediaRequest& media, QSize resolution, double maxFps)
     if (maxFps > 0) media.videoFps = std::min(media.videoFps, std::max(1, qRound(maxFps)));
 }
 
+// Copy valid pixels only. The Y and UV planes may have independent row pitches.
+QByteArray packNv12(QVideoFrame frame, QSize expected)
+{
+    const auto format = frame.surfaceFormat();
+    if (frame.pixelFormat() != QVideoFrameFormat::Format_NV12 || frame.size() != expected
+        || expected.isEmpty() || expected.width() % 2 || expected.height() % 2
+        || format.scanLineDirection() != QVideoFrameFormat::TopToBottom
+        || format.viewport() != QRect(QPoint(), expected) || !frame.map(QVideoFrame::ReadOnly)) return {};
+    const auto width = expected.width();
+    QByteArray bytes(qsizetype(width) * expected.height() * 3 / 2, Qt::Uninitialized);
+    auto* out = bytes.data();
+    for (int plane = 0; plane < 2; ++plane) {
+        const auto rows = plane ? expected.height() / 2 : expected.height();
+        const auto pitch = frame.bytesPerLine(plane);
+        const auto* in = frame.bits(plane);
+        if (!in || pitch < width || frame.mappedBytes(plane) < qsizetype(rows - 1) * pitch + width) {
+            bytes.clear();
+            break;
+        }
+        for (int row = 0; row < rows; ++row, out += width)
+            std::memcpy(out, in + qsizetype(row) * pitch, width);
+    }
+    frame.unmap();
+    return bytes;
+}
+
 } // namespace
 
 int checkCameraFormatChoice()
 {
+    const QSize size(66, 34);
+    QVideoFrame frame(QVideoFrameFormat(size, QVideoFrameFormat::Format_NV12));
+    if (!frame.map(QVideoFrame::WriteOnly)) return 4;
+    for (int plane = 0; plane < 2; ++plane) {
+        for (int y = 0; y < size.height() / (plane + 1); ++y)
+            std::memset(frame.bits(plane) + y * frame.bytesPerLine(plane), 1 + 50 * plane + y, size.width());
+    }
+    frame.unmap();
+    const auto packed = packNv12(frame, size);
+    if (packed.size() != 66 * 51 || !packNv12(frame, QSize(64, 34)).isEmpty()) return 5;
+    for (int i = 0; i < packed.size(); ++i) {
+        const auto row = i / 66;
+        if (packed[i] != (row < 34 ? 1 + row : 51 + row - 34)) return 6;
+    }
     if (!(formatRank({1280, 720}, 30, 30, 720, 60) < formatRank({640, 480}, 60, 60, 720, 60))
         || !(formatRank({1280, 720}, 30, 30, 720, 60) < formatRank({1280, 720}, 10, 10, 720, 60))) return 1;
     MediaRequest media;
@@ -184,6 +225,9 @@ CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request
         request.cameraFormatMaxFps = negotiated.maxFrameRate();
         request.cameraPixelFormat = QVideoFrameFormat::pixelFormatToString(negotiated.pixelFormat());
         limitCameraEncoding(request.media, request.cameraFormatSize, request.cameraFormatMaxFps);
+        request.cameraNv12 = !request.audio && request.media.videoFps >= 60
+            && negotiated.pixelFormat() == QVideoFrameFormat::Format_NV12
+            && request.cameraFormatSize == streamCanvasSize(request.media.videoHeight);
     }
     capture_ = std::make_shared<CaptureFrames>(request.media.videoFps, request.audio,
         request.controls ? 0 : std::llround(request.media.videoSeconds * 1000000));
@@ -210,10 +254,17 @@ CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request
     }
     session_.setCamera(&camera_);
     session_.setVideoSink(&sink_);
-    QObject::connect(&sink_, &QVideoSink::videoFrameChanged, &sink_, [capture = request.capture](const QVideoFrame& frame) {
-        if (!frame.isValid()) return;
+    QObject::connect(&sink_, &QVideoSink::videoFrameChanged, &sink_,
+                     [capture = request.capture, native = request.cameraNv12, size = request.cameraFormatSize](const QVideoFrame& frame) {
+        if (!frame.isValid() || capture->sealed()) return;
         const auto arrivalUs = capture->arrivalUs();
-        capture->submit(frame.toImage(), frame.startTime(), arrivalUs);
+        if (native) {
+            auto pixels = packNv12(frame, size);
+            if (pixels.isEmpty()) capture->fail(QStringLiteral("摄像头未交付协商的 NV12 画幅，无法读取完整亮度和色度平面。"));
+            else capture->submitNv12(std::move(pixels), size, frame.startTime(), arrivalUs);
+        } else {
+            capture->submit(frame.toImage(), frame.startTime(), arrivalUs);
+        }
     }, Qt::DirectConnection);
     startupRetry_.setSingleShot(true);
     startupRetry_.setInterval(400);
@@ -259,8 +310,9 @@ void CameraCapture::startDevices()
         QObject::connect(&microphoneThread_, &QThread::finished, microphone_, &QObject::deleteLater);
         microphoneThread_.setObjectName(QStringLiteral("PSK Lab microphone input"));
         microphoneThread_.start();
-        devicePump_.start();
     }
+    // Stop the sensor as soon as the producer seals, even if the preview still has a backlog.
+    devicePump_.start();
     camera_.start();
 }
 

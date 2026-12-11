@@ -103,8 +103,10 @@ struct TimedCaptureFrame {
     qint64 videoIndex = -1;
     qint64 audioFrames = 0;
     std::shared_ptr<const GpuVideoFrame> gpuImage;
+    QByteArray nv12;
 
-    bool hasVideo() const { return !image.isNull() || gpuImage; }
+    bool hasVideo() const { return !image.isNull() || gpuImage || !nv12.isEmpty(); }
+    qsizetype captureBytes() const { return image.sizeInBytes() + nv12.size(); }
 };
 
 class CaptureFrames {
@@ -120,6 +122,7 @@ public:
     DeviceState deviceState() const;
     bool beginDeviceDrain(int audioRate);
     void submit(QImage image, qint64 deviceUs = -1, qint64 arrivalUs = -1);
+    void submitNv12(QByteArray pixels, QSize size, qint64 deviceUs, qint64 arrivalUs);
     void submitAudio(QByteArray pcm, int sampleRate, int channels, qint64 arrivalUs = -1);
     void recordAudioInput(const AudioCaptureInputStats& input);
     void failAudio(QString reason, QString error);
@@ -132,6 +135,7 @@ public:
     CaptureStats stats() const;
 
 private:
+    void enqueueVideo(TimedCaptureFrame frame, QSize size, qint64 deviceUs, qint64 arrivalUs);
     qint64 videoTime(qint64 deviceUs, qint64 arrivalUs);
     void observeDeviceVideoRate();
 
@@ -190,6 +194,7 @@ struct StreamRequest {
     bool hardwareInput = false;
     bool repeatFile = false;
     bool cameraInput = false;
+    bool cameraNv12 = false;
     bool liveInput = false;
     bool audio = false;
     bool headlessAudio = false;

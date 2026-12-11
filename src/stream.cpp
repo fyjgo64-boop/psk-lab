@@ -527,7 +527,8 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
             }
         } else {
             arguments << QStringLiteral("-f") << QStringLiteral("rawvideo") << QStringLiteral("-pixel_format")
-                      << QStringLiteral("bgra") << QStringLiteral("-video_size") << dimensions
+                      << (request.cameraNv12 ? QStringLiteral("nv12") : QStringLiteral("bgra"))
+                      << QStringLiteral("-video_size") << dimensions
                       << QStringLiteral("-framerate") << fps << QStringLiteral("-i") << QStringLiteral("pipe:0");
         }
     } else {
@@ -829,6 +830,19 @@ void CaptureFrames::observeDeviceVideoRate()
 void CaptureFrames::submit(QImage image, qint64 deviceUs, qint64 arrivalUs)
 {
     if (image.isNull()) return;
+    const auto size = image.size();
+    enqueueVideo({std::move(image)}, size, deviceUs, arrivalUs);
+}
+
+void CaptureFrames::submitNv12(QByteArray pixels, QSize size, qint64 deviceUs, qint64 arrivalUs)
+{
+    TimedCaptureFrame frame;
+    frame.nv12 = std::move(pixels);
+    enqueueVideo(std::move(frame), size, deviceUs, arrivalUs);
+}
+
+void CaptureFrames::enqueueVideo(TimedCaptureFrame frame, QSize size, qint64 deviceUs, qint64 arrivalUs)
+{
     std::lock_guard<std::mutex> guard(mutex_);
     if (closed_ || !stats_.error.isEmpty() || (synchronizeDevices_ && !devicesStarted_)) return;
     qint64 ptsMs = session_.elapsed();
@@ -860,7 +874,7 @@ void CaptureFrames::submit(QImage image, qint64 deviceUs, qint64 arrivalUs)
         lastVideoUs_ = ptsUs;
     }
     if (!synchronizeDevices_ && !clock_.isValid()) clock_.start();
-    stats_.inputSize = image.size();
+    stats_.inputSize = size;
     ++stats_.received;
     const double elapsed = synchronizeDevices_ ? stats_.arrivalVideoTime.lastUs / 1e6 : clock_.nsecsElapsed() / 1e9;
     if (elapsed > 0) stats_.inputFps = (stats_.received - 1) / elapsed;
@@ -876,18 +890,19 @@ void CaptureFrames::submit(QImage image, qint64 deviceUs, qint64 arrivalUs)
         lastSlot_ = slot;
     }
     constexpr qsizetype byteBudget = 64 * 1024 * 1024;
-    const auto bytes = image.sizeInBytes();
-    if (synchronizeDevices_ && bytes > byteBudget) {
+    const auto bytes = frame.captureBytes();
+    if (bytes > byteBudget) {
         stats_.error = QStringLiteral("单个摄像头帧超过 64 MiB 采集队列上限。");
         return;
     }
     while (!frames_.empty() && (static_cast<qint64>(frames_.size()) >= stats_.videoQueueLimit || queuedBytes_ + bytes > byteBudget)) {
-        queuedBytes_ -= frames_.front().image.sizeInBytes();
+        queuedBytes_ -= frames_.front().captureBytes();
         frames_.pop_front();
         ++stats_.overwritten;
     }
     queuedBytes_ += bytes;
-    frames_.push_back({std::move(image), {}, ptsMs});
+    frame.ptsMs = ptsMs;
+    frames_.push_back(std::move(frame));
     stats_.videoQueuePeak = std::max(stats_.videoQueuePeak, static_cast<qint64>(frames_.size()));
 }
 
@@ -978,7 +993,7 @@ TimedCaptureFrame CaptureFrames::take(bool withAudio)
     if (frames_.empty()) return {};
     auto frame = std::move(frames_.front());
     frames_.pop_front();
-    queuedBytes_ -= frame.image.sizeInBytes();
+    queuedBytes_ -= frame.captureBytes();
     return frame;
 }
 
@@ -1164,7 +1179,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     }
 
     const int width = streamCanvasSize(media.videoHeight).width();
-    const qsizetype captureBytes = static_cast<qsizetype>(width) * media.videoHeight * 4;
+    const qsizetype capturePixels = static_cast<qsizetype>(width) * media.videoHeight;
+    const qsizetype captureBytes = request.cameraNv12 ? capturePixels * 3 / 2 : capturePixels * 4;
     const auto captureLimit = request.controls ? 0 : static_cast<std::uint64_t>(std::ceil(media.videoSeconds * media.videoFps));
     const auto captureDurationNs = static_cast<qint64>(media.videoSeconds * 1e9);
     const bool avCapture = request.capture && request.audio;
@@ -1410,7 +1426,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 auto sample = request.capture->take(request.audio);
                 auto& frame = sample.image;
                 // Signal EOF only after both capture queues and all issued pipe writes have drained.
-                if (captureSealed && frame.isNull() && sample.pcm.isEmpty() && encoderInput.bytesToWrite() == 0) {
+                if (captureSealed && !sample.hasVideo() && sample.pcm.isEmpty() && encoderInput.bytesToWrite() == 0) {
                     encoderInput.close();
                     captureClosed = true;
                 }
@@ -1436,7 +1452,14 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                         painter.end();
                         frame = std::move(padded);
                     }
-                    const QByteArrayView pixels(reinterpret_cast<const char*>(frame.constBits()), captureBytes);
+                }
+                if (sample.hasVideo()) {
+                    if (request.cameraNv12 ? sample.nv12.size() != captureBytes : frame.sizeInBytes() != captureBytes) {
+                        report.message = QStringLiteral("摄像头帧与编码器输入格式不符。");
+                        break;
+                    }
+                    const QByteArrayView pixels = request.cameraNv12 ? QByteArrayView(sample.nv12)
+                        : QByteArrayView(reinterpret_cast<const char*>(frame.constBits()), captureBytes);
                     const auto block = request.audio
                         ? rawAvBlock(AvTrack::video, std::max<qint64>(0, sample.ptsMs - captureBaseMs), pixels)
                         : QByteArray::fromRawData(pixels.data(), pixels.size());
@@ -1929,7 +1952,7 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
         {"camera_format_width", std::max(0, request.cameraFormatSize.width())},
         {"camera_format_height", std::max(0, request.cameraFormatSize.height())},
         {"camera_format_min_fps", request.cameraFormatMinFps}, {"camera_format_max_fps", request.cameraFormatMaxFps},
-        {"camera_pixel_format", request.cameraPixelFormat},
+        {"camera_pixel_format", request.cameraPixelFormat}, {"camera_nv12_passthrough", request.cameraNv12},
         {"capture_input_width", std::max(0, result.capture.inputSize.width())},
         {"capture_input_height", std::max(0, result.capture.inputSize.height())}, {"capture_input_fps", result.capture.inputFps},
         {"capture_input_frames", frameCount(result.capture.received)}, {"capture_frames", frameCount(result.capturedFrames)},
