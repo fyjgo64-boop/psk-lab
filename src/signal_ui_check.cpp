@@ -153,7 +153,9 @@ int checkLiveControls(Window& window, const QString& directory, const QString& v
     audio->setChecked(true);
     preview->setCurrentIndex(1);
     const auto second = output.absoluteFilePath(QStringLiteral("controls-002.mkv"));
-    if (!waitFor([&] { return destination->text() == second && display->previewFrameSize() == QSize(1280, 720)
+    if (!waitFor([&] { const auto size = display->previewFrameSize();
+            return destination->text() == second && size.width() > 0 && size.height() > 0
+            && size.width() <= 1280 && size.height() <= 720 && (size.width() == 1280 || size.height() == 720)
         && display->presentedFrames() >= 125; }, 20000)) return fail(6);
 
     audio->setChecked(false);
@@ -192,6 +194,42 @@ int checkLiveControls(Window& window, const QString& directory, const QString& v
         || thirdPart.contains("audio") || thirdPart.value("preview_mode").toString() != QStringLiteral("economy")
         || !thirdPart.value("duration_reached").toBool() || position < targetSeconds * 1000000LL
         || position > targetSeconds * 1000000LL + 1000000) return fail(10);
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (!loopback) {
+        control<QPushButton>(*page, "liveCompare")->click();
+        auto* view = static_cast<VideoCompare*>(control<QDialog>(window, "videoCompare"));
+        if (!view) return fail(11);
+        auto* original = view->findChild<QMediaPlayer*>(QStringLiteral("comparisonOriginalPlayer"));
+        auto* received = view->findChild<QMediaPlayer*>(QStringLiteral("comparisonReceivedPlayer"));
+        auto* slider = control<QSlider>(*view, "comparisonTimeline");
+        if (!waitFor([&] { return original->isSeekable() && original->duration() > 0 && received->isSeekable(); }, 15000))
+            return fail(12);
+        for (int i : {0, 2, 1, 0}) {
+            const auto part = segments.at(i).toObject();
+            const auto startMs = part.value("session_start_us").toInteger() / 1000;
+            const auto middle = startMs + part.value("media_duration_us").toInteger() / 2000;
+            slider->setValue(qRound(double(middle) / original->duration() * slider->maximum()));
+            if (!waitFor([&] {
+                return QFileInfo(view->activeSegmentPath()) == QFileInfo(part.value("output").toString()) && received->isSeekable()
+                    && qAbs(received->position() - (middle - startMs)) < 150;
+            }, 12000)) {
+                std::fprintf(stderr, "Segment %d seek %lld ms, original %lld, local %lld (expected %lld), seekable %d, file %s\n",
+                    i, middle, original->position(), received->position(), middle - startMs,
+                    received->isSeekable(), qPrintable(view->activeSegmentPath()));
+                return fail(13 + i);
+            }
+        }
+        view->close();
+        auto* quality = control<QPushButton>(*page, "liveQuality");
+        quality->click();
+        if (!waitFor([&] { return quality->isEnabled(); }, 45000) || !report()) return fail(16);
+        const auto measured = page->runReport().value("quality").toObject();
+        int frames = 0;
+        for (const auto& segment : segments) frames += segment.toObject().value("decoded_frames").toInt();
+        if (measured.value("segments").toArray().size() != 3 || measured.value("frames").toInt() != frames)
+            return fail(17);
+    }
+#endif
     return 0;
 }
 

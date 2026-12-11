@@ -408,6 +408,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     connect(comparisonButton_, &QPushButton::clicked, this, &LivePage::openComparison);
 #endif
     qualityButton_ = liveButton(QStringLiteral("测量 PSNR / SSIM"));
+    qualityButton_->setObjectName(QStringLiteral("liveQuality"));
     qualityButton_->setEnabled(false);
     heading->addWidget(qualityButton_);
     exportButton_ = liveButton(QStringLiteral("导出测量 JSON"));
@@ -673,30 +674,33 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
         qualityButton_->setEnabled(true);
         stopButton_->setEnabled(false);
         showStats(result_);
-        state_->setText(quality_.error.isEmpty() ? QStringLiteral("画质测量完成") : quality_.error);
+        state_->setText(quality_.error.isEmpty() ? QStringLiteral("已测量全部成功接收片段，共 %1 段、%2 帧。")
+            .arg(quality_.segments.size()).arg(quality_.frames) : quality_.error);
         status_(state_->text());
     });
 }
 
 LivePage::~LivePage() = default;
 
+QList<ReceivedSegment> LivePage::receivedSegments(const QString& original) const
+{
+    QList<ReceivedSegment> result;
+    const QFileInfo source(original);
+    for (const auto& entry : segments_) {
+        const auto part = entry.toObject();
+        if (!part.value("written").toBool() || part.value("source_kind").toString() != QStringLiteral("file")
+            || source != QFileInfo(part.value("input").toString())) continue;
+        result.append(ReceivedSegment{QFileInfo(part.value("output").toString()).absoluteFilePath(),
+            part.value("session_start_us").toInteger(), part.value("media_duration_us").toInteger(),
+            part.value("decoded_frames").toInt()});
+    }
+    return result;
+}
+
 #ifdef PSKLAB_QT_MULTIMEDIA
 void LivePage::updateComparisonButton()
 {
     comparisonButton_->setEnabled(source_->currentIndex() == 0 && QFileInfo(input_->text().trimmed()).isFile());
-}
-
-QString LivePage::comparisonRecovery(const QString& original, qint64& offsetMs) const
-{
-    for (auto i = segments_.size(); i > 0; --i) {
-        const auto segment = segments_.at(i - 1).toObject();
-        if (segment.value("written").toBool() && segment.value("source_kind").toString() == QStringLiteral("file")
-            && QFileInfo(original) == QFileInfo(segment.value("input").toString())) {
-            offsetMs = segment.value("session_start_us").toInteger() / 1000;
-            return QFileInfo(segment.value("output").toString()).absoluteFilePath();
-        }
-    }
-    return {};
 }
 
 void LivePage::openComparison()
@@ -708,9 +712,7 @@ void LivePage::openComparison()
         comparison_->setAttribute(Qt::WA_DeleteOnClose);
     }
     comparison_->setOriginal(original.absoluteFilePath());
-    qint64 offsetMs = 0;
-    const auto recovered = comparisonRecovery(original.absoluteFilePath(), offsetMs);
-    comparison_->setRecovered(recovered, offsetMs);
+    comparison_->setSegments(receivedSegments(original.absoluteFilePath()));
     comparison_->show();
     comparison_->raise();
     comparison_->activateWindow();
@@ -1159,15 +1161,13 @@ void LivePage::endSession(const QString& error)
         const QFileInfo original(input_->text().trimmed());
         if (original.isFile()) {
             comparison_->setOriginal(original.absoluteFilePath());
-            qint64 offsetMs = 0;
-            const auto recovered = comparisonRecovery(original.absoluteFilePath(), offsetMs);
-            comparison_->setRecovered(recovered, offsetMs);
+            comparison_->setSegments(receivedSegments(original.absoluteFilePath()));
         }
     }
 #endif
     start_->setEnabled(true);
     stopButton_->setEnabled(false);
-    qualityButton_->setEnabled(media.written && !request_.capture && !request_.liveInput);
+    qualityButton_->setEnabled(!request_.capture && !request_.liveInput && !receivedSegments(request_.media.input).isEmpty());
     exportButton_->setEnabled(true);
     state_->setText(media.written && !result_.playbackKeptUp(request_.media.videoFps)
         ? media.message + QStringLiteral(" 当前实验未满足实时播放判据。") : media.message);
@@ -1191,10 +1191,9 @@ void LivePage::startQuality()
     stopQuality_ = false;
     state_->setText(QStringLiteral("正在对齐源画面与接收画面并计算 PSNR / SSIM…"));
     const QString input = request_.media.input;
-    const QString output = request_.media.output;
-    const auto offsetUs = request_.mediaStartUs;
-    qualityWatcher_.setFuture(QtConcurrent::run([this, input, output, offsetUs] {
-        return measureQuality(input, output, QFileInfo(output).absolutePath(), [this] { return stopQuality_.load(); }, offsetUs);
+    const auto parts = receivedSegments(input);
+    qualityWatcher_.setFuture(QtConcurrent::run([this, input, parts] {
+        return measureSegments(input, parts, [this] { return stopQuality_.load(); });
     }));
 }
 
@@ -1202,6 +1201,10 @@ QJsonObject LivePage::runReport() const
 {
     auto report = segments_.isEmpty() ? streamReport(request_, result_) : segments_.last().toObject();
     if (segments_.size() > 1) report.insert(QStringLiteral("segments"), segments_);
+    if (quality_.error.isEmpty() && !quality_.segments.isEmpty()) {
+        report.insert("quality", QJsonObject{{"segments", quality_.segments}, {"frames", quality_.frames},
+            {"ssim", quality_.ssim}, {"psnr_db", quality_.infinitePsnr ? QJsonValue(QStringLiteral("inf")) : QJsonValue(quality_.psnr)}});
+    }
     return report;
 }
 

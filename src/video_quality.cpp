@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <cmath>
 
 namespace {
 
@@ -90,6 +91,8 @@ VideoQuality measureQuality(const QString& source, const QString& received, cons
         return {QStringLiteral("画质测量失败\n%1").arg(log.right(1200).trimmed())};
     }
     VideoQuality result;
+    result.width = width;
+    result.height = height;
     result.infinitePsnr = psnr.captured(1) == QStringLiteral("inf");
     result.psnr = psnr.captured(1).toDouble();
     result.ssim = ssim.captured(1).toDouble();
@@ -99,10 +102,42 @@ VideoQuality measureQuality(const QString& source, const QString& received, cons
     return result;
 }
 
+VideoQuality measureSegments(const QString& source, const QList<ReceivedSegment>& segments,
+                             const TransferCancelled& cancelled)
+{
+    VideoQuality total;
+    double weightedError = 0;
+    double pixels = 0;
+    for (const auto& segment : segments) {
+        if (cancelled && cancelled()) return {QStringLiteral("画质测量已取消。")};
+        const auto item = measureQuality(source, segment.path, QFileInfo(segment.path).absolutePath(),
+                                         cancelled, segment.startUs);
+        if (!item.error.isEmpty()) return item;
+        if (item.frames <= 0 || (segment.frames > 0 && item.frames != segment.frames))
+            return {QStringLiteral("第 %1 段画质测量帧数不符，已对齐 %2 / %3 帧。")
+                .arg(total.segments.size() + 1).arg(item.frames).arg(segment.frames)};
+        // Average normalized pixel errors, not dB. SSIM is a per-picture measurement.
+        const double weight = double(item.width) * item.height * item.frames;
+        pixels += weight;
+        if (!item.infinitePsnr) weightedError += weight * std::pow(10.0, -item.psnr / 10.0);
+        total.ssim += item.ssim * item.frames;
+        total.frames += item.frames;
+        total.segments.append(QJsonObject{{"session_start_us", segment.startUs}, {"duration_us", segment.durationUs},
+            {"frames", item.frames}, {"width", item.width}, {"height", item.height}, {"ssim", item.ssim},
+            {"psnr_db", item.infinitePsnr ? QJsonValue(QStringLiteral("inf")) : QJsonValue(item.psnr)}});
+    }
+    if (!total.frames) return {QStringLiteral("没有可测量的接收片段。")};
+    total.ssim /= total.frames;
+    total.infinitePsnr = weightedError == 0;
+    if (!total.infinitePsnr) total.psnr = 10 * std::log10(pixels / weightedError);
+    return total;
+}
+
 bool writeQualityReport(const QString& path, const VideoQuality& quality)
 {
-    const QJsonObject value{{"error", quality.error}, {"frames", quality.frames}, {"ssim", quality.ssim},
+    QJsonObject value{{"error", quality.error}, {"frames", quality.frames}, {"ssim", quality.ssim},
         {"psnr_db", quality.infinitePsnr ? QJsonValue(QStringLiteral("inf")) : QJsonValue(quality.psnr)}};
+    if (!quality.segments.isEmpty()) value.insert("segments", quality.segments);
     QSaveFile file(path);
     const auto data = QJsonDocument(value).toJson();
     return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();

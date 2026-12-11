@@ -1,5 +1,7 @@
 #pragma once
 
+#include "video_quality.hpp"
+
 #include <QDialog>
 #include <QElapsedTimer>
 #include <memory>
@@ -17,17 +19,22 @@ public:
     ~VideoCompare() override;
     void setOriginal(const QString& path);
     void setRecovered(const QString& path, qint64 sourceOffsetMs = 0);
+    void setSegments(const QList<ReceivedSegment>& segments);
+    QString activeSegmentPath() const { return recoveryPath_; }
 
 protected:
     void hideEvent(QHideEvent* event) override;
 
 private:
     void clearIndex();
+    void loadSegment(int index);
     void updatePosition(qint64 position);
     void seek();
     void alignRecovered(qint64 position, bool force);
 
     QString scratchRoot_;
+    QList<ReceivedSegment> segments_;
+    int currentSegment_ = -1;
     QString recoveryPath_;
     qint64 recoveryStartMs_ = 0;
     QString indexedPath_;

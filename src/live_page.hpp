@@ -176,13 +176,13 @@ private:
     void poll();
     void finish(StreamResult result);
     void startQuality();
+    QList<ReceivedSegment> receivedSegments(const QString& original) const;
     void exportReport();
     void showStats(const StreamResult& stats);
     QString suggestedOutput() const;
 #ifdef PSKLAB_QT_MULTIMEDIA
     void openComparison();
     void updateComparisonButton();
-    QString comparisonRecovery(const QString& original, qint64& offsetMs) const;
     void refreshCameras();
     void refreshMicrophones();
     QPointer<VideoCompare> comparison_;

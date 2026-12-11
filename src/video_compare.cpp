@@ -11,11 +11,13 @@
 #include <QSlider>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QVideoWidget>
 
 #include <cmath>
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -90,19 +92,19 @@ VideoCompare::VideoCompare(QString scratchRoot, QWidget* parent)
         updatePosition(original_->position());
     });
     connect(original_, &QMediaPlayer::seekableChanged, this, [this](bool seekable) {
-        if (seekable && original_->position() < recoveryStartMs_) original_->setPosition(recoveryStartMs_);
+        if (seekable && !segments_.isEmpty() && original_->position() < segments_.first().startUs / 1000)
+            original_->setPosition(segments_.first().startUs / 1000);
         updatePosition(original_->position());
     });
     connect(original_, &QMediaPlayer::playbackStateChanged, this, [this](auto state) {
         play_->setText(state == QMediaPlayer::PlayingState ? QStringLiteral("暂停") : QStringLiteral("播放"));
         alignRecovered(original_->position(), true);
     });
-    connect(recovered_, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {
-        if (duration <= 0) return;
-        alignRecovered(original_->position(), true);
-    });
-    connect(recovered_, &QMediaPlayer::seekableChanged, this, [this](bool seekable) {
-        if (seekable) alignRecovered(original_->position(), true);
+    connect(recovered_, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        // FFmpeg may reset the initial position after emitting durationChanged.
+        // Seek once its newly indexed file is loaded, even when the master is paused.
+        if (status != QMediaPlayer::LoadedMedia) return;
+        QTimer::singleShot(0, this, [this] { alignRecovered(original_->position(), true); });
     });
     connect(original_, &QMediaPlayer::errorOccurred, this, [this](auto, const QString& message) {
         originalStatus_->setText(QStringLiteral("原片无法播放：%1").arg(message));
@@ -162,13 +164,36 @@ void VideoCompare::clearIndex()
 
 void VideoCompare::setRecovered(const QString& path, qint64 sourceOffsetMs)
 {
-    if (path == recoveryPath_ && sourceOffsetMs == recoveryStartMs_) return;
-    clearIndex();
+    setSegments(path.isEmpty() ? QList<ReceivedSegment>{}
+                              : QList<ReceivedSegment>{{path, sourceOffsetMs * 1000}});
+}
+
+void VideoCompare::setSegments(const QList<ReceivedSegment>& segments)
+{
+    segments_ = segments;
+    currentSegment_ = -1;
+    if (segments_.isEmpty()) {
+        clearIndex();
+        recoveryPath_.clear();
+        recoveryStartMs_ = 0;
+        recoveredPane_->hide();
+        return;
+    }
+    recoveredPane_->show();
+    const auto first = segments_.first().startUs / 1000;
+    if (original_->isSeekable() && original_->position() < first) original_->setPosition(first);
+    alignRecovered(original_->position(), true);
+}
+
+void VideoCompare::loadSegment(int index)
+{
+    // Switching the received copy must never seek the original master clock.
+    currentSegment_ = index;
+    const auto& segment = segments_.at(index);
+    const auto& path = segment.path;
     recoveryPath_ = path;
-    recoveryStartMs_ = sourceOffsetMs;
-    recoveredPane_->setVisible(!path.isEmpty());
-    if (path.isEmpty()) return;
-    if (original_->isSeekable() && sourceOffsetMs > 0) original_->setPosition(sourceOffsetMs);
+    recoveryStartMs_ = segment.startUs / 1000;
+    clearIndex();
     scratch_ = std::make_unique<QTemporaryDir>(QDir(scratchRoot_).filePath(QStringLiteral("comparison-XXXXXX")));
     const auto ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
     if (ffmpeg.isEmpty() || !scratch_->isValid()) {
@@ -210,8 +235,17 @@ void VideoCompare::seek()
 
 void VideoCompare::alignRecovered(qint64 position, bool force)
 {
+    if (segments_.isEmpty()) return;
+    // Sorted session offsets are independent of the different segment frame rates.
+    const auto next = std::upper_bound(segments_.cbegin(), segments_.cend(), position,
+        [](qint64 ms, const ReceivedSegment& part) { return ms < part.startUs / 1000; });
+    const int index = std::max(0, int(next - segments_.cbegin()) - 1);
+    if (index != currentSegment_) {
+        loadSegment(index);
+        return;
+    }
     const qint64 duration = recovered_->duration();
-    if (duration <= 0 || !recovered_->isSeekable()) return;
+    if (duration <= 0 || !recovered_->isSeekable() || recovered_->mediaStatus() == QMediaPlayer::LoadingMedia) return;
     if (position < recoveryStartMs_) {
         if (recovered_->playbackState() == QMediaPlayer::PlayingState) recovered_->pause();
         if (recovered_->position() > 0) recovered_->setPosition(0);
@@ -224,7 +258,10 @@ void VideoCompare::alignRecovered(qint64 position, bool force)
         recoveredStatus_->setText(QStringLiteral("接收片已结束（%1）").arg(clockText(duration)));
         return;
     }
-    recoveredStatus_->setText(QStringLiteral("接收片时长 %1").arg(clockText(duration)));
+    recoveredStatus_->setText(QStringLiteral("接收片 %1 / %2 · 本段时长 %3")
+        .arg(index + 1).arg(segments_.size()).arg(clockText(duration)));
+    if (original_->playbackState() != QMediaPlayer::PlayingState
+        && recovered_->playbackState() != QMediaPlayer::PausedState) recovered_->pause();
     if (force || (qAbs(recovered_->position() - position) > 160
         && (!lastAlignment_.isValid() || lastAlignment_.hasExpired(900)))) {
         recovered_->setPosition(position);
@@ -232,7 +269,5 @@ void VideoCompare::alignRecovered(qint64 position, bool force)
     }
     if (original_->playbackState() == QMediaPlayer::PlayingState) {
         if (recovered_->playbackState() != QMediaPlayer::PlayingState) recovered_->play();
-    } else if (recovered_->playbackState() != QMediaPlayer::PausedState) {
-        recovered_->pause();
     }
 }
