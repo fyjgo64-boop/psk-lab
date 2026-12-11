@@ -52,6 +52,8 @@ constexpr qsizetype fileReadLimit = 128 * 1024;
 constexpr qsizetype decoderLimit = 128 * 1024;
 constexpr qsizetype rawPreviewLimit = 64 * previewBytes;
 constexpr std::size_t latencyBuckets = 4001;
+constexpr int minimumVideoKbps = 100;
+constexpr qint64 bitrateSampleNs = 500000000;
 
 class EncoderOutput {
 public:
@@ -70,7 +72,9 @@ public:
         SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
         if (!CreatePipe(&reader_, &writer_, &attributes, 16 * 1024)
             || !SetHandleInformation(reader_, HANDLE_FLAG_INHERIT, 0)) return false;
-        encoder_.setCreateProcessArgumentsModifier([writer = writer_](QProcess::CreateProcessArguments* args) {
+        encoder_.setCreateProcessArgumentsModifier([writer = writer_, setup = encoder_.createProcessArgumentsModifier()]
+                                                  (QProcess::CreateProcessArguments* args) {
+            if (setup) setup(args);
             args->startupInfo->hStdOutput = writer;
             args->startupInfo->dwFlags |= STARTF_USESTDHANDLES;
             args->inheritHandles = true;
@@ -401,7 +405,59 @@ struct Pending {
     qint64 startedNs;
     bool last;
     double sampleRate;
+    std::uint64_t linkRevision;
+    qsizetype payloadSize;
 };
+
+struct VideoRateMeter {
+    void observe(std::uint64_t currentRevision, qint64 now, qsizetype bytes, double airtime, bool fullPacket)
+    {
+        if (!windowSince || revision != currentRevision) {
+            *this = {};
+            revision = currentRevision;
+            revisionSince = windowSince = now;
+        }
+        windowBytes += bytes;
+        // A short packet uses a full physical frame. Sample the capacity with full packets so quiet video does not look like a weaker link.
+        if (fullPacket) {
+            fullPacketBytes += bytes;
+            windowAirtime += airtime;
+        }
+        if (now - windowSince < bitrateSampleNs || windowAirtime < 0.025) return;
+        airKbps = fullPacketBytes * 0.008 / windowAirtime;
+        drainKbps = windowBytes * 8000000.0 / (now - windowSince);
+        sampleSince = windowSince;
+        windowSince = now;
+        windowBytes = 0;
+        fullPacketBytes = 0;
+        windowAirtime = 0;
+    }
+
+    double pressureEstimate() const
+    {
+        if (airKbps > 0) return airKbps;
+        return windowAirtime >= 0.05 ? fullPacketBytes * 0.008 / windowAirtime : 0;
+    }
+
+    std::uint64_t revision = 0;
+    qint64 revisionSince = 0;
+    qint64 sampleSince = 0;
+    double airKbps = 0;
+    double drainKbps = 0;
+
+private:
+    qint64 windowSince = 0;
+    qsizetype windowBytes = 0;
+    qsizetype fullPacketBytes = 0;
+    double windowAirtime = 0;
+};
+
+int videoBitrateBudget(double payloadKbps, bool audio)
+{
+    // Allow headroom for encoder bursts and the mux, and reserve room for the 96 kbit/s Opus track.
+    const double budget = payloadKbps * 0.80 - (audio ? 120 : 0);
+    return std::max(minimumVideoKbps, static_cast<int>(budget / 100) * 100);
+}
 
 struct BufferedRead {
     qsizetype bytes;
@@ -1054,6 +1110,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     StreamResult result;
     auto& report = result.media;
     const auto& media = request.media;
+    const bool autoBitrate = request.autoBitrateLimitKbps > 0;
     const bool bilibiliInput = request.liveInput && isBilibiliLiveLink(media.input);
     report.output = media.output;
     result.previewEnabled = static_cast<bool>(preview);
@@ -1075,7 +1132,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         || media.videoHeight % 2 || media.videoFps < 1 || media.videoFps > 120
         || !std::isfinite(media.videoSeconds) || media.videoSeconds < 0
         || media.videoSeconds >= std::numeric_limits<qint64>::max() / 1e9
-        || request.bitrateKbps < 100 || request.bitrateKbps > 30000 || request.workers < 1 || request.workers > 8
+        || request.bitrateKbps < minimumVideoKbps || request.bitrateKbps > 30000 || request.workers < 1 || request.workers > 8
+        || (autoBitrate && (request.autoBitrateLimitKbps < request.bitrateKbps || request.autoBitrateLimitKbps > 30000))
         || (request.liveInput && (request.repeatFile || request.capture || (!bilibiliInput && !validLiveSource(media.input))))
         || (request.capture && request.audio && (request.captureAudioRate < 8000 || request.captureAudioChannels < 1))
         || (!request.capture && !request.liveInput
@@ -1174,23 +1232,23 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         }
         decoderInput.closeParentReader();
     }
-    // Leave the encoder on a bounded OS pipe while the modem drains the application queue.
-    // File inputs can wait there without throwing away source frames.
-    if (!request.capture && !request.liveInput && !request.audio && media.videoFps > 60) {
+    if (avCapture && !encoderInput.prepare()) {
+        report.message = QStringLiteral("无法创建编码器输入管道（Win32 %1）。").arg(encoderInput.errorCode());
+        terminate(decoder);
+        return result;
+    }
+    // Bound FFmpeg's output while the modem drains. This also leaves room to close a congested segment cleanly.
+    const bool fastFile = !request.capture && !request.liveInput && !request.audio && media.videoFps > 60;
+    if (autoBitrate || fastFile) {
         if (!encoderOutput.enableBackpressure()) {
             report.message = QStringLiteral("无法创建编码器发送管道。");
             terminate(decoder);
             return result;
         }
         result.encoderBackpressure = encoderOutput.backpressured();
-        if (result.encoderBackpressure && media.link.backend == psk::Backend::cpu) {
+        if (fastFile && result.encoderBackpressure && media.link.backend == psk::Backend::cpu) {
             result.workers = std::max(request.workers, std::min(4, QThread::idealThreadCount()));
         }
-    }
-    if (avCapture && !encoderInput.prepare()) {
-        report.message = QStringLiteral("无法创建编码器输入管道（Win32 %1）。").arg(encoderInput.errorCode());
-        terminate(decoder);
-        return result;
     }
     encoder.start(ffmpeg, encodeArguments(request, width, deviceClockCapture, bilibili));
     if (!encoder.waitForStarted(5000)) {
@@ -1250,7 +1308,16 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     bool drainingDevices = false;
     const psk::PacketObservation observation{media.instrument.get(), streamSignalSource(request), request.audio};
     auto activeRevision = std::numeric_limits<std::uint64_t>::max();
+    const auto initialRevision = request.controls ? request.controls->link().revision : 0;
+    VideoRateMeter rateMeter;
+    qint64 pressureSince = 0, quietSince = 0;
     const auto mediaTime = [&](qint64 frames) { return frames * 1000000 / media.videoFps; };
+    const auto stopEncoder = [&](qint64 now) {
+        stopNs = now;
+        if (request.controls && deviceClockCapture)
+            drainingDevices = request.capture->beginDeviceDrain(request.captureAudioRate);
+        else if (!request.capture) encoder.write("q\n", 2);
+    };
 
     const auto addPacket = [&](const QByteArray& bytes, bool end, qint64 started) {
         const auto index = static_cast<std::uint32_t>(result.submittedPackets++);
@@ -1273,7 +1340,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 packet.error = QString::fromUtf8(error.what());
             }
             return packet;
-        }), started, end, selected.config.sampleRate});
+        }), started, end, selected.config.sampleRate, selected.revision, bytes.size()});
     };
 
     const auto submitBytes = [&](qsizetype size, bool end, qint64 now) {
@@ -1320,12 +1387,9 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         const bool timeToStop = endUs > 0 && request.mediaStartUs + inputTime >= endUs;
         const bool requestedStop = shouldStop && shouldStop();
         if (stopNs == 0 && (requestedStop || timeToStop)) {
-            stopNs = now;
             result.stopped = requestedStop;
             result.durationReached = timeToStop;
-            if (request.controls && deviceClockCapture)
-                drainingDevices = request.capture->beginDeviceDrain(request.captureAudioRate);
-            else if (!request.capture) encoder.write("q\n", 2);
+            stopEncoder(now);
         }
         if (request.capture && !captureClosed) {
             result.capture = request.capture->stats();
@@ -1411,6 +1475,47 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             break;
         }
         const auto queuedCompressedBytes = available + compressed.size();
+        if (autoBitrate && stopNs == 0 && encoder.state() != QProcess::NotRunning && !captureClosed) {
+            const auto buffered = queuedCompressedBytes + static_cast<qint64>(pending.size()) * packetSize;
+            if (buffered >= fileReadLimit) {
+                if (!pressureSince) pressureSince = now;
+            } else {
+                pressureSince = 0;
+            }
+            if (buffered < packetSlots * packetSize) {
+                if (!quietSince) quietSince = now;
+            } else {
+                quietSince = 0;
+            }
+            const bool congested = buffered >= compressedLimit / 2 || (pressureSince && now - pressureSince >= 350000000);
+            const bool currentRevision = rateMeter.revision == activeRevision;
+            const double airKbps = currentRevision ? (congested ? rateMeter.pressureEstimate() : rateMeter.airKbps) : 0;
+            const int currentKbps = request.bitrateKbps;
+            int proposed = airKbps > 0 ? videoBitrateBudget(airKbps, request.audio) : currentKbps;
+            QString reason = QStringLiteral("airtime_budget");
+            if (congested) {
+                // The local modem or receiver can drain more slowly than the simulated radio.
+                if (currentRevision && rateMeter.sampleSince >= pressureSince)
+                    proposed = std::min(proposed, videoBitrateBudget(rateMeter.drainKbps, request.audio));
+                const int pressurePercent = airKbps > 0 ? 75 : 65;
+                const int pressureTarget = (currentKbps * pressurePercent / 100 / 100) * 100;
+                proposed = std::min(proposed, std::max(minimumVideoKbps, pressureTarget));
+                reason = QStringLiteral("queue_pressure");
+            }
+            proposed = std::min(proposed, request.autoBitrateLimitKbps);
+            // Ignore small fluctuations while the queue is draining promptly.
+            const bool shouldDecrease = proposed < currentKbps
+                && (congested || currentKbps - proposed >= std::max(100, currentKbps / 12));
+            // A higher target needs sustained spare capacity on a newly selected link. This avoids repeated upsizing on the same link.
+            const bool canIncrease = airKbps > 0 && rateMeter.revision > initialRevision && quietSince
+                && now - std::max(quietSince, rateMeter.revisionSince) >= 3000000000LL
+                && proposed - currentKbps >= std::max(300, currentKbps / 5);
+            if (shouldDecrease || canIncrease) {
+                result.bitrateChange = {proposed, airKbps, currentRevision ? rateMeter.drainKbps : 0.0,
+                    buffered, canIncrease ? QStringLiteral("link_headroom") : reason};
+                stopEncoder(now);
+            }
+        }
         result.compressedQueuePeakBytes = std::max(result.compressedQueuePeakBytes,
                                                    static_cast<std::uint64_t>(queuedCompressedBytes));
         if (now >= nextSenderSampleNs || queuedCompressedBytes > compressedLimit) {
@@ -1421,7 +1526,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             };
             nextSenderSampleNs = now + 100000000;
         }
-        if (queuedCompressedBytes > compressedLimit) {
+        if (queuedCompressedBytes > compressedLimit && !autoBitrate) {
             for (auto i = senderSamples - std::min(senderSamples, senderHistory.size()); i < senderSamples; ++i) {
                 const auto& sample = senderHistory[i % senderHistory.size()];
                 result.compressedQueueOverflowHistory.append(QJsonObject{
@@ -1502,7 +1607,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             report.errors += frame.bitErrors;
             report.corrections += frame.correctedWords;
             report.samples += frame.samples;
-            result.airtimeSeconds += frame.samples / waiting.sampleRate;
+            const double airtime = frame.samples / waiting.sampleRate;
+            result.airtimeSeconds += airtime;
             report.linkMs += frame.milliseconds;
             report.gpuBytes = std::max(report.gpuBytes, frame.gpuBytes);
             for (std::size_t i = 0; i < frame.tones.size(); ++i) report.tones[i] += frame.tones[i];
@@ -1511,7 +1617,10 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             const auto bucket = static_cast<std::size_t>(std::clamp(std::ceil(latency), 0.0, static_cast<double>(delays.size() - 1)));
             ++delays[bucket];
             ++delayCount;
-            if (frame.valid && frame.finalFrame == waiting.last) {
+            const bool valid = frame.valid && frame.finalFrame == waiting.last;
+            if (autoBitrate) rateMeter.observe(waiting.linkRevision, now, valid ? frame.payload.size() : 0,
+                airtime, waiting.payloadSize == packetSize);
+            if (valid) {
                 const auto length = static_cast<qsizetype>(frame.payload.size());
                 if (length) {
                     const auto* bytes = reinterpret_cast<const char*>(frame.payload.data());
@@ -1877,6 +1986,14 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
         {"echo_samples", media.link.echoSamples}, {"fade_depth", media.link.fadeDepth},
         {"backend", media.link.backend == psk::Backend::cuda ? "CUDA" : "CPU"}
     };
+    if (request.autoBitrateLimitKbps > 0) json.insert(QStringLiteral("auto_video_bitrate_limit_kbps"), request.autoBitrateLimitKbps);
+    const auto& change = result.bitrateChange;
+    if (change.nextKbps > 0) {
+        json.insert(QStringLiteral("video_bitrate_change"), QJsonObject{
+            {"next_kbps", change.nextKbps}, {"reason", change.reason}, {"air_kbps", change.airKbps},
+            {"drain_kbps", change.drainKbps}, {"buffered_bytes", change.bufferedBytes}
+        });
+    }
     if (request.controls) {
         json.insert(QStringLiteral("session_start_us"), request.mediaStartUs);
         json.insert(QStringLiteral("media_duration_us"), result.mediaDurationUs);

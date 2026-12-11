@@ -156,6 +156,7 @@ private:
         QByteArray microphone;
         int bitrateKbps = 0;
         int previewMode = 0;
+        bool autoBitrate = true;
         bool audio = false;
         bool hardwareInput = false;
         bool operator==(const PipelineSettings& other) const;
@@ -204,6 +205,7 @@ private:
     QJsonArray segments_;
     PipelineSettings activeSettings_;
     std::optional<PipelineSettings> previousSettings_;
+    std::optional<int> adaptiveBitrateKbps_;
     bool pendingRollover_ = false;
     bool restoringSettings_ = false;
     bool segmentHasVideo_ = false;
@@ -224,6 +226,7 @@ private:
     QComboBox* link_ = nullptr;
     QComboBox* sampleRate_ = nullptr;
     QSpinBox* bitrate_ = nullptr;
+    QCheckBox* autoBitrate_ = nullptr;
     QSpinBox* seconds_ = nullptr;
     QDoubleSpinBox* snr_ = nullptr;
     QDoubleSpinBox* echo_ = nullptr;

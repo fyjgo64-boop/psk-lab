@@ -501,6 +501,11 @@ int main(int argc, char** argv)
     if (arguments.value(1) == QStringLiteral("--instrument-ui")) return checkSignalPanel(window, arguments.value(2));
     if (arguments.value(1) == QStringLiteral("--live-controls-ui") && arguments.size() == 4)
         return checkLiveControls(window, arguments.at(2), arguments.at(3));
+    if (arguments.value(1) == QStringLiteral("--auto-bitrate-ui") && (arguments.size() == 4 || arguments.size() == 5)) {
+        const auto duration = arguments.size() == 5 ? arguments.at(4).toInt() : 18;
+        if (duration < 18 || duration > 600) return 2;
+        return checkAutoBitrate(window, arguments.at(2), arguments.at(3), duration);
+    }
     if (arguments.value(1) == QStringLiteral("--media-ui") && (arguments.size() == 6 || arguments.size() == 7)) {
         bool presetOk = false;
         const int preset = arguments.size() == 7 ? arguments.at(6).toInt(&presetOk) : -1;

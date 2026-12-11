@@ -185,6 +185,7 @@ private:
 struct StreamRequest {
     MediaRequest media;
     int bitrateKbps = 1800;
+    int autoBitrateLimitKbps = 0;
     int workers = 2;
     bool hardwareInput = false;
     bool repeatFile = false;
@@ -248,6 +249,13 @@ struct StreamResult {
     MediaResult media;
     qint64 mediaDurationUs = 0;
     double airtimeSeconds = 0;
+    struct BitrateChange {
+        int nextKbps = 0;
+        double airKbps = 0;
+        double drainKbps = 0;
+        qint64 bufferedBytes = 0;
+        QString reason;
+    } bitrateChange;
     QJsonArray linkChanges;
     double wallMs = 0;
     double firstFrameMs = 0;

@@ -28,6 +28,8 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 
 实时流地址支持 FFmpeg 可读取的 HTTP(S)、RTSP、RTMP、SRT 和 UDP 源。双轨模式要求输入含音轨，通过硬件 HEVC／AV1 和 96 kbit/s Opus 发送。接收 PCM 由系统默认 48 kHz 双声道音频设备播放。摄像头与麦克风使用 Qt Multimedia，启动采集时按操作系统权限处理。
 
+连续收发默认勾选 **自动码率**，输入的码率作为上限。程序按通过校验的数据和实测空口时间估算净速率，给视频突发、容器和 Opus 音轨留出余量。发送缓冲持续积压时会降码率，排空并保存当前 MKV，再自动接续。切换到容量更高的链路并确认队列稳定后，码率可回升到设定上限。取消勾选可直接指定手动码率，两种模式都支持在运行中切换。本机文件从原片时间轴接续，摄像头和实时流会短暂重新连接。
+
 ## 在 D 盘构建
 
 需要 CMake 3.24+、Ninja、Visual Studio 2022 x64 工具链和 Qt 6.12 MSVC x64。Qt Graphs Widgets 与 Qt Multimedia Widgets 启用其对应视图。CUDA 版本使用本机 CUDA 12.4 和 cuFFT，默认以 RTX 4060 的 SM 8.9 为目标之一。Windows 需具备 x64 MSVC 运行库。
@@ -98,6 +100,8 @@ $appDir = 'build/av-stability'
 `-HttpBurst` 通过本机 HTTP-FLV 一次推送开头 4 秒，随后按实时节拍发送。它在 Windows 桌面以 4K120 档运行 GPU 接收预览，核对帧序、丢帧、PCM 连续性和音画同步。
 
 可用 `PSKLab.exe --live-controls-ui <D盘输出目录> <带音轨的源视频>` 核对运行中的参数切换。该用例在 Windows 桌面切换三段视频，并记录帧级链路参数、文件时间位置和实际接收设置。
+
+用 `PSKLab.exe --auto-bitrate-ui <D盘输出目录> <带音轨的源视频> [秒数]` 验证 8000 kbit/s 在单载波 BPSK、24 MS/s 下自动降码率，提升到 32 MS/s 后回升，再切回手动。默认运行 18 秒，源视频需至少达到测试时长。`auto-bitrate.json` 中每段的 `requested_video_kbps` 是实际编码目标，`video_bitrate_change` 记录触发原因、实测空口净速率和触发时的压缩积压。
 
 `-PairedShort` 默认交替开关顺序，使用同一 360p30 合成文件做三轮对照。`-Sustained -Instrument` 默认验证 720p60 五分钟及 4K120 两分钟的双轨文件。文件工况要求帧数、PCM 采样帧数精确达到目标时长，零通信错帧、零预览丢帧、零欠载和零补静音，MKV 与 PCM 的 SHA-256 一致。通信和软件音画偏差的 P95 上限分别为 250 ms 和 80 ms。使用 `-SourceFile` 可给短配对或指定单档的长测复用同一测试源，汇总记录输入的 SHA-256。 [复现与实测](docs/实验报告.md#131-双轨连续性复验)
 

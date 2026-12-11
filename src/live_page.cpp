@@ -499,6 +499,10 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     bitrate_->setSingleStep(100);
     bitrate_->setSuffix(QStringLiteral(" kbit/s"));
     bitrate_->setKeyboardTracking(false);
+    autoBitrate_ = new QCheckBox(QStringLiteral("自动码率"));
+    autoBitrate_->setObjectName(QStringLiteral("liveAutoBitrate"));
+    autoBitrate_->setChecked(true);
+    autoBitrate_->setToolTip(QStringLiteral("按实测空口净速率调节编码目标，积压时自动降码率续传。勾选时右侧为上限，取消勾选可直接手动设定。"));
     seconds_ = new QSpinBox;
     seconds_->setObjectName(QStringLiteral("liveSeconds"));
     seconds_->setRange(0, 1800);
@@ -530,8 +534,20 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     for (int i = 0; i < static_cast<int>(widgets.size()); ++i) {
         const int row = i / 4;
         const int slot = (i % 4) * 2;
-        options->addWidget(liveLabel(names.at(i)), row, slot);
-        options->addWidget(widgets[static_cast<std::size_t>(i)], row, slot + 1);
+        auto* widget = widgets[static_cast<std::size_t>(i)];
+        auto* label = liveLabel(widget == bitrate_ ? QStringLiteral("码率上限") : names.at(i));
+        options->addWidget(label, row, slot);
+        if (widget == bitrate_) {
+            auto* rate = new QHBoxLayout;
+            rate->addWidget(autoBitrate_);
+            rate->addWidget(bitrate_, 1);
+            options->addLayout(rate, row, slot + 1);
+            connect(autoBitrate_, &QCheckBox::toggled, label, [label](bool automatic) {
+                label->setText(automatic ? QStringLiteral("码率上限") : QStringLiteral("视频码率"));
+            });
+        } else {
+            options->addWidget(widget, row, slot + 1);
+        }
     }
     options->addWidget(fec_, 2, 0, 1, 2);
     options->addWidget(hwInput_, 2, 2, 1, 2);
@@ -635,6 +651,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     connect(codec_, &QComboBox::currentIndexChanged, this, &LivePage::queueSettingsChange);
     connect(previewMode_, &QComboBox::currentIndexChanged, this, &LivePage::queueSettingsChange);
     connect(bitrate_, &QSpinBox::valueChanged, this, &LivePage::queueSettingsChange);
+    connect(autoBitrate_, &QCheckBox::toggled, this, &LivePage::queueSettingsChange);
     connect(hwInput_, &QCheckBox::toggled, this, &LivePage::queueSettingsChange);
     connect(audio_, &QCheckBox::toggled, this, &LivePage::queueSettingsChange);
 #ifdef PSKLAB_QT_MULTIMEDIA
@@ -771,8 +788,9 @@ void LivePage::closePreviews()
 
 bool LivePage::PipelineSettings::operator==(const PipelineSettings& other) const
 {
-    return std::tie(preset, codec, microphone, bitrateKbps, previewMode, audio, hardwareInput)
-        == std::tie(other.preset, other.codec, other.microphone, other.bitrateKbps, other.previewMode, other.audio, other.hardwareInput);
+    return std::tie(preset, codec, microphone, bitrateKbps, previewMode, autoBitrate, audio, hardwareInput)
+        == std::tie(other.preset, other.codec, other.microphone, other.bitrateKbps, other.previewMode,
+                    other.autoBitrate, other.audio, other.hardwareInput);
 }
 
 LivePage::PipelineSettings LivePage::pipelineSettings() const
@@ -781,6 +799,7 @@ LivePage::PipelineSettings LivePage::pipelineSettings() const
     settings.preset = preset_->currentData().toPoint();
     settings.codec = codec_->currentIndex() == 0 ? VideoCodec::hevc : VideoCodec::av1;
     settings.bitrateKbps = bitrate_->value();
+    settings.autoBitrate = autoBitrate_->isChecked();
     settings.previewMode = previewMode_->currentIndex();
     settings.audio = audio_->isChecked();
     settings.hardwareInput = hwInput_->isEnabled() && hwInput_->isChecked();
@@ -839,6 +858,7 @@ void LivePage::start()
     auto previousSegments = std::move(segments_);
     segments_ = {};
     previousSettings_.reset();
+    adaptiveBitrateKbps_.reset();
     pendingRollover_ = false;
     QString error;
     if (!startSegment(pipelineSettings(), error)) {
@@ -868,6 +888,10 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
     controls_->setLink(linkSettings(controls_->link().config));
     request.media.link = controls_->link().config;
     request.bitrateKbps = settings.bitrateKbps;
+    if (settings.autoBitrate) {
+        request.autoBitrateLimitKbps = settings.bitrateKbps;
+        request.bitrateKbps = std::min(settings.bitrateKbps, adaptiveBitrateKbps_.value_or(settings.bitrateKbps));
+    }
     const bool urlSource = source_->currentData().toString() == QStringLiteral("live-url");
     const bool bilibili = (urlSource || source_->currentIndex() == 0) && isBilibiliLiveLink(request.media.input);
     request.liveInput = bilibili || urlSource;
@@ -931,6 +955,7 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
     quality_ = {};
     result_ = {};
     activeSettings_ = settings;
+    if (!settings.autoBitrate) adaptiveBitrateKbps_.reset();
     segmentHasVideo_ = false;
     stop_ = false;
     playback_ = std::make_shared<PlaybackBuffer>(request.audio);
@@ -945,7 +970,7 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
     state_->setText(segments_.isEmpty()
         ? (bilibili ? QStringLiteral("正在解析 B 站直播间并接入收发链路…")
                     : QStringLiteral("正在启动硬件编码、通信链路和接收解码…"))
-        : QStringLiteral("正在使用新设置连接第 %1 段…").arg(segments_.size() + 1));
+        : QStringLiteral("正在以 %1 kbit/s 连接第 %2 段…").arg(request.bitrateKbps).arg(segments_.size() + 1));
     const bool nativeClock = image_->startNativeClock([this] { poll(); });
     playbackTimer_->setSingleShot(pacedPreview && !nativeClock);
     if (!nativeClock) playbackTimer_->start(request.audio ? (request.nativePreview ? 2 : 4)
@@ -1004,6 +1029,7 @@ void LivePage::restoreSettings(const PipelineSettings& settings)
     preset_->setCurrentIndex(preset_->findData(QVariant::fromValue(settings.preset)));
     codec_->setCurrentIndex(settings.codec == VideoCodec::hevc ? 0 : 1);
     bitrate_->setValue(settings.bitrateKbps);
+    autoBitrate_->setChecked(settings.autoBitrate);
     previewMode_->setCurrentIndex(settings.previewMode);
     hwInput_->setChecked(settings.hardwareInput);
     audio_->setChecked(settings.audio);
@@ -1028,7 +1054,9 @@ void LivePage::poll()
         segmentHasVideo_ = true;
         previousSettings_.reset();
         if (!stop_) {
-            auto message = QStringLiteral("连续收发中 · 第 %1 段").arg(segments_.size() + 1);
+            auto message = QStringLiteral("连续收发中 · 第 %1 段 · %2 %3 kbit/s").arg(segments_.size() + 1)
+                .arg(request_.autoBitrateLimitKbps ? QStringLiteral("自动码率") : QStringLiteral("手动码率"))
+                .arg(request_.bitrateKbps);
             if (request_.cameraInput) {
                 const auto size = streamCanvasSize(request_.media.videoHeight);
                 message += QStringLiteral(" · 摄像头实际编码 %1×%2 @ %3 fps")
@@ -1038,7 +1066,11 @@ void LivePage::poll()
         }
     }
     if (uiRefresh_.elapsed() >= 200) {
-        showStats(playback_->stats());
+        const auto stats = playback_->stats();
+        if (stats.bitrateChange.nextKbps && !stop_) {
+            state_->setText(QStringLiteral("正在将视频码率自动调至 %1 kbit/s 并续传…").arg(stats.bitrateChange.nextKbps));
+        }
+        showStats(stats);
         uiRefresh_.restart();
     }
     if (!image_->previewError().isEmpty()) stop_ = true;
@@ -1067,8 +1099,10 @@ void LivePage::finish(StreamResult result)
     result_ = std::move(result);
     segments_.append(streamReport(request_, result_));
     if (result_.media.written) nextMediaUs_ = request_.mediaStartUs + result_.mediaDurationUs;
-    const bool naturalEnd = result_.recovered && !result_.stopped;
-    const bool changedSettings = pendingRollover_ && !naturalEnd && !result_.durationReached;
+    const bool automaticChange = result_.recovered && result_.bitrateChange.nextKbps && (!stop_ || pendingRollover_);
+    if (automaticChange) adaptiveBitrateKbps_ = result_.bitrateChange.nextKbps;
+    const bool naturalEnd = result_.recovered && !result_.stopped && !result_.bitrateChange.nextKbps;
+    const bool changedSettings = (pendingRollover_ || automaticChange) && !naturalEnd && !result_.durationReached;
     const bool rollback = !changedSettings && !result_.durationReached && previousSettings_ && !segmentHasVideo_
         && (!result_.recovered || !result_.audio.error.isEmpty() || !result_.previewError.isEmpty());
     if (changedSettings || rollback) {
@@ -1088,7 +1122,7 @@ void LivePage::finish(StreamResult result)
                 restoreSettings(backup);
                 settings = backup;
                 previousSettings_.reset();
-            } else {
+            } else if (!(settings == backup)) {
                 previousSettings_ = backup;
             }
             QString error;
@@ -1200,7 +1234,7 @@ void LivePage::showStats(const StreamResult& stats)
         QStringLiteral("通信帧错误 / 总数"), QStringLiteral("纠错前位错误 / 总数"), QStringLiteral("视频丢帧 / 采集覆盖"),
         QStringLiteral("采集分辨率 / 实测帧率"), QStringLiteral("摄像头编码尺寸 / 帧率"),
         QStringLiteral("接收预览分辨率"), QStringLiteral("采集限速 / 预览队列丢帧"),
-        QStringLiteral("净空口吞吐"), QStringLiteral("首帧到达"), QStringLiteral("通信延迟 P95 / 峰值"),
+        QStringLiteral("净空口吞吐"), QStringLiteral("视频编码目标"), QStringLiteral("首帧到达"), QStringLiteral("通信延迟 P95 / 峰值"),
         QStringLiteral("三进程工作集峰值"), QStringLiteral("GPU 显存基线 / 峰值"), QStringLiteral("压缩在途峰值"),
         QStringLiteral("PSNR / SSIM")};
     QStringList values{QStringLiteral("%1 / %2 / %3").arg(media.encodedFrames).arg(media.decodedFrames).arg(count),
@@ -1215,6 +1249,7 @@ void LivePage::showStats(const StreamResult& stats)
         resolution(image_->previewFrameSize()),
         QStringLiteral("%1 / %2").arg(capture.rateLimited).arg(playback_ ? playback_->dropped() : stats.previewDroppedFrames),
         airtime > 0 ? QStringLiteral("%1 kbit/s").arg(media.recoveredBytes * 8 / airtime / 1000, 0, 'f', 1) : QStringLiteral("—"),
+        playback_ || !segments_.isEmpty() ? QStringLiteral("%1 kbit/s").arg(request_.bitrateKbps) : QStringLiteral("—"),
         stats.firstFrameMs > 0 ? QStringLiteral("%1 ms").arg(stats.firstFrameMs, 0, 'f', 1) : QStringLiteral("—"),
         QStringLiteral("%1 / %2 ms").arg(stats.packetDelay95Ms, 0, 'f', 0).arg(stats.packetDelayMaxMs, 0, 'f', 1),
         mibText(stats.peakWorkingSetBytes), QStringLiteral("%1 / %2").arg(mibText(stats.gpuDesktopStartBytes), mibText(stats.gpuDesktopPeakBytes)),
