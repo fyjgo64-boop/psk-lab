@@ -313,6 +313,7 @@ enabled,PlaybackBuffer,nativePreview,presentedFrames,previewFrameSize => 判断�
 >std::deque<TimedCaptureFrame> frames_ => 视频与 PCM 分队列存放，独立容量和时刻判定，预览丢弃与接收 CRC 各自计数。
 
 [src/live_page.cpp]
+StreamDisplay::attachHistory => 让显示线程和当前段的链路线程共用一份短历史。无音频的省资源预览按帧号估算时间。
 paintClockTicks,liveButton,liveLabel,previewPollIntervalMs => 提供绘制计时与界面控件，预览轮询周期按当前帧率选择。
 PreviewCadence::reset,PreviewCadence::ready,PreviewCadence::painted,PreviewCadence::nextPollMs => 以实际呈现节拍控制何时取帧、画完后的下次目标时刻和唤醒时间。
 PlaybackBuffer::update => 视频与音频分别入队。视频超容量淘汰旧帧并累计，PCM 以完整采样帧和容量诊断。
@@ -477,6 +478,7 @@ L1 => 原生渲染与解码接口描述全尺寸 GPU 场景、提交状态和截
 L1 => 数据结构和函数原型匹配 Windows 驱动公开 ABI。解析参数、解码表面及回调由原生实现使用。
 
 [src/native_preview.cpp]
+copyTarget,readTarget => 交换前把 GPU 绘制目标复制到独立暂存纹理，再映射并按实际行跨度读取，避免覆盖验收截图。
 qpc,qpcFrequency,check,cudaCheck => 建立共享的高精度计时与错误口径，分别接收 DXGI 和 CUDA 失败。
 DriverLibrary,~DriverLibrary,operator=,function => 管理动态驱动库和函数地址的作用域，并约束设备资源独占。
 >float4 pixelShader => 在 GPU 上全尺寸取样亮度和色度，根据目标像素覆盖与色彩矩阵完成缩放，避免先缩到 480×270。
@@ -501,6 +503,7 @@ NativeVideoDecoder::writeTrace,NativeVideoDecoder::report => 提供原始解码�
 L1 => 界面检查用真实程序入口复现同一用户动作。文件、视频和信号仪器分别有可执行的回归。
 
 [src/signal_ui_check.cpp]
+checkReplayCapture,checkReplayImport => 在录像收到足够画面后主动降低 SNR。另一个进程只导入日志，检查画面变化、进度、播放、拖动和同段结果。
 checkRuntimeLog => 通过窗口触发弱信道拒帧，再验证 37 dB 长回波造成的 CRC 错误在链路切换后仍按入队参数复算。
 waitFor,control => 在事件循环内等待实际状态并定位控件，测试走生产路径。
 checkComparisonEnd => 验证原片与恢复片长短差异时的时间轴行为，原片能按自己的长度到结尾。
@@ -585,6 +588,7 @@ L19 => 验证从干净工作树开始，构建与 Git 提交必须指向相同�
 L1 => 单个文件或连续流片段用一个运行编号。跨线程传递请求时沿用相同编号。
 
 [src/diagnostics.cpp]
+currentLogPath,openReplay => 查询本次日志或从指定路径进入同一回放页。控制台只打印事件字段，嵌入画面仅写本机文件。
 journal => 单次启动共用一个日志实例。互斥锁保证来自多个工作线程的记录不会在文件中相互穿插。
 brief => 截取简短的第一行。检测到路径、网络地址或凭据标记时隐藏细节，避免把直播签名带入诊断。
 print => 有终端时按控制台字符编码输出，重定向时写 UTF-8 字节，无控制台时使用 Windows 调试输出。
@@ -602,3 +606,26 @@ logButton => 定时读取最近事件。文件无法写入时仍然保留内存�
 [scripts/test-runtime-log.ps1]
 Invoke-LogCheck => 独立进程验证同一事件出现在标准错误和日志中，检查错误路径、敏感字段和异常退出码。
 >if ($report.written => 检查弱信道的接收文件没有提交，十个拒帧仅复算第一个，日志抽样不能改变测量报告的总数。
+
+[src/replay.hpp]
+L1 => 画面历史归属单个收发片段。工作线程只读取显示线程提交的采样，跨线程共享的队列和统计由同一把锁保护。
+
+[src/replay.cpp]
+ReplayHistory::ReplayHistory,ReplayHistory::beginSample => 按单调时钟限制约每秒四次取图，避免在每个视频帧都从 GPU 读回像素。
+ReplayHistory::observe => 记录工作线程最近一次统计的时间。解码数与通信分组数可能比界面提交时刻稍早。
+ReplayHistory::submitted => 提交成功才更新最后帧号和媒体进度。采样图最多保存十二张，超出移除最早一张。
+ReplayHistory::capture => 先持锁复制引用与状态，再解锁压缩 JPEG。图片不会进入标准错误流，未开启采样也保留最后一次提交的进度。
+timeText,value,headline => 统一时间和数字的显示。未记录的数值以横线表示，防止把缺少证据误读成零。
+decode => 图片只取自日志中的有限长度字节。限制 JPEG 类型、尺寸与输入长度，日志内出现的路径不能作为媒体源。
+paintEvent => 保持画面纵横比。没有画面时指出缺少采样的原因，切换事件后清空上一张图。
+ReplayPanel => 将事件导航和画面时间轴分开，按片段编号关联最终结果。切换事件和拖动滑块时暂停计时。
+load => 优先选择带图的首次拒收。限制文件读取量、行长度和事件总数，允许写入中的日志尾行不完整。
+pause,hideEvent,reset => 暂停时不再推进帧号，导入失败时清掉旧数据与播放状态。
+advance => 使用相邻采样的真实单调时差定时。最长单次等待为六十秒，不能用目标帧率替代这段时差。
+select => 读取事件当时的参数和判据。只有同一段的同一通信分组才能让复算事件沿用前条拒帧画面。
+showShot => 时间轴采用接收端的媒体进度。把画面与故障、工作线程统计和应用提交的时差分别标清。
+replayPanel,importLog => 日志窗口和命令行从同一入口进入回放，不触发重发。
+
+[scripts/verify-replay.ps1]
+Invoke-ReplayCheck => 写端和读端独立运行。两个进程采用各自的日志目录，检查控制台里没有图片数据。
+>foreach ($mode in 1, 2) => 分别测试 GPU 和省资源预览，核对首次拒收与复算的编号、采样范围、顺序和隐私边界。

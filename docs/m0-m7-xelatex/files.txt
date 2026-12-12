@@ -83,3 +83,6 @@ M7|scripts/publish-iteration.ps1|验证并推送成功迭代|对清洁 checkout 
 M7|src/diagnostics.hpp|运行诊断入口|区分通带、文件、连续流和单个通信帧事件，统一提供本机日志面板与记录接口。
 M7|src/diagnostics.cpp|错误记录与首个拒收分组复算|日志按事件同步刷新。首次拒收沿用该包实际发送参数，复算只做判决对照。
 M7|scripts/test-runtime-log.ps1|运行日志回归|对照标准错误、JSONL、测量报告和界面，验证异常时保留原有接收判定。
+M7|src/replay.hpp|接收画面与进度记录|一段连续收发使用一份有界历史。区分通信计数、媒体进度、事件时刻与画面采样。
+M7|src/replay.cpp|日志导入与现场回放|由接收端提交记录还原画面变化，在同一片段内关联拒收、复算和结束事件。
+M7|scripts/verify-replay.ps1|接收端回放实验|用录像产生一次可控的链路中断。独立进程在没有原片参数时导入日志，检查回放与定位。
