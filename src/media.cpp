@@ -221,13 +221,15 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
         txHash.addData(bytes);
         const bool last = input.atEnd();
         psk::Delivery frame;
+        auto link = request.link;
+        link.radio.startSeconds += result.samples / link.sampleRate;
         try {
             auto tap = observation;
             auto iq = request.experiment ? request.experiment->taps() : nullptr;
             tap.iq = iq.get();
             const auto seq = static_cast<std::uint32_t>(result.frames);
-            frame = psk::transmit(request.link, payload, seq, last, tap);
-            if (request.experiment) request.experiment->packet(request.link,0,seq,last,bytes,frame,iq,frame.milliseconds);
+            frame = psk::transmit(link, payload, seq, last, tap);
+            if (request.experiment) request.experiment->packet(link,0,seq,last,bytes,frame,iq,frame.milliseconds);
         } catch (const std::exception& error) {
             result.message = QString::fromUtf8(error.what());
             return result;
@@ -252,7 +254,7 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
             result.recoveredBytes += length;
         } else {
             ++result.dropped;
-            diagnostics::packetRejected(request, nullptr, request.link, 0, static_cast<quint32>(result.frames - 1),
+            diagnostics::packetRejected(request, nullptr, link, 0, static_cast<quint32>(result.frames - 1),
                                         last, bytes, frame, result.dropped, input.pos(), result.sourceBytes);
         }
         const int percent = result.sourceBytes > 0
@@ -332,6 +334,7 @@ bool writeMediaReport(const QString& filename, const MediaRequest& request, cons
         {"link_mode", static_cast<int>(cfg.mode)}, {"psk_order", static_cast<int>(cfg.modulation)}, {"fec", cfg.fec},
         {"seed", static_cast<qint64>(cfg.seed)}, {"sample_snr_db", cfg.sampleSnrDb}, {"sample_rate_hz", cfg.sampleRate},
         {"echo_gain", cfg.echoGain}, {"echo_samples", cfg.echoSamples}, {"fade_depth", cfg.fadeDepth},
+        {"radio",m8::radioJson(cfg.radio)},
         {"backend", cfg.backend == psk::Backend::cuda ? "CUDA" : "CPU"},
         {"codec", static_cast<int>(request.codec)}, {"video_height", request.videoHeight}, {"video_fps", request.videoFps}
     };

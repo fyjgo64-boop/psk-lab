@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "radio_controls.hpp"
 #include "experiment.hpp"
 #include "diagnostics.hpp"
 
@@ -158,6 +159,8 @@ QWidget* Window::buildMedia()
     fields->setColumnStretch(3, 1);
     fields->setColumnStretch(5, 1);
     controls->addLayout(fields);
+    packetRadio_ = new RadioControls;
+    controls->addWidget(packetRadio_);
     const auto suggestedOutput = [this] {
         const QFileInfo input(inputFile_->text());
         if (input.fileName().isEmpty()) return;
@@ -369,6 +372,7 @@ void Window::startMedia()
     request.link.seed = config.channel.seed;
     request.link.sampleSnrDb = packetSnr_->value();
     request.link.echoGain = packetEcho_->value();
+    request.link.radio = packetRadio_->settings();
     request.link.echoSamples = config.channel.echoSamples;
     request.link.fadeDepth = config.channel.fadeDepth;
     request.link.fec = fec_->isChecked();

@@ -184,11 +184,20 @@ QString latest()
     return files.isEmpty() ? QString{} : files.first().absoluteFilePath();
 }
 
+QJsonObject radioJson(const psk::Radio& r)
+{
+    return {{"model", r.model == psk::Fading::none ? "none" : r.model == psk::Fading::rayleigh ? "rayleigh" : "rician"},
+        {"carrier_mhz", r.carrierMHz}, {"speed_kmh", r.speedKmh}, {"k_db", r.kDb},
+        {"max_doppler_hz", r.dopplerHz()}, {"start_s", r.startSeconds}};
+}
+
 QJsonObject configJson(const psk::LinkConfig& c)
 {
-    return {{"mode",int(c.mode)},{"psk",int(c.modulation)},{"fec",c.fec},{"snr",c.sampleSnrDb},
+    QJsonObject config{{"mode",int(c.mode)},{"psk",int(c.modulation)},{"fec",c.fec},{"snr",c.sampleSnrDb},
         {"echo",c.echoGain},{"delay",c.echoSamples},{"fade",c.fadeDepth},{"fs",c.sampleRate},
         {"seed",QString::number(c.seed)},{"backend",int(c.backend)}};
+    if (c.radio.model != psk::Fading::none) config.insert("radio", radioJson(c.radio));
+    return config;
 }
 
 psk::LinkConfig parseConfig(const QJsonObject& obj)
@@ -203,6 +212,19 @@ psk::LinkConfig parseConfig(const QJsonObject& obj)
     c.echoSamples = obj.value("delay").toInt();
     c.fadeDepth = obj.value("fade").toDouble(-1);
     c.sampleRate = obj.value("fs").toDouble();
+    if (obj.contains("radio")) {
+        const auto radio = obj.value("radio").toObject();
+        const auto model = radio.value("model").toString();
+        if (model == "rayleigh") c.radio.model = psk::Fading::rayleigh;
+        else if (model == "rician") c.radio.model = psk::Fading::rician;
+        else if (model != "none") throw std::invalid_argument("unsupported radio model");
+        c.radio.carrierMHz = radio.value("carrier_mhz").toDouble(-1);
+        c.radio.speedKmh = radio.value("speed_kmh").toDouble(-1);
+        c.radio.kDb = radio.value("k_db").toDouble(-100);
+        c.radio.startSeconds = radio.value("start_s").toDouble(-1);
+        if (!c.radio.valid() || c.sampleRate <= 2 * c.radio.dopplerHz())
+            throw std::invalid_argument("invalid recorded radio parameters");
+    }
     if (!ok || mode < 0 || mode > 2 || (order != 2 && order != 4 && order != 8)
         || backend < 0 || backend > 1 || !obj.value("fec").isBool() || c.sampleRate < 1 || c.sampleRate > 1e10
         || c.sampleSnrDb < -30 || c.sampleSnrDb > 60 || c.echoGain < 0 || c.echoGain > .95

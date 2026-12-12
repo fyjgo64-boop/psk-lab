@@ -1144,7 +1144,7 @@ void LiveStreamControls::setLink(const psk::LinkConfig& link)
     std::lock_guard<std::mutex> lock(mutex_);
     const auto& old = link_.config;
     if (old.mode == link.mode && old.fec == link.fec && old.sampleSnrDb == link.sampleSnrDb
-        && old.echoGain == link.echoGain && old.sampleRate == link.sampleRate) return;
+        && old.echoGain == link.echoGain && old.sampleRate == link.sampleRate && old.radio.sameSettings(link.radio)) return;
     link_.config = link;
     ++link_.revision;
 }
@@ -1384,14 +1384,20 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     };
 
     const auto addPacket = [&](const QByteArray& bytes, bool end, qint64 started) {
+        auto selected = request.controls ? request.controls->link() : LiveStreamControls::LinkRevision{media.link, 0};
+        // Adaptive packets have variable air lengths. Only a fading packet
+        // depends on all preceding durations. Keep the normal parallel path.
+        if (selected.config.radio.model != psk::Fading::none) {
+            if (!pending.empty()) return false;
+            selected.config.radio.startSeconds += result.airtimeSeconds;
+        }
         const auto index = static_cast<std::uint32_t>(result.submittedPackets++);
-        const auto selected = request.controls ? request.controls->link() : LiveStreamControls::LinkRevision{media.link, 0};
         if (request.controls && selected.revision != activeRevision) {
             activeRevision = selected.revision;
             const auto& link = selected.config;
             result.linkChanges.append(QJsonObject{{"first_packet", static_cast<qint64>(index)},
                 {"link", static_cast<int>(link.mode)}, {"sample_rate_hz", link.sampleRate}, {"snr_db", link.sampleSnrDb},
-                {"echo_gain", link.echoGain}, {"fec", link.fec}});
+                {"echo_gain", link.echoGain}, {"fec", link.fec}, {"radio",m8::radioJson(link.radio)}});
         }
         sendHash.addData(bytes);
         report.sourceBytes += bytes.size();
@@ -1409,10 +1415,12 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             }
             return packet;
         }), started, end, selected.config, selected.revision, index, bytes, sentUs});
+        return true;
     };
 
     const auto submitBytes = [&](qsizetype size, bool end, qint64 now) {
-        addPacket(compressed.first(size), end, compressedReads.empty() ? now : compressedReads.front().enteredNs);
+        if (!addPacket(compressed.first(size), end, compressedReads.empty() ? now : compressedReads.front().enteredNs))
+            return false;
         compressed.remove(0, size);
         while (size > 0) {
             auto& batch = compressedReads.front();
@@ -1421,6 +1429,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             size -= consumed;
             if (batch.bytes == 0) compressedReads.pop_front();
         }
+        return true;
     };
 
     while (report.message.isEmpty()) {
@@ -1684,14 +1693,13 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             break;
         }
         while (static_cast<qsizetype>(pending.size()) < packetSlots && compressed.size() >= packetSize) {
-            submitBytes(packetSize, false, now);
+            if (!submitBytes(packetSize, false, now)) break;
         }
         const bool inputDrained = encoderFinished && available == 0;
-        if (static_cast<qsizetype>(pending.size()) < packetSlots && !eofQueued
+        if (compressed.size() < packetSize && static_cast<qsizetype>(pending.size()) < packetSlots && !eofQueued
             && (inputDrained || (!compressedReads.empty()
                 && now - compressedReads.front().enteredNs > (request.audio ? 5000000 : 15000000)))) {
-            submitBytes(compressed.size(), inputDrained, now);
-            eofQueued = inputDrained;
+            if (submitBytes(compressed.size(), inputDrained, now)) eofQueued = inputDrained;
         }
         result.inFlightBytesPeak = std::max(result.inFlightBytesPeak,
             static_cast<std::uint64_t>(available + compressed.size() + pending.size() * packetSize));
@@ -2118,6 +2126,7 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
         {"psk_order", static_cast<int>(media.link.modulation)}, {"link", static_cast<int>(media.link.mode)},
         {"fec", media.link.fec}, {"seed", static_cast<qint64>(media.link.seed)}, {"echo_gain", media.link.echoGain},
         {"echo_samples", media.link.echoSamples}, {"fade_depth", media.link.fadeDepth},
+        {"radio",m8::radioJson(media.link.radio)},
         {"backend", media.link.backend == psk::Backend::cuda ? "CUDA" : "CPU"}
     };
     if (request.autoBitrateLimitKbps > 0) json.insert(QStringLiteral("auto_video_bitrate_limit_kbps"), request.autoBitrateLimitKbps);

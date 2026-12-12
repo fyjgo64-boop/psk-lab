@@ -163,7 +163,8 @@ void parseFrame(Delivery& delivery, const Bits& decoded, std::uint32_t expectedS
     delivery.valid = true;
 }
 
-Signal channel(Signal signal, const LinkConfig& config, std::uint64_t seed, double fading)
+Signal channel(Signal signal, const LinkConfig& config, std::uint64_t seed, double fading,
+               std::size_t offset = 0)
 {
     const double energy = std::accumulate(signal.begin(), signal.end(), 0.0,
         [](double sum, Complex sample) { return sum + std::norm(sample); });
@@ -179,6 +180,9 @@ Signal channel(Signal signal, const LinkConfig& config, std::uint64_t seed, doub
             signal[i] += echo * signal[i - delay];
         }
     }
+    // Both paths share this flat mobile gain. Keep the receiver noise floor
+    // independent of channel loss, including during a deep fade.
+    config.radio.apply(signal, config.sampleRate, config.seed, offset);
     addNoise(signal, std::sqrt(0.5 / std::pow(10, config.sampleSnrDb / 10)), seed, true, config.backend);
     return signal;
 }
@@ -481,7 +485,8 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     }
     if (observation) observation->addSignal(SignalNode::transmitted, time);
     if (iq) iq->append(0, time);
-    time = channel(std::move(time), config, seed, fading);
+    const std::size_t feedback = adaptive ? (usedTones - 4) * 3 * rate : 0;
+    time = channel(std::move(time), config, seed, fading, preamble.size() + feedback);
     if (iq) {
         iq->append(1, time);
         iq->append(2, time, prefix, symbolSamples);
@@ -523,7 +528,6 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     burst.decoded.resize(bits.size());
     if (adaptive) scrambleOfdm(burst.decoded);
     // The adaptive allocator uses reliable feedback, charged as 3 BPSK bits per data tone.
-    const std::size_t feedback = adaptive ? (usedTones - 4) * 3 * rate : 0;
     burst.samples = time.size() + preamble.size() + feedback;
     return burst;
 }
@@ -537,7 +541,7 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
         || config.sampleSnrDb < -30 || config.sampleSnrDb > 60 || !std::isfinite(config.echoGain)
         || config.echoGain < 0 || config.echoGain > 0.95 || config.echoSamples < 1
         || config.echoSamples > 80 || !std::isfinite(config.fadeDepth) || config.fadeDepth < 0 || config.fadeDepth > 0.9
-        || !std::isfinite(config.sampleRate) || config.sampleRate <= 0) {
+        || !config.radio.valid() || !std::isfinite(config.sampleRate) || config.sampleRate <= 0) {
         throw std::invalid_argument("invalid packet link configuration");
     }
     const auto start = std::chrono::steady_clock::now();

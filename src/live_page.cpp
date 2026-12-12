@@ -1,4 +1,5 @@
 #include "live_page.hpp"
+#include "radio_controls.hpp"
 #include "diagnostics.hpp"
 #include "replay.hpp"
 #include "experiment.hpp"
@@ -596,6 +597,9 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     options->addWidget(liveLabel(QStringLiteral("接收预览")), 2, 4);
     options->addWidget(previewMode_, 2, 5, 1, 3);
     form->addLayout(options);
+    radio_ = new RadioControls;
+    form->addWidget(radio_);
+    radio_->changed = [this] { updateLink(); };
     column->addWidget(panel);
 
     auto* actions = new QHBoxLayout;
@@ -858,6 +862,7 @@ psk::LinkConfig LivePage::linkSettings(psk::LinkConfig link) const
     link.sampleRate = sampleRate_->currentData().toInt() * 1e6;
     link.sampleSnrDb = snr_->value();
     link.echoGain = echo_->value();
+    link.radio = radio_->settings();
     link.fec = fec_->isChecked();
     return link;
 }

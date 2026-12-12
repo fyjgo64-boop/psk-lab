@@ -142,7 +142,8 @@ QJsonObject linkFields(const psk::LinkConfig& link)
     return {{"link", static_cast<int>(link.mode)}, {"psk_order", static_cast<int>(link.modulation)},
             {"snr_db", link.sampleSnrDb}, {"sample_rate_hz", link.sampleRate}, {"fec", link.fec},
             {"seed", QString::number(link.seed)}, {"echo_gain", link.echoGain}, {"echo_samples", link.echoSamples},
-            {"fade_depth", link.fadeDepth}, {"backend", link.backend == psk::Backend::cuda ? "CUDA" : "CPU"}};
+            {"fade_depth", link.fadeDepth}, {"radio", m8::radioJson(link.radio)},
+            {"backend", link.backend == psk::Backend::cuda ? "CUDA" : "CPU"}};
 }
 
 QJsonObject context(const MediaRequest& media, const StreamRequest* stream = nullptr)

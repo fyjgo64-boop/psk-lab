@@ -26,6 +26,7 @@ class QSurface3DSeries;
 class LivePage;
 class PdfPreview;
 class SignalPanel;
+class RadioControls;
 
 class Window final : public QMainWindow {
 public:
@@ -167,6 +168,7 @@ private:
     QDoubleSpinBox* videoSeconds_ = nullptr;
     QDoubleSpinBox* packetSnr_ = nullptr;
     QDoubleSpinBox* packetEcho_ = nullptr;
+    RadioControls* packetRadio_ = nullptr;
     QCheckBox* fec_ = nullptr;
     QPushButton* transferButton_ = nullptr;
     QPushButton* cancelButton_ = nullptr;

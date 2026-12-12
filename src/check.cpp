@@ -311,6 +311,57 @@ void csvSweep()
     }
 }
 
+void mobileChannel()
+{
+    Radio r;
+    require(r.gain(3199) == Complex(1,0) && r.dopplerHz() == 0, "disabled radio is transparent");
+    r.model = Fading::rayleigh;
+    r.speedKmh = 36;
+    require(std::abs(r.dopplerHz() - 80.05538) < .001, "Doppler uses m/s and Hz");
+    for (const auto model : {Fading::rayleigh, Fading::rician}) {
+        r.model = model;
+        Complex mean{};
+        double power = 0;
+        const int count = 8192;
+        for (int k=0; k<count; ++k) {
+            const auto h = r.gain(k);
+            mean += h;
+            power += std::norm(h);
+        }
+        mean /= count;
+        power /= count;
+        const double k = model == Fading::rayleigh ? 0 : std::pow(10.,r.kDb/10);
+        require(std::abs(mean - std::sqrt(k/(1+k))) < .04 && std::abs(power-1) < .05,
+                "scatter ensemble power and LOS component");
+        std::cout << (k ? "Rice" : "Rayleigh") << " average power " << power << ", mean " << mean << '\n';
+        Signal samples(4096, 1.);
+        r.apply(samples, 2e6, 3199, 536);
+        for (std::size_t i = 0; i < samples.size(); i += 19)
+            require(std::abs(samples[i] - r.gain(3199, (536+i)/2e6)) < .0003, "continuous time gain");
+    }
+    r.speedKmh = 0;
+    require(r.gain(3199) == r.gain(3199,17) && r.gain(123) != r.gain(3199), "static seeded gain");
+    std::vector<std::uint8_t> bytes(384, 27);
+    for (const auto mode : {PhysicalLink::singleCarrier, PhysicalLink::fixedOfdm, PhysicalLink::adaptiveOfdm}) {
+        LinkConfig c;
+        c.mode = mode;
+        c.sampleSnrDb = 37;
+        c.radio = r;
+        c.radio.speedKmh = 1;
+        PacketIq a, b;
+        PacketObservation taps;
+        taps.iq = &a;
+        const auto packet = transmit(c,bytes,9,false,taps);
+        taps.iq = &b;
+        const auto copy = transmit(c,bytes,9,false,taps);
+        require(packet.valid && packet.payload == bytes && a.nodes == b.nodes && packet.tones == copy.tones,
+                "repeatable mobile packet");
+        c.radio.startSeconds += packet.samples / c.sampleRate;
+        transmit(c,bytes,9,false,taps);
+        require(a.nodes[1] != b.nodes[1], "next air interval advances fading");
+    }
+}
+
 void adaptivePackets()
 {
     LinkConfig cfg;
@@ -650,6 +701,7 @@ int main(int argc, char** argv)
             baseLink();
             courseWaveforms();
             spectrumModels();
+            mobileChannel();
             packetLink();
             linkObservations();
             cudaParity();

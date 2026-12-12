@@ -9,7 +9,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(PSKLAB_CUDA "Build the CUDA signal processing backend" ON)
 option(PSKLAB_GUI "Build the Qt desktop application" ON)
 
-add_library(psk_core src/dsp.cpp src/simulation.cpp src/link.cpp src/observation.cpp src/resources.cpp)
+add_library(psk_core src/dsp.cpp src/simulation.cpp src/link.cpp src/radio.cpp src/observation.cpp src/resources.cpp)
 target_include_directories(psk_core PUBLIC include)
 if(MSVC)
     if(CMAKE_CL_SHOWINCLUDES_PREFIX MATCHES "^娉ㄦ剰")
@@ -41,7 +41,7 @@ if(PSKLAB_GUI)
     add_executable(PSKLab WIN32
         src/main.cpp src/window.cpp src/plot.cpp src/media.cpp src/experiments.cpp src/transfer_page.cpp src/diagnostics.cpp src/replay.cpp
         src/stream.cpp src/bilibili_live.cpp src/live_page.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
-        src/native_preview.cpp src/experiment.cpp src/experiment_page.cpp
+        src/native_preview.cpp src/experiment.cpp src/experiment_page.cpp src/radio_controls.cpp
         src/signal_panel.cpp src/signal_report.cpp src/signal_ui_check.cpp
     )
     target_link_libraries(PSKLab PRIVATE psk_core Qt6::Widgets Qt6::Concurrent Qt6::Network)

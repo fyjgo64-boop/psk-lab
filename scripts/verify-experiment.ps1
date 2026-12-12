@@ -50,6 +50,9 @@ function Read-Experiment([string]$Path) {
             $bytes = $file.ReadBytes($m)
             $counts[$meta.k]++
             if ($meta.k -eq 'packet') {
+                if ($meta.link.radio -and [Math]::Abs($meta.link.radio.start_s - $air/1e6) -gt 1e-9) {
+                    throw 'Fading clock does not match the packet airtime'
+                }
                 if ($meta.id -ne ($counts.packet - 1) -or $meta.tx -ne $tx.Length -or $meta.rx -ne $rx.Length -or
                     $meta.air0 -ne $air -or $meta.sent_us -gt $meta.us -or $meta.air -le $air) { throw 'Broken packet timeline' }
                 $tx.Write($bytes,0,$meta.n)
@@ -70,7 +73,7 @@ if ($Source) {
     $Source = (Get-Item -LiteralPath $Source).FullName
     $cases = @('gpu','economy')
 } else {
-    $cases = @('file','weak')
+    $cases = @('file','weak','rician')
     $inputPath = Join-Path $root 'fixture.bin'
     [IO.File]::WriteAllText($inputPath,'M8_PRIVATE_PAYLOAD' * 260)
     $private = @('--live','synthetic',"$root/blocked.mkv",'hevc','360','30','3','900','4')
@@ -87,6 +90,7 @@ foreach ($case in $cases) {
         Invoke-ExperimentProcess $dir @('--experiment-capture-check',$Source,"$dir/rejected.mkv",$mode)
     } else {
         $argsForFile = @('--transfer',$inputPath,"$dir/received.bin",'raw','0','0','0','adaptive','experiment-full')
+        if ($case -eq 'rician') { $argsForFile += @('fading=rician','speed-kmh=3','k-db=10') }
         if ($case -eq 'weak') { Invoke-ExperimentProcess $dir ($argsForFile+'poor-channel') 1 }
         else { Invoke-ExperimentProcess $dir $argsForFile }
     }
@@ -101,7 +105,7 @@ foreach ($case in $cases) {
     } else {
         $expected = [Convert]::ToBase64String([IO.File]::ReadAllBytes($inputPath))
         if ([Convert]::ToBase64String($result.TX) -ne $expected -or $result.Count.iq -ne $result.Count.packet -or
-            ($case -eq 'file' -and [Convert]::ToBase64String($result.RX) -ne $expected) -or
+            ($case -ne 'weak' -and [Convert]::ToBase64String($result.RX) -ne $expected) -or
             ($case -eq 'weak' -and (!$result.Summary.rejected -or (Test-Path "$dir/received.bin")))) { throw 'Payload mismatch' }
     }
     Invoke-ExperimentProcess $dir @('--experiment-ui-check',$path,"$dir/replay.png")

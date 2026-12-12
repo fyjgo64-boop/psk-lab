@@ -1,6 +1,7 @@
 #pragma once
 
 #include "psklab/observation.hpp"
+#include "psklab/radio.hpp"
 #include "psklab/simulation.hpp"
 
 namespace psk {
@@ -20,6 +21,7 @@ struct LinkConfig {
     double sampleRate = 2e6;
     std::uint64_t seed = 3199;
     Backend backend = Backend::cpu;
+    Radio radio;
 };
 
 enum class FrameFailure { none, header, sequence, crc, length };

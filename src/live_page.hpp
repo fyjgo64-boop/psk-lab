@@ -18,6 +18,7 @@
 class CameraCapture;
 class VideoCompare;
 class AvPlayback;
+class RadioControls;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -234,6 +235,7 @@ private:
     QSpinBox* seconds_ = nullptr;
     QDoubleSpinBox* snr_ = nullptr;
     QDoubleSpinBox* echo_ = nullptr;
+    RadioControls* radio_ = nullptr;
     QCheckBox* fec_ = nullptr;
     QCheckBox* hwInput_ = nullptr;
     QCheckBox* audio_ = nullptr;

@@ -176,7 +176,9 @@ Trial calculate(const Archive& archive, const Row& row, const std::optional<psk:
         t.error = QStringLiteral("分组数据已缺失"); return t;
     }
     try {
-        t.link = overrideLink ? *overrideLink : parseConfig(m.value("link").toObject());
+        const auto original = parseConfig(m.value("link").toObject());
+        t.link = overrideLink ? *overrideLink : original;
+        t.link.radio = original.radio;
         const auto* p = reinterpret_cast<const std::uint8_t*>(data.bytes.constData());
         const bool last = m.value("last").toBool();
         psk::PacketObservation observation;
@@ -836,6 +838,13 @@ void Page::renderPacket(bool keepScale)
         .arg(n).arg(r.bytes-n).arg(m.value("sample").toInteger()).arg(m.value("air").toDouble()/1000,0,'f',3)
         .arg(m.value("delay_ms").toDouble(),0,'f',2).arg(m.value("queued").toDouble()/1024,0,'f',1)
         .arg(result.value("errors").toInteger()).arg(result.value("bits").toInteger()).arg(result.value("corrections").toInteger());
+    if (link.contains("radio")) {
+        const auto radio = link.value("radio").toObject();
+        line += QStringLiteral("\n%1  ·  %2 km/h  ·  %3 Hz  ·  t=%4 ms")
+            .arg(radio.value("model") == "rayleigh" ? QStringLiteral("瑞利") : QStringLiteral("莱斯"))
+            .arg(radio.value("speed_kmh").toDouble()).arg(radio.value("max_doppler_hz").toDouble(),0,'f',2)
+            .arg(1000*radio.value("start_s").toDouble(),0,'f',3);
+    }
     detail_->setText(line);
     detail_->setToolTip(QString::fromUtf8(QJsonDocument(m).toJson()));
     trial_=calculate(*archive_,r,override_);
@@ -1163,7 +1172,7 @@ int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot
     page->setPacket(0);
     if (a.packets.size()>1) {
         page->findChild<QPushButton*>("m8NextPacket")->click();
-        if (page->current()!=1) return 9;
+        if (page->current()!=1 || !page->trial().matches || (page->trial().hasIq && !page->trial().equalIq)) return 9;
     }
     auto* seek=page->findChild<QSlider*>("m8Seek");
     seek->setValue(0);

@@ -28,6 +28,7 @@ bool open(QWidget& window, const QString& path, const QString& expectedRun = {})
 int checkWorkspace(QWidget& window, const QString& path, const QString& screenshot);
 int checkSync(QWidget& window, const QString& log, const QString& report);
 
+QJsonObject radioJson(const psk::Radio& radio);
 QJsonObject configJson(const psk::LinkConfig& link);
 QJsonObject verdict(const psk::Delivery& frame, bool last);
 psk::LinkConfig parseConfig(const QJsonObject& json);

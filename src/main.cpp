@@ -49,6 +49,20 @@ QString optionValue(const QStringList& options, const QString& key)
 
 bool applyLinkOptions(psk::LinkConfig& link, const QStringList& options)
 {
+    auto& r = link.radio;
+    const auto model = optionValue(options, "fading");
+    if (model == "rayleigh") r.model = psk::Fading::rayleigh;
+    else if (model == "rician") r.model = psk::Fading::rician;
+    else if (!model.isEmpty() && model != "none") return false;
+    const auto number = [&](const QString& key, double& value) {
+        const auto text = optionValue(options,key);
+        if (text.isEmpty()) return true;
+        bool ok = false;
+        value = text.toDouble(&ok);
+        return ok;
+    };
+    if (!number("rf-mhz",r.carrierMHz) || !number("speed-kmh",r.speedKmh)
+        || !number("k-db",r.kDb) || !r.valid() || link.sampleRate <= 2*r.dopplerHz()) return false;
     const auto modulation = optionValue(options, QStringLiteral("psk"));
     if (!modulation.isEmpty()) {
         bool ok = false;
