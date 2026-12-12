@@ -76,6 +76,8 @@ if ($Source) {
     $private = @('--live','synthetic',"$root/blocked.mkv",'hevc','360','30','3','900','4')
     Invoke-ExperimentProcess $root ($private + @('test-capture','metrics-only','experiment')) 2
     Invoke-ExperimentProcess $root ($private + @('live-url','experiment-full')) 2
+    Invoke-ExperimentProcess $root ($private + @('live-url','experiment-sync')) 2
+    Invoke-ExperimentProcess $root ($private + @('camera','experiment-sync')) 2
     if (Get-ChildItem -LiteralPath $root -Filter '*.pskexp*') { throw 'Recording was not authorized.' }
 }
 foreach ($case in $cases) {

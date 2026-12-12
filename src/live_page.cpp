@@ -501,7 +501,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     sourceControls_.push_back(recordPictures_);
     recordPrivate_ = new QCheckBox(QStringLiteral("允许 M8 保存摄像头或直播原始音视频"));
     recordPrivate_->setObjectName("m8Consent");
-    recordPrivate_->setToolTip(QStringLiteral("仅在标准复现或完整实验模式生效。可能含麦克风、画面及原始码流，切换来源后自动取消。"));
+    recordPrivate_->setToolTip(QStringLiteral("在标准复现、完整实验和长时同步模式生效。可能含麦克风、画面及原始码流，切换来源后自动取消。"));
     audioRow->addWidget(recordPrivate_);
     sourceControls_.push_back(recordPrivate_);
     connect(input_, &QLineEdit::textChanged, this, [this] {

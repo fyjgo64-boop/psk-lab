@@ -1,0 +1,1417 @@
+{
+  "format_version": 1,
+  "date": "2026-12-12",
+  "transport": "adaptive PSK/QAM OFDM",
+  "fec": "Hamming",
+  "modem": "CPU",
+  "video": "NVENC / NVDEC",
+  "capture_sink": "paced-null",
+  "replay_sink": "qt-default-muted",
+  "records": [
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.0,
+          "end": 310.017,
+          "seconds": 310.017,
+          "packets": 9330,
+          "codec": "hevc"
+        },
+        "size": [
+          640,
+          360
+        ]
+      },
+      "live": null,
+      "preset": [
+        360,
+        30
+      ],
+      "encoded_fps": 30,
+      "sample_rate_hz": 4000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9330,
+      "source_delta_ms": 0,
+      "actual_fps": 30.095,
+      "capture_size": [
+        640,
+        360
+      ],
+      "nv12": false,
+      "capture_fps": 30.095,
+      "frames": 9330,
+      "packets": 41461,
+      "iq": 10,
+      "raw_camera": 4,
+      "pcm_frames": 14880000,
+      "wall_ms": 310474,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 30.0,
+      "replay_max_ms": 36.0,
+      "replay_samples": 134,
+      "raw_iq_checked": 10,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "int",
+      "codec": "HEVC",
+      "timestamp_fallback_frames": 0,
+      "device_clock": {
+        "backwards": 0,
+        "count": 9331,
+        "duplicates": 0,
+        "max_step_us": 48057,
+        "missing": 0
+      },
+      "mapped_clock": {
+        "backwards": 0,
+        "count": 9330,
+        "duplicates": 0,
+        "first_us": 0,
+        "last_us": 309984000,
+        "max_step_us": 48000,
+        "missing": 0
+      },
+      "intervals_over_1_5_frame_periods": 0,
+      "target_kbps": 900,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 14880000,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 134,
+          "replay_p95_ms": 30.0,
+          "replay_max_ms": 36.0
+        }
+      ],
+      "source_duration": null
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.0,
+          "end": 310.017,
+          "seconds": 310.017,
+          "packets": 9330,
+          "codec": "hevc"
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "live": null,
+      "preset": [
+        720,
+        60
+      ],
+      "encoded_fps": 30,
+      "sample_rate_hz": 8000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9330,
+      "source_delta_ms": 0,
+      "actual_fps": 30.095,
+      "capture_size": [
+        1280,
+        720
+      ],
+      "nv12": false,
+      "capture_fps": 30.095,
+      "frames": 9330,
+      "packets": 75806,
+      "iq": 1,
+      "raw_camera": 4,
+      "pcm_frames": 14880000,
+      "wall_ms": 310509,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 31.5,
+      "replay_max_ms": 39.5,
+      "replay_samples": 124,
+      "raw_iq_checked": 1,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "int",
+      "codec": "HEVC",
+      "timestamp_fallback_frames": 0,
+      "device_clock": {
+        "backwards": 0,
+        "count": 9331,
+        "duplicates": 0,
+        "max_step_us": 48238,
+        "missing": 0
+      },
+      "mapped_clock": {
+        "backwards": 0,
+        "count": 9330,
+        "duplicates": 0,
+        "first_us": 0,
+        "last_us": 309984000,
+        "max_step_us": 48000,
+        "missing": 0
+      },
+      "intervals_over_1_5_frame_periods": 0,
+      "target_kbps": 1800,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 14880000,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 124,
+          "replay_p95_ms": 31.5,
+          "replay_max_ms": 39.5
+        }
+      ],
+      "source_duration": null
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.0,
+          "end": 310.017,
+          "seconds": 310.017,
+          "packets": 9330,
+          "codec": "av1"
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "live": null,
+      "preset": [
+        1080,
+        60
+      ],
+      "encoded_fps": 30,
+      "sample_rate_hz": 8000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9330,
+      "source_delta_ms": 0,
+      "actual_fps": 30.095,
+      "capture_size": [
+        1280,
+        720
+      ],
+      "nv12": false,
+      "capture_fps": 30.095,
+      "frames": 9330,
+      "packets": 141591,
+      "iq": 1,
+      "raw_camera": 4,
+      "pcm_frames": 14880000,
+      "wall_ms": 310559,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 40.625,
+      "replay_max_ms": 40.625,
+      "replay_samples": 133,
+      "raw_iq_checked": 1,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "int",
+      "codec": "AV1",
+      "timestamp_fallback_frames": 0,
+      "device_clock": {
+        "backwards": 0,
+        "count": 9331,
+        "duplicates": 0,
+        "max_step_us": 48268,
+        "missing": 0
+      },
+      "mapped_clock": {
+        "backwards": 0,
+        "count": 9330,
+        "duplicates": 0,
+        "first_us": 0,
+        "last_us": 309984000,
+        "max_step_us": 48000,
+        "missing": 0
+      },
+      "intervals_over_1_5_frame_periods": 0,
+      "target_kbps": 3500,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 14880000,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 133,
+          "replay_p95_ms": 40.625,
+          "replay_max_ms": 40.625
+        }
+      ],
+      "source_duration": null
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.0,
+          "end": 310.032,
+          "seconds": 310.032,
+          "packets": 9306,
+          "codec": "hevc"
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "live": null,
+      "preset": [
+        2160,
+        60
+      ],
+      "encoded_fps": 30,
+      "sample_rate_hz": 16000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9306,
+      "source_delta_ms": 0,
+      "actual_fps": 30.017,
+      "capture_size": [
+        1280,
+        720
+      ],
+      "nv12": false,
+      "capture_fps": 30.017,
+      "frames": 9306,
+      "packets": 254441,
+      "iq": 49,
+      "raw_camera": 4,
+      "pcm_frames": 14880000,
+      "wall_ms": 310464,
+      "play_p95_ms": 7,
+      "replay_p95_ms": 34.0,
+      "replay_max_ms": 52.0,
+      "replay_samples": 138,
+      "raw_iq_checked": 49,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "int",
+      "codec": "HEVC",
+      "timestamp_fallback_frames": 0,
+      "device_clock": {
+        "backwards": 0,
+        "count": 9307,
+        "duplicates": 0,
+        "max_step_us": 48168,
+        "missing": 0
+      },
+      "mapped_clock": {
+        "backwards": 0,
+        "count": 9306,
+        "duplicates": 0,
+        "first_us": 0,
+        "last_us": 309999000,
+        "max_step_us": 48000,
+        "missing": 0
+      },
+      "intervals_over_1_5_frame_periods": 0,
+      "target_kbps": 6500,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 14880000,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 138,
+          "replay_p95_ms": 34.0,
+          "replay_max_ms": 52.0
+        }
+      ],
+      "source_duration": null
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.0,
+          "end": 310.032,
+          "seconds": 310.032,
+          "packets": 9328,
+          "codec": "av1"
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "live": null,
+      "preset": [
+        2160,
+        120
+      ],
+      "encoded_fps": 30,
+      "sample_rate_hz": 24000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9328,
+      "source_delta_ms": 0,
+      "actual_fps": 30.087,
+      "capture_size": [
+        1280,
+        720
+      ],
+      "nv12": false,
+      "capture_fps": 30.087,
+      "frames": 9328,
+      "packets": 312346,
+      "iq": 34,
+      "raw_camera": 4,
+      "pcm_frames": 14880000,
+      "wall_ms": 310459,
+      "play_p95_ms": 6,
+      "replay_p95_ms": 30.625,
+      "replay_max_ms": 34.625,
+      "replay_samples": 159,
+      "raw_iq_checked": 34,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "int",
+      "codec": "AV1",
+      "timestamp_fallback_frames": 0,
+      "device_clock": {
+        "backwards": 0,
+        "count": 9329,
+        "duplicates": 0,
+        "max_step_us": 48196,
+        "missing": 0
+      },
+      "mapped_clock": {
+        "backwards": 0,
+        "count": 9328,
+        "duplicates": 0,
+        "first_us": 0,
+        "last_us": 309999000,
+        "max_step_us": 48000,
+        "missing": 0
+      },
+      "intervals_over_1_5_frame_periods": 0,
+      "target_kbps": 8000,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 14880000,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 159,
+          "replay_p95_ms": 30.625,
+          "replay_max_ms": 34.625
+        }
+      ],
+      "source_duration": null
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.0,
+          "end": 310.017,
+          "seconds": 310.017,
+          "packets": 9284,
+          "codec": "hevc"
+        },
+        "size": [
+          640,
+          360
+        ]
+      },
+      "live": null,
+      "preset": [
+        360,
+        30
+      ],
+      "encoded_fps": 30,
+      "sample_rate_hz": 4000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9284,
+      "source_delta_ms": 0,
+      "actual_fps": 29.947,
+      "capture_size": [
+        640,
+        360
+      ],
+      "nv12": false,
+      "capture_fps": 29.947,
+      "frames": 9284,
+      "packets": 41870,
+      "iq": 1,
+      "raw_camera": 4,
+      "pcm_frames": 14880000,
+      "wall_ms": 311965,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 36.0,
+      "replay_max_ms": 44.0,
+      "replay_samples": 136,
+      "raw_iq_checked": 1,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "usb",
+      "codec": "HEVC",
+      "timestamp_fallback_frames": 0,
+      "device_clock": {
+        "backwards": 0,
+        "count": 9285,
+        "duplicates": 0,
+        "max_step_us": 48155,
+        "missing": 0
+      },
+      "mapped_clock": {
+        "backwards": 0,
+        "count": 9284,
+        "duplicates": 0,
+        "first_us": 0,
+        "last_us": 309984000,
+        "max_step_us": 48000,
+        "missing": 0
+      },
+      "intervals_over_1_5_frame_periods": 0,
+      "target_kbps": 900,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 14880000,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 136,
+          "replay_p95_ms": 36.0,
+          "replay_max_ms": 44.0
+        }
+      ],
+      "source_duration": null
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.0,
+          "end": 310.015,
+          "seconds": 310.015,
+          "packets": 18554,
+          "codec": "hevc"
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "live": null,
+      "preset": [
+        720,
+        60
+      ],
+      "encoded_fps": 60,
+      "sample_rate_hz": 8000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 18554,
+      "source_delta_ms": 0,
+      "actual_fps": 59.85,
+      "capture_size": [
+        1280,
+        720
+      ],
+      "nv12": true,
+      "capture_fps": 59.849,
+      "frames": 18554,
+      "packets": 76181,
+      "iq": 15,
+      "raw_camera": 6,
+      "pcm_frames": 14880000,
+      "wall_ms": 311391,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 24.0,
+      "replay_max_ms": 38.0,
+      "replay_samples": 134,
+      "raw_iq_checked": 15,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "usb",
+      "codec": "HEVC",
+      "timestamp_fallback_frames": 0,
+      "device_clock": {
+        "backwards": 0,
+        "count": 18555,
+        "duplicates": 0,
+        "max_step_us": 368001,
+        "missing": 0
+      },
+      "mapped_clock": {
+        "backwards": 0,
+        "count": 18554,
+        "duplicates": 0,
+        "first_us": 0,
+        "last_us": 309999000,
+        "max_step_us": 368000,
+        "missing": 0
+      },
+      "intervals_over_1_5_frame_periods": 794,
+      "target_kbps": 1800,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 14880000,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 134,
+          "replay_p95_ms": 24.0,
+          "replay_max_ms": 38.0
+        }
+      ],
+      "source_duration": null
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.0,
+          "end": 310.015,
+          "seconds": 310.015,
+          "packets": 18583,
+          "codec": "av1"
+        },
+        "size": [
+          1920,
+          1080
+        ]
+      },
+      "live": null,
+      "preset": [
+        1080,
+        60
+      ],
+      "encoded_fps": 60,
+      "sample_rate_hz": 8000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 18583,
+      "source_delta_ms": 0,
+      "actual_fps": 59.943,
+      "capture_size": [
+        1920,
+        1080
+      ],
+      "nv12": true,
+      "capture_fps": 59.942,
+      "frames": 18583,
+      "packets": 141157,
+      "iq": 1,
+      "raw_camera": 7,
+      "pcm_frames": 14880000,
+      "wall_ms": 311931,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 24.0,
+      "replay_max_ms": 28.625,
+      "replay_samples": 120,
+      "raw_iq_checked": 1,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "usb",
+      "codec": "AV1",
+      "timestamp_fallback_frames": 0,
+      "device_clock": {
+        "backwards": 0,
+        "count": 18584,
+        "duplicates": 0,
+        "max_step_us": 32099,
+        "missing": 0
+      },
+      "mapped_clock": {
+        "backwards": 0,
+        "count": 18583,
+        "duplicates": 0,
+        "first_us": 0,
+        "last_us": 309999000,
+        "max_step_us": 32000,
+        "missing": 0
+      },
+      "intervals_over_1_5_frame_periods": 793,
+      "target_kbps": 3500,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 14880000,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 120,
+          "replay_p95_ms": 24.0,
+          "replay_max_ms": 28.625
+        }
+      ],
+      "source_duration": null
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.0,
+          "end": 310.015,
+          "seconds": 310.015,
+          "packets": 18583,
+          "codec": "hevc"
+        },
+        "size": [
+          1920,
+          1080
+        ]
+      },
+      "live": null,
+      "preset": [
+        2160,
+        60
+      ],
+      "encoded_fps": 60,
+      "sample_rate_hz": 16000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 18583,
+      "source_delta_ms": 0,
+      "actual_fps": 59.943,
+      "capture_size": [
+        1920,
+        1080
+      ],
+      "nv12": true,
+      "capture_fps": 59.942,
+      "frames": 18583,
+      "packets": 256282,
+      "iq": 1,
+      "raw_camera": 7,
+      "pcm_frames": 14880000,
+      "wall_ms": 311934,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 22.0,
+      "replay_max_ms": 30.0,
+      "replay_samples": 147,
+      "raw_iq_checked": 1,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "usb",
+      "codec": "HEVC",
+      "timestamp_fallback_frames": 0,
+      "device_clock": {
+        "backwards": 0,
+        "count": 18584,
+        "duplicates": 0,
+        "max_step_us": 32318,
+        "missing": 0
+      },
+      "mapped_clock": {
+        "backwards": 0,
+        "count": 18583,
+        "duplicates": 0,
+        "first_us": 0,
+        "last_us": 309999000,
+        "max_step_us": 32000,
+        "missing": 0
+      },
+      "intervals_over_1_5_frame_periods": 793,
+      "target_kbps": 6500,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 14880000,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 147,
+          "replay_p95_ms": 22.0,
+          "replay_max_ms": 30.0
+        }
+      ],
+      "source_duration": null
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.0,
+          "end": 310.007,
+          "seconds": 310.007,
+          "packets": 37225,
+          "codec": "av1"
+        },
+        "size": [
+          1920,
+          1080
+        ]
+      },
+      "live": null,
+      "preset": [
+        2160,
+        120
+      ],
+      "encoded_fps": 120,
+      "sample_rate_hz": 24000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 37225,
+      "source_delta_ms": 0,
+      "actual_fps": 120.079,
+      "capture_size": [
+        1920,
+        1080
+      ],
+      "nv12": true,
+      "capture_fps": 120.083,
+      "frames": 37225,
+      "packets": 317274,
+      "iq": 68,
+      "raw_camera": 13,
+      "pcm_frames": 14880000,
+      "wall_ms": 311665,
+      "play_p95_ms": 10,
+      "replay_p95_ms": 23.5,
+      "replay_max_ms": 24.5,
+      "replay_samples": 180,
+      "raw_iq_checked": 68,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "usb",
+      "codec": "AV1",
+      "timestamp_fallback_frames": 17850,
+      "device_clock": {
+        "backwards": 0,
+        "count": 37226,
+        "duplicates": 0,
+        "max_step_us": 16562,
+        "missing": 0
+      },
+      "mapped_clock": {
+        "backwards": 0,
+        "count": 37225,
+        "duplicates": 0,
+        "first_us": 0,
+        "last_us": 309999000,
+        "max_step_us": 16000,
+        "missing": 0
+      },
+      "intervals_over_1_5_frame_periods": 18738,
+      "target_kbps": 8000,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 14880000,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 180,
+          "replay_p95_ms": 23.5,
+          "replay_max_ms": 24.5
+        }
+      ],
+      "source_duration": null
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.133,
+          "end": 310.0,
+          "seconds": 309.867,
+          "packets": 9296,
+          "codec": "hevc"
+        },
+        "size": [
+          640,
+          360
+        ]
+      },
+      "live": {
+        "audio": {
+          "first": 0.0,
+          "end": 310.015,
+          "seconds": 310.015,
+          "packets": 14532,
+          "codec": "aac"
+        },
+        "video": {
+          "first": 0.135,
+          "end": 310.281,
+          "seconds": 310.146,
+          "packets": 9301,
+          "codec": "h264",
+          "last_dts_ms": 309981,
+          "future_reference_packets": 4,
+          "max_pair_delta_ms": 42
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "preset": [
+        360,
+        30
+      ],
+      "encoded_fps": 30,
+      "sample_rate_hz": 4000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9301,
+      "source_delta_ms": 42,
+      "actual_fps": 30.0,
+      "capture_size": null,
+      "nv12": null,
+      "capture_fps": null,
+      "frames": 9296,
+      "packets": 36393,
+      "iq": 9,
+      "raw_camera": 0,
+      "pcm_frames": 14880000,
+      "wall_ms": 312814,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 35.0,
+      "replay_max_ms": 38.0,
+      "replay_samples": 159,
+      "raw_iq_checked": 9,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "bili",
+      "codec": "HEVC",
+      "timestamp_fallback_frames": 0,
+      "target_kbps": 900,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 0,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 146,
+          "replay_p95_ms": 35.0,
+          "replay_max_ms": 41.0
+        },
+        {
+          "replay_samples": 159,
+          "replay_p95_ms": 35.0,
+          "replay_max_ms": 38.0
+        }
+      ],
+      "source_duration": 310.146
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.133,
+          "end": 309.999,
+          "seconds": 309.866,
+          "packets": 18592,
+          "codec": "hevc"
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "live": {
+        "audio": {
+          "first": 0.0,
+          "end": 310.016,
+          "seconds": 310.016,
+          "packets": 14532,
+          "codec": "aac"
+        },
+        "video": {
+          "first": 0.135,
+          "end": 310.155,
+          "seconds": 310.02,
+          "packets": 9301,
+          "codec": "h264",
+          "last_dts_ms": 309989,
+          "future_reference_packets": 4,
+          "max_pair_delta_ms": 12
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "preset": [
+        720,
+        60
+      ],
+      "encoded_fps": 60,
+      "sample_rate_hz": 8000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9301,
+      "source_delta_ms": 12,
+      "actual_fps": 60.001,
+      "capture_size": null,
+      "nv12": null,
+      "capture_fps": null,
+      "frames": 18592,
+      "packets": 70952,
+      "iq": 13,
+      "raw_camera": 0,
+      "pcm_frames": 14880000,
+      "wall_ms": 312878,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 25.0,
+      "replay_max_ms": 25.0,
+      "replay_samples": 180,
+      "raw_iq_checked": 13,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "bili",
+      "codec": "HEVC",
+      "timestamp_fallback_frames": 0,
+      "target_kbps": 1800,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 0,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 132,
+          "replay_p95_ms": 23.625,
+          "replay_max_ms": 26.625
+        },
+        {
+          "replay_samples": 180,
+          "replay_p95_ms": 25.0,
+          "replay_max_ms": 25.0
+        }
+      ],
+      "source_duration": 310.02
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.133,
+          "end": 309.999,
+          "seconds": 309.866,
+          "packets": 18592,
+          "codec": "av1"
+        },
+        "size": [
+          1920,
+          1080
+        ]
+      },
+      "live": {
+        "audio": {
+          "first": 0.0,
+          "end": 310.016,
+          "seconds": 310.016,
+          "packets": 14532,
+          "codec": "aac"
+        },
+        "video": {
+          "first": 0.131,
+          "end": 310.627,
+          "seconds": 310.496,
+          "packets": 9301,
+          "codec": "h264",
+          "last_dts_ms": 309994,
+          "future_reference_packets": 4,
+          "max_pair_delta_ms": 11
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "preset": [
+        1080,
+        60
+      ],
+      "encoded_fps": 60,
+      "sample_rate_hz": 8000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9301,
+      "source_delta_ms": 11,
+      "actual_fps": 60.001,
+      "capture_size": null,
+      "nv12": null,
+      "capture_fps": null,
+      "frames": 18592,
+      "packets": 133587,
+      "iq": 30,
+      "raw_camera": 0,
+      "pcm_frames": 14880000,
+      "wall_ms": 312811,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 21.0,
+      "replay_max_ms": 25.0,
+      "replay_samples": 180,
+      "raw_iq_checked": 30,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "bili",
+      "codec": "AV1",
+      "timestamp_fallback_frames": 0,
+      "target_kbps": 3500,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 0,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 180,
+          "replay_p95_ms": 21.0,
+          "replay_max_ms": 25.0
+        }
+      ],
+      "source_duration": 310.496
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.133,
+          "end": 309.999,
+          "seconds": 309.866,
+          "packets": 18592,
+          "codec": "hevc"
+        },
+        "size": [
+          3840,
+          2160
+        ]
+      },
+      "live": {
+        "audio": {
+          "first": 0.0,
+          "end": 310.015,
+          "seconds": 310.015,
+          "packets": 14532,
+          "codec": "aac"
+        },
+        "video": {
+          "first": 0.135,
+          "end": 310.324,
+          "seconds": 310.189,
+          "packets": 9301,
+          "codec": "h264",
+          "last_dts_ms": 309991,
+          "future_reference_packets": 4,
+          "max_pair_delta_ms": 10
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "preset": [
+        2160,
+        60
+      ],
+      "encoded_fps": 60,
+      "sample_rate_hz": 16000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9301,
+      "source_delta_ms": 10,
+      "actual_fps": 60.001,
+      "capture_size": null,
+      "nv12": null,
+      "capture_fps": null,
+      "frames": 18592,
+      "packets": 246197,
+      "iq": 15,
+      "raw_camera": 0,
+      "pcm_frames": 14880000,
+      "wall_ms": 314020,
+      "play_p95_ms": 5,
+      "replay_p95_ms": 25.0,
+      "replay_max_ms": 25.0,
+      "replay_samples": 178,
+      "raw_iq_checked": 15,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "bili",
+      "codec": "HEVC",
+      "timestamp_fallback_frames": 0,
+      "target_kbps": 6500,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 0,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 181,
+          "replay_p95_ms": 19.625,
+          "replay_max_ms": 26.625
+        },
+        {
+          "replay_samples": 178,
+          "replay_p95_ms": 25.0,
+          "replay_max_ms": 25.0
+        }
+      ],
+      "source_duration": 310.189
+    },
+    {
+      "passed": true,
+      "failures": [],
+      "actual": {
+        "audio": {
+          "first": -0.003,
+          "end": 310.001,
+          "seconds": 310.004,
+          "packets": 15501,
+          "codec": "opus"
+        },
+        "video": {
+          "first": 0.133,
+          "end": 310.0,
+          "seconds": 309.867,
+          "packets": 37184,
+          "codec": "av1"
+        },
+        "size": [
+          3840,
+          2160
+        ]
+      },
+      "live": {
+        "audio": {
+          "first": 0.0,
+          "end": 310.016,
+          "seconds": 310.016,
+          "packets": 14532,
+          "codec": "aac"
+        },
+        "video": {
+          "first": 0.135,
+          "end": 310.489,
+          "seconds": 310.354,
+          "packets": 9301,
+          "codec": "h264",
+          "last_dts_ms": 309989,
+          "future_reference_packets": 4,
+          "max_pair_delta_ms": 15
+        },
+        "size": [
+          1280,
+          720
+        ]
+      },
+      "preset": [
+        2160,
+        120
+      ],
+      "encoded_fps": 120,
+      "sample_rate_hz": 24000000,
+      "snr_db": 37,
+      "link": 2,
+      "source_frames": 9301,
+      "source_delta_ms": 15,
+      "actual_fps": 120.002,
+      "capture_size": null,
+      "nv12": null,
+      "capture_fps": null,
+      "frames": 37184,
+      "packets": 279619,
+      "iq": 42,
+      "raw_camera": 0,
+      "pcm_frames": 14880000,
+      "wall_ms": 313362,
+      "play_p95_ms": 4,
+      "replay_p95_ms": 16.0,
+      "replay_max_ms": 16.0,
+      "replay_samples": 181,
+      "raw_iq_checked": 42,
+      "audio_underruns": 0,
+      "preview_drops": 0,
+      "packet_errors": 0,
+      "capture_overwrites": 0,
+      "device": "bili",
+      "codec": "AV1",
+      "timestamp_fallback_frames": 0,
+      "target_kbps": 8000,
+      "audio_silence_frames": 0,
+      "dropped_samples": 0,
+      "device_samples": 0,
+      "sha256_equal": true,
+      "pcm_sha256_equal": true,
+      "verified_ui_segments": 4,
+      "replay_checks": [
+        {
+          "replay_samples": 181,
+          "replay_p95_ms": 16.0,
+          "replay_max_ms": 16.0
+        }
+      ],
+      "source_duration": 310.354
+    }
+  ]
+}

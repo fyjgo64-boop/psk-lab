@@ -244,7 +244,12 @@ void streamFinished(const StreamRequest& request, const StreamResult& result)
     const bool failed = !result.recovered || !result.audio.error.isEmpty()
         || !result.previewError.isEmpty() || !result.capture.error.isEmpty();
     const bool timely = result.previewEnabled ? result.playbackKeptUp(request.media.videoFps) : result.keptUp;
-    if (!failed && timely && result.previewFallback.isEmpty()) return;
+    if (!failed && timely && result.previewFallback.isEmpty()) {
+        // A clean run must also be reachable from its JSONL, without logging any media.
+        if (request.media.experiment)
+            record("info","stream",QStringLiteral("收发完成，可打开关联的 M8 实验。"),context(request.media,&request));
+        return;
+    }
     const auto& media = result.media;
     auto data = context(request.media, &request);
     const auto pictures = request.replay ? request.replay->capture(data, true) : QJsonArray{};

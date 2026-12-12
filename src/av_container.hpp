@@ -12,7 +12,7 @@ constexpr int playbackFrameBytes = playbackChannels * 2;
 enum class AvTrack { video = 1, audio = 2 };
 
 // Stream the two raw capture tracks to FFmpeg over its one stdin pipe.
-QByteArray rawAvHeader(QSize size, int fps, int sampleRate, int channels);
+QByteArray rawAvHeader(QSize size, int fps, int sampleRate, int channels, bool nv12 = false);
 QByteArray rawAvBlock(AvTrack track, qint64 ptsMs, QByteArrayView payload);
 
 // Reads the app's streamed Matroska blocks, including codec metadata when needed

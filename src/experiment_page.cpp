@@ -1,4 +1,5 @@
 #include "experiment.hpp"
+#include "diagnostics.hpp"
 #include "av_container.hpp"
 #ifdef PSKLAB_QT_MULTIMEDIA
 #include <QAudioSink>
@@ -225,7 +226,8 @@ class Page final : public QWidget {
 public:
     explicit Page(QWidget* parent);
     ~Page() override { *stop_ = true; }
-    bool importFile(const QString& path);
+    bool importFile(const QString& path, const QString& expectedRun = {});
+    int verifySync(const QString& report);
     void showTime(qint64 us, int pinned = -1);
     void setPacket(int index);
     bool ready() const { return archive_ && !archive_->packets.isEmpty(); }
@@ -260,12 +262,17 @@ private:
     qint64 cursor_ = 0, startUs_ = 0;
     QElapsedTimer elapsed_;
     QTimer timer_;
+    QString expectedRun_;
+    bool verifyAudio_ = false;
     QCheckBox* sound_=new QCheckBox(QStringLiteral("接收音轨"));
 #ifdef PSKLAB_QT_MULTIMEDIA
     std::unique_ptr<QAudioSink> sink_;
     QIODevice* device_ = nullptr;
     int audioIndex_ = -1;
     qint64 untilMs_ = -1;
+    qint64 audioOriginUs_ = -1;
+    qint64 audioPositionUs_ = -1;
+    int starts_ = 0;
 #endif
     QPushButton* load_ = button(QStringLiteral("导入实验"),"m8Import");
     QPushButton* recent_ = button(QStringLiteral("最近一次"),"m8Latest");
@@ -279,7 +286,8 @@ private:
         QStringLiteral("摄像头 / 直播原始数据"),QStringLiteral("分组与画面索引")},"m8ExportMode");
     QComboBox* events_ = combo({},"m8Events");
     QComboBox* speed_ = combo({"0.25×","0.5×","1×","2×","4×"},"m8Speed");
-    QComboBox* sync_ = combo({QStringLiteral("收发时刻"),QStringLiteral("码流同 PTS"),QStringLiteral("原片同 PTS")},"m8Sync");
+    QComboBox* sync_ = combo({QStringLiteral("收发时刻"),QStringLiteral("码流同 PTS"),QStringLiteral("原片同 PTS"),
+                              QStringLiteral("帧与分组联动")},"m8Sync");
     QComboBox* plotMode_ = combo({QStringLiteral("频谱与星座"),QStringLiteral("收发波形"),QStringLiteral("收发频谱"),
         QStringLiteral("均衡与判决"),QStringLiteral("信道与载波"),QStringLiteral("眼图与 EVM")},"m8Plot");
     QComboBox* mode_ = combo(modes,"m8Mode");
@@ -393,7 +401,7 @@ Page::Page(QWidget* parent) : QWidget(parent)
     body_->setEnabled(false);
     save_->setEnabled(false);
     info_->setText(QStringLiteral("M8  ·  分组、接收进度和仪器同步回放"));
-    status_->setText(QStringLiteral("先在底部选择“标准复现”或“完整实验”，再执行文件传输或连续收发。完成后点“最近一次”。"));
+    status_->setText(QStringLiteral("在底部选择记录模式，执行传输后点“最近一次”。摄像头和直播建议选“长时同步”，并勾选保存许可。"));
     left_->caption = QStringLiteral("发送端  ·  编码参考");
     left_->note = QStringLiteral("实验包内含调制前码流、实际分组参数与通信判决");
     right_->caption = QStringLiteral("接收端  ·  应用提交");
@@ -421,16 +429,23 @@ Page::Page(QWidget* parent) : QWidget(parent)
     connect(next,&QPushButton::clicked,this,[this]{step(false,1);});
     connect(prevPacket,&QPushButton::clicked,this,[this]{step(true,-1);});
     connect(nextPacket,&QPushButton::clicked,this,[this]{step(true,1);});
-    connect(sync_,&QComboBox::currentIndexChanged,this,[this]{showTime(cursor_,current_);});
+    connect(sync_,&QComboBox::currentIndexChanged,this,[this]{showTime(cursor_);});
     connect(plotMode_,&QComboBox::currentIndexChanged,this,[this]{refreshPlots(false);});
     connect(mode_,&QComboBox::currentIndexChanged,this,[this]{psk_->setEnabled(mode_->currentIndex()!=2);});
     connect(run_,&QPushButton::clicked,this,[this]{
         if (timer_.isActive()) {pause();return;}
         if (!ready()) return;
-        if (cursor_>=archive_->summary.value("us").toInteger()) showTime(0);
+        if (!archive_->frames.isEmpty() && (cursor_>=archive_->frames.last().us || cursor_==0))
+            showTime(archive_->frames.first().us);
+        else if (cursor_>=archive_->summary.value("us").toInteger()) showTime(0);
+        timer_.setTimerType(Qt::PreciseTimer);
+        timer_.start(30);
+        const int first=atTime(archive_->frames,cursor_);
+        if (first>=0) pumpAudio(archive_->frames[first].pts);
+        // Opening the output device can take tens of milliseconds. Do not count
+        // that cold-start delay as elapsed media time.
         startUs_=cursor_;
         elapsed_.restart();
-        timer_.start(30);
         run_->setText(QStringLiteral("暂停"));
     });
     connect(speed_,&QComboBox::currentIndexChanged,this,[this]{
@@ -439,7 +454,27 @@ Page::Page(QWidget* parent) : QWidget(parent)
     });
     connect(&timer_,&QTimer::timeout,this,[this]{
         const auto duration = archive_->summary.value("us").toInteger();
-        const auto us = startUs_ + qint64(elapsed_.nsecsElapsed()/1000.0 * std::pow(2,speed_->currentIndex()-2));
+        auto us = startUs_ + qint64(elapsed_.nsecsElapsed()/1000.0 * std::pow(2,speed_->currentIndex()-2));
+#ifdef PSKLAB_QT_MULTIMEDIA
+        // The device clock drives normal frame-linked playback. A recorded freeze,
+        // a missing PCM section or the end of a track must not freeze the cursor.
+        if (sync_->currentIndex()==3 && sink_ && audioOriginUs_>=0 && sink_->state()==QtAudio::ActiveState) {
+            const auto pts=(audioOriginUs_+sink_->processedUSecs())/1000;
+            const auto& frames=archive_->frames;
+            const auto next=std::upper_bound(frames.cbegin(),frames.cend(),pts,[](qint64 t,const Row& r){return t<r.pts;});
+            if (next!=frames.cbegin() && next!=frames.cend()) {
+                const auto& previous=*(next-1);
+                // A GUI stall during device shutdown can separate submissions
+                // even when their media timestamps are contiguous. Only the
+                // wall-clock view should repeat that pause.
+                if (next->pts-previous.pts<=150 && pts<untilMs_) {
+                    us=std::max(cursor_,previous.us);
+                    startUs_=us;
+                    elapsed_.restart();
+                }
+            }
+        }
+#endif
         showTime(std::min(us,duration));
         if (us>=duration) pause();
     });
@@ -464,7 +499,7 @@ Page::Page(QWidget* parent) : QWidget(parent)
     connect(save_,&QPushButton::clicked,this,[this]{exportData();});
 }
 
-bool Page::importFile(const QString& path)
+bool Page::importFile(const QString& path,const QString& expectedRun)
 {
     if (loading_.isRunning() || compare_.isRunning()) return false;
     pause();
@@ -484,6 +519,7 @@ bool Page::importFile(const QString& path)
     for (auto* l : {info_,clock_,counts_,detail_,iq_}) l->clear();
     for (auto* p : {tx_,rx_}) p->setPlot({}, {}, {}, {}, {});
     if (path.isEmpty()) {status_->setText(QStringLiteral("没有已完成的 M8 实验。请先在底部选择记录模式。"));return false;}
+    expectedRun_=expectedRun;
     load_->setEnabled(false);
     recent_->setEnabled(false);
     status_->setText(QStringLiteral("正在校验实验包并建立时间索引…"));
@@ -496,17 +532,23 @@ void Page::finishImport()
     load_->setEnabled(true);
     recent_->setEnabled(true);
     auto a = loading_.result();
+    if (a->error.isEmpty() && !expectedRun_.isEmpty() && a->header.value("run_id").toString()!=expectedRun_) {
+        status_->setText(QStringLiteral("实验与日志的运行编号不一致，已停止导入。"));return;
+    }
     if (!a->error.isEmpty() || a->packets.isEmpty()) {
         status_->setText(a->error.isEmpty()?QStringLiteral("没有已交付判决的通信分组。"):a->error);
         return;
     }
     archive_=a;
     const auto h=a->header, end=a->summary;
-    const bool partial = end.value("limited").toBool() || end.value("lost").toInt()
-        || end.value("reference_failed").toBool() || end.value("original_failed").toBool()
+    const bool shortLive=end.value("realtime_failures").toArray().contains("live_duration");
+    const bool partial = shortLive || end.value("live_source_damaged").toBool()
+        || end.value("limited").toBool() || end.value("lost").toInt()
+        || end.value("reference_failed").toBool() || end.value("original_failed").toBool() || end.value("live_decode_failed").toBool()
         || (h.value("source")!="file" && !end.value("mapping").toBool());
     info_->setText(QStringLiteral("%1  ·  %2  ·  %3 包  ·  %4 帧提交  ·  %5 组 I/Q")
-        .arg(h.value("mode").toInt()==2?QStringLiteral("完整实验"):QStringLiteral("标准复现"),h.value("utc").toString().left(19))
+        .arg(h.value("mode").toInt()==3?QStringLiteral("长时同步"):
+             h.value("mode").toInt()==2?QStringLiteral("完整实验"):QStringLiteral("标准复现"),h.value("utc").toString().left(19))
         .arg(a->packets.size()).arg(a->frames.size()).arg(a->iq.size()));
     info_->setToolTip(QString::fromUtf8(QJsonDocument(h).toJson()));
     counts_->setText(QStringLiteral("编码 / 解码 / 提交  %1 / %2 / %3   ·   拒收 %4   ·   最大间隔 %5 ms")
@@ -533,13 +575,19 @@ void Page::finishImport()
     sound_->setEnabled(!a->decodedAudio.isEmpty() && speed_->currentIndex()==2);
     save_->setEnabled(true);
     const QSignalBlocker guardSync(sync_);
-    sync_->setCurrentIndex(a->original.isEmpty()?0:2);
+    sync_->setCurrentIndex(h.value("mode").toInt()==int(Mode::synchronized) && !a->frames.isEmpty()
+                           ? 3 : a->original.isEmpty()?0:2);
     showTime(initial);
     if (partial) {
         const auto note = QStringLiteral("记录不完整  ·  达到限额 %1  ·  缺口 %2  ·  参考或原片解码失败 %3")
             .arg(end.value("limited").toBool()).arg(end.value("lost").toInt())
             .arg(end.value("reference_failed").toBool() || end.value("original_failed").toBool());
-        info_->setText(note);
+        const auto sourceStatus = end.value("live_decode_failed").toBool()
+            ? QStringLiteral("原始直播流解码失败，仍可对照收发码流。")
+            : end.value("live_source_damaged").toBool()
+                ? QStringLiteral("直播源含损坏数据，已保留可核对时间戳的画面。")
+                : shortLive ? QString{} : note;
+        info_->setText((shortLive ? QStringLiteral("直播提前结束，未达到设定时长。") : QString{}) + sourceStatus);
         info_->setStyleSheet("color:#ffb15b");
     } else info_->setStyleSheet({});
 }
@@ -559,14 +607,27 @@ void Page::resetAudio()
     sink_.reset();
     audioIndex_=-1;
     untilMs_=-1;
+    audioOriginUs_=audioPositionUs_=-1;
 #endif
 }
 
 void Page::pumpAudio(qint64 pts)
 {
 #ifdef PSKLAB_QT_MULTIMEDIA
-    if (!timer_.isActive() || !sound_->isEnabled() || !sound_->isChecked() || speed_->currentIndex()!=2) return;
+    if (!timer_.isActive() || !sound_->isEnabled() || !sound_->isChecked() || speed_->currentIndex()!=2) {
+        if (sink_) resetAudio();
+        return;
+    }
     const auto& pcm=archive_->decodedAudio;
+    if (pcm.isEmpty() || pts<pcm.first().pts || pts>pcm.last().pts+100) {
+        if (sink_) resetAudio();
+        return;
+    }
+    if (sink_) {
+        audioPositionUs_=audioOriginUs_+sink_->processedUSecs();
+        // Seeking and discontinuities must also drop bytes queued on the device.
+        if (std::abs(audioPositionUs_-pts*1000)>150000 || pts>untilMs_+120) resetAudio();
+    }
     if (!sink_) {
         QAudioFormat format;
         format.setSampleRate(playbackSampleRate);
@@ -575,7 +636,8 @@ void Page::pumpAudio(qint64 pts)
         const auto output=QMediaDevices::defaultAudioOutput();
         if (!output.isNull() && output.isFormatSupported(format)) {
             sink_=std::make_unique<QAudioSink>(output,format);
-            sink_->setBufferFrameCount(playbackSampleRate/8);
+            if (verifyAudio_) sink_->setVolume(0);
+            sink_->setBufferFrameCount(playbackSampleRate/4);
             device_=sink_->start();
         }
         if (!device_) {
@@ -584,16 +646,23 @@ void Page::pumpAudio(qint64 pts)
             return;
         }
     }
-    if (audioIndex_<0 || pts<untilMs_-220 || pts>untilMs_+150) {
-        const auto it=std::lower_bound(pcm.cbegin(),pcm.cend(),pts,[](const Row& r,qint64 t){return r.pts<t;});
-        audioIndex_=static_cast<int>(it-pcm.cbegin());
+    if (audioIndex_<0) {
+        // Include the part of a PCM block containing the requested video PTS.
+        const auto it=std::upper_bound(pcm.cbegin(),pcm.cend(),pts,[](qint64 t,const Row& r){return t<r.pts;});
+        audioIndex_=std::max(0,static_cast<int>(it-pcm.cbegin())-1);
+        audioOriginUs_=pts*1000;
         untilMs_=pts;
+        ++starts_;
     }
-    while (audioIndex_<pcm.size() && pcm[audioIndex_].pts<pts+80) {
+    while (audioIndex_<pcm.size() && pcm[audioIndex_].pts<pts+175) {
         const auto& row=pcm[audioIndex_];
         if (sink_->bytesFree()<row.bytes) break;
+        if (row.pts>untilMs_+2) break;
         const auto bytes=archive_->load(row).bytes;
-        if (device_->write(bytes)!=row.bytes) {sound_->setChecked(false);return;}
+        const int skip=static_cast<int>(std::clamp<qint64>((untilMs_-row.pts)*playbackSampleRate/1000*playbackFrameBytes,0,row.bytes));
+        if (bytes.size()!=row.bytes || (skip<row.bytes && device_->write(bytes.constData()+skip,row.bytes-skip)!=row.bytes-skip)) {
+            sound_->setChecked(false);resetAudio();return;
+        }
         untilMs_=row.pts+row.bytes*1000LL/(playbackFrameBytes*playbackSampleRate);
         ++audioIndex_;
     }
@@ -639,9 +708,10 @@ void Page::showTime(qint64 us,int pinned)
     cursor_=std::clamp<qint64>(us,0,a.summary.value("us").toInteger());
     const QSignalBlocker guard(slider_);
     slider_->setValue(int(cursor_/1000));
-    const int i = pinned>=0?pinned:atTime(a.packets,cursor_);
+    int i = pinned>=0?pinned:atTime(a.packets,cursor_);
     const int rx=atTime(a.frames,cursor_);
-    const bool original=sync_->currentIndex()==2;
+    const bool linked=sync_->currentIndex()==3;
+    const bool original=sync_->currentIndex()==2 || (linked && !a.original.isEmpty());
     const auto& refs=original?a.original:a.sender;
     int tx=atTime(refs,cursor_);
     int mapped=-1;
@@ -649,12 +719,20 @@ void Page::showTime(qint64 us,int pinned)
     if (rx>=0) {
         const auto pts=a.frames[rx].pts;
         mapped=a.packetForFrame(pts);
+        if (linked && pinned<0 && mapped>=0) {
+            const auto p=std::lower_bound(a.packets.cbegin(),a.packets.cend(),mapped,
+                [](const Row& r,int n){return r.id<n;});
+            i=p!=a.packets.cend() && p->id==mapped ? int(p-a.packets.cbegin()) : -1;
+        }
         if (sync_->currentIndex()!=0) {
             const auto it=std::lower_bound(refs.cbegin(),refs.cend(),pts,[](const Row& r,qint64 t){return r.pts<t;});
-            tx=it==refs.cend() || it->pts!=pts ? -1 : int(it-refs.cbegin());
+            tx=original?a.referenceAt(pts):it==refs.cend() || it->pts!=pts ? -1 : int(it-refs.cbegin());
         }
     } else if (sync_->currentIndex()!=0) tx=-1;
-    frame(left_,refs,tx,original?QStringLiteral("原片 · 按目标帧率采样"):QStringLiteral("发送端 · 调制前码流"));
+    const bool camera=a.header.value("source")=="camera" || a.header.value("source")=="fixture";
+    frame(left_,refs,tx,original?(!a.liveImages.isEmpty()?QStringLiteral("直播源 · 原始 PTS"):
+                               camera?QStringLiteral("摄像头 · 编码前"):QStringLiteral("原片 · 按目标帧率采样"))
+                               :QStringLiteral("发送端 · 调制前码流"));
     if (original && a.original.isEmpty() && !a.source.isEmpty() && rx>=0 && a.header.value("source")!="live") {
         const auto pts=a.frames[rx].pts;
         const auto it=std::lower_bound(a.source.cbegin(),a.source.cend(),pts,[](const Row& r,qint64 t){return r.pts<t;});
@@ -680,9 +758,12 @@ void Page::showTime(qint64 us,int pinned)
         text+=QStringLiteral("    ·    未更新 %1 ms").arg((cursor_-r.us)/1000);
         if (mapped>=0) text+=QStringLiteral("    ·    %1画面所在块的末包 #%2").arg(inferred?QStringLiteral("估算"):QString{}).arg(mapped);
         if (!a.decodedAudio.isEmpty()) {
-            const int ai=atTime(a.decodedAudio,cursor_);
-            if (ai>=0) text+=QStringLiteral("    ·    接收音频 PTS %1 ms").arg(a.decodedAudio[ai].pts);
-            pumpAudio(r.pts);
+            if (cursor_-r.us<150000) pumpAudio(r.pts);
+            else resetAudio();
+#ifdef PSKLAB_QT_MULTIMEDIA
+            if (audioPositionUs_>=0)
+                text+=QStringLiteral("    ·    音频相对画面 %1 ms").arg(audioPositionUs_/1000-r.pts);
+#endif
         }
     }
     if (!metrics.isEmpty()) text+=QStringLiteral("    ·    最近统计  解码 %1 帧  ·  GPU 分配峰值 %2 MiB")
@@ -904,7 +985,7 @@ QWidget* recordingControls(QWidget* parent)
     auto* h=new QHBoxLayout(widget);
     h->setContentsMargins(0,0,0,0);
     h->addWidget(new QLabel(QStringLiteral("M8 记录")));
-    auto* mode=combo({QStringLiteral("轻量诊断"),QStringLiteral("标准复现"),QStringLiteral("完整实验")},"m8Recording");
+    auto* mode=combo({QStringLiteral("轻量诊断"),QStringLiteral("标准复现"),QStringLiteral("完整实验"),QStringLiteral("长时同步")},"m8Recording");
     auto* nodes=combo({QStringLiteral("全部 I/Q"),QStringLiteral("发送 I/Q"),QStringLiteral("信道 I/Q"),
                        QStringLiteral("接收 I/Q"),QStringLiteral("不存 I/Q")},"m8Nodes");
     auto* limit=new QSpinBox;
@@ -912,13 +993,15 @@ QWidget* recordingControls(QWidget* parent)
     limit->setRange(16,8192);
     limit->setValue(1024);
     limit->setSuffix(" MiB");
-    mode->setToolTip(QStringLiteral("对下一次传输或新片段生效。标准与完整模式都保存原始分组和收发数据，可能包含隐私。"));
-    nodes->setToolTip(QStringLiteral("标准模式保留首次拒收前后各 100 ms，完整模式记录所选节点直到达到容量限制。"));
+    mode->setToolTip(QStringLiteral("对下一次传输或新片段生效。长时同步连续记录收发分组、画面预览和音频，摄像头全尺寸像素只保留短窗口。实验包可能包含隐私。"));
+    nodes->setToolTip(QStringLiteral("标准和长时同步保留首次拒收前后各 100 ms 的 I/Q，无拒收时保留末尾 100 ms。完整模式持续记录至容量限制。"));
     limit->setToolTip(QStringLiteral("单个实验包容量上限。达到上限后不再写入，收发继续。"));
     nodes->hide();limit->hide();
     QObject::connect(mode,&QComboBox::currentIndexChanged,widget,[nodes,limit](int i){
         nodes->setVisible(i!=0);limit->setVisible(i!=0);
+        if (!limit->property("edited").toBool()) limit->setValue(i==3?6144:1024);
     });
+    QObject::connect(limit,&QSpinBox::editingFinished,widget,[limit]{limit->setProperty("edited",true);});
     h->addWidget(mode);h->addWidget(nodes);h->addWidget(limit);
     return widget;
 }
@@ -933,10 +1016,120 @@ Options options(QWidget* parent)
 }
 
 QWidget* workspace(QWidget* parent) { return new Page(parent); }
-bool open(QWidget& window,const QString& path)
+bool open(QWidget& window,const QString& path,const QString& expectedRun)
 {
     auto* page=pageOf(window);
-    return page && page->importFile(path);
+    return page && page->importFile(path,expectedRun);
+}
+
+// Hardware acceptance uses the normal journal button, seek bar and player. Mute
+// only this sink: real device progress is needed, audible microphone feedback isn't.
+int Page::verifySync(const QString& report)
+{
+#ifdef PSKLAB_QT_MULTIMEDIA
+    const auto& a=*archive_;
+    if (a.frames.size()<2 || a.decodedAudio.isEmpty() || expectedRun_.isEmpty()) return 21;
+    verifyAudio_=true;
+    const bool camera=a.header.value("source")=="camera" || a.header.value("source")=="fixture";
+    bool pass=!a.summary.value("limited").toBool() && !a.summary.value("lost").toInt()
+        && !a.summary.value("live_source_damaged").toBool()
+        && !a.summary.value("realtime_failures").toArray().contains("live_duration")
+        && !a.summary.value("reference_failed").toBool() && !a.summary.value("original_failed").toBool()
+        && a.summary.value("mapping").toBool() && !a.source.isEmpty() && !a.iq.isEmpty();
+    int checkedIq=0;
+    for (const auto& p:a.packets) {
+        if (!a.iq.contains(p.id)) continue;
+        const auto test=calculate(a,p,{});
+        if (test.matches && test.equalIq) ++checkedIq;
+    }
+    pass &= checkedIq==a.iq.size();
+    QSet<qint64> sender,original;
+    for (const auto& r:a.sender) if (r.bytes) sender.insert(r.pts);
+    for (const auto& r:a.original) if (r.bytes) original.insert(r.pts);
+    int paired=0,mapped=0,rawPairs=0;
+    qint64 maxSourceDelta=0;
+    for (const auto& r:a.frames) {
+        const int raw=a.referenceAt(r.pts);
+        if (raw>=0) {
+            ++rawPairs;
+            maxSourceDelta=std::max(maxSourceDelta,std::abs(a.original[raw].pts-r.pts));
+        }
+        if (r.bytes && sender.contains(r.pts) && (!camera || original.contains(r.pts))) ++paired;
+        if (a.packetForFrame(r.pts)>=0) ++mapped;
+    }
+    pass &= paired==a.frames.size() && mapped==paired && rawPairs==paired;
+    sync_->setCurrentIndex(3);
+    sound_->setChecked(true);
+    QJsonArray segments;
+    const auto first=a.frames.first().us,last=a.frames.last().us;
+    if (last-first<2000000) return 22;
+    for (double fraction:{0.0,0.5,1.0,0.2}) {
+        const auto from=first+qint64((last-first-1800000)*fraction);
+        slider_->setValue(int((from+999)/1000));
+        const int before=starts_;
+        run_->click();
+        QElapsedTimer wall;
+        wall.start();
+        QVector<qint64> deltas;
+        int mismatches=0;
+        qint64 prior=-1,processed=0;
+        while (wall.elapsed()<1500 && timer_.isActive()) {
+            QApplication::processEvents(QEventLoop::AllEvents,15);
+            QThread::msleep(3);
+            if (prior==cursor_ || wall.elapsed()<175) continue;
+            prior=cursor_;
+            const int rx=atTime(a.frames,cursor_);
+            if (rx<0 || current_<0 || !bothImages() || !trial_.matches ||
+                a.packetForFrame(a.frames[rx].pts)!=a.packets[current_].id) ++mismatches;
+            if (rx>=0 && sink_ && audioPositionUs_>=0 && sink_->state()==QtAudio::ActiveState) {
+                deltas.append(std::abs(audioPositionUs_-a.frames[rx].pts*1000));
+                processed=std::max(processed,sink_->processedUSecs());
+            }
+        }
+        pause();
+        std::sort(deltas.begin(),deltas.end());
+        const auto p95=deltas.isEmpty()?-1:deltas[(deltas.size()-1)*95/100];
+        const auto maximum=deltas.isEmpty()?-1:deltas.last();
+        segments.append(QJsonObject{{"from_us",from},{"samples",int(deltas.size())},{"starts",starts_-before},
+            {"processed_us",processed},{"p95_us",p95},{"max_us",maximum},{"mismatches",mismatches}});
+        pass &= deltas.size()>=15 && processed>=1000000 && p95>=0 && p95<=80000 && maximum<=150000
+            && !mismatches && starts_-before==1;
+    }
+    QJsonObject result{{"pass",pass},{"frames",int(a.frames.size())},{"paired",paired},{"mapped",mapped},
+        {"iq",int(a.iq.size())},{"iq_checked",checkedIq},{"segments",segments},{"run_id",expectedRun_},
+        {"source_frames",int(a.original.size())},{"source_paired",rawPairs},{"max_source_delta_ms",maxSourceDelta},
+        {"source_damaged",a.summary.value("live_source_damaged").toBool()},
+        {"sink","qt-default-muted"},{"archive",QFileInfo(a.path).fileName()}};
+    QFile out(report);
+    const auto bytes=QJsonDocument(result).toJson();
+    if (!QFileInfo(out).absoluteDir().canonicalPath().startsWith("D:/",Qt::CaseInsensitive)
+        || !out.open(QIODevice::WriteOnly|QIODevice::NewOnly) || out.write(bytes)!=bytes.size() || !out.flush()) return 23;
+    return pass?0:24;
+#else
+    Q_UNUSED(report);
+    return 25;
+#endif
+}
+
+int checkSync(QWidget& window,const QString& log,const QString& report)
+{
+    auto& main=static_cast<Window&>(window);
+    const auto wait=[](auto ready,int ms) {
+        QElapsedTimer t;
+        t.start();
+        while (!ready() && t.elapsed()<ms) {
+            QApplication::processEvents(QEventLoop::AllEvents,20);
+            QThread::msleep(5);
+        }
+        return ready();
+    };
+    if (!wait([&]{return main.hasRun();},10000) || !diagnostics::openReplay(window,log)) return 17;
+    auto* button=window.findChild<QPushButton*>("m8OpenRecording");
+    if (!button || button->isHidden()) return 18;
+    button->click();
+    auto* page=pageOf(main);
+    if (!page || !wait([&]{return page->importComplete();},120000) || !page->ready()) return 19;
+    return page->verifySync(report);
 }
 
 int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot)

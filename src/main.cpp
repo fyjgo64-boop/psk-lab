@@ -140,7 +140,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     request.headlessAudio = flag("headless-audio");
     request.avTiming = flag("av-timing");
     request.metricsOnly = flag("metrics-only");
-    const bool experimentRequested = flag("experiment") || flag("experiment-full");
+    const bool experimentRequested = flag("experiment") || flag("experiment-full") || flag("experiment-sync");
     if (experimentRequested && (request.metricsOnly ||
         ((cameraInput || request.liveInput) && !flag("record-private")))) return 2;
     if (flag("replay-frames") && (!flag("preview") || request.metricsOnly)) return 2;
@@ -274,7 +274,9 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         return save(result);
     }
     const auto recordExperiment = [&] {
-        if (experimentRequested)
+        if (flag("experiment-sync"))
+            m8::Recorder::start(request.media,{m8::Mode::synchronized,7,6144},&request);
+        else if (experimentRequested)
             m8::Recorder::start(request.media,{flag("experiment-full") ? m8::Mode::full : m8::Mode::standard},&request);
     };
     if (!flag("preview")) { recordExperiment(); return save(streamVideo(request)); }
@@ -526,6 +528,8 @@ static int runLab(QApplication& app)
     }
     if (arguments.value(1) == "--experiment-ui-check" && arguments.size() == 4)
         return m8::checkWorkspace(window,arguments.at(2),arguments.at(3));
+    if (arguments.value(1) == "--experiment-sync-check" && arguments.size() == 4)
+        return m8::checkSync(window,arguments.at(2),arguments.at(3));
     if (arguments.value(1) == "--experiment" && arguments.size() == 3) {
         window.selectPage(4);
         m8::open(window,arguments.at(2));

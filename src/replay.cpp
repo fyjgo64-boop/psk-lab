@@ -162,20 +162,33 @@ public:
         navigation->addWidget(next);
         navigation->addWidget(outcome_);
         navigation->addWidget(experiment_);
+        experiment_->setObjectName("m8OpenRecording");
         experiment_->setToolTip(QStringLiteral("仅在关联的本机实验包已写完后可打开"));
         connect(experiment_,&QPushButton::clicked,this,[this]{
             auto* dialog=dynamic_cast<QDialog*>(window());
             auto* app=dialog?dynamic_cast<Window*>(dialog->parentWidget()):nullptr;
-            const auto base=m8::directory();
-            const QFileInfo file(QDir(base),archiveName_);
-            if (!app || base.isEmpty() || !file.isFile() || file.isSymLink()
-                || file.canonicalPath()!=base) {
+            QString archivePath;
+            // Resolve only a generated basename. Never take an absolute path or a URL
+            // from a log. Support a portable folder with a logs/ subdirectory.
+            for (const auto& base : {localFolder_,m8::directory()}) {
+                if (!base.startsWith("D:/",Qt::CaseInsensitive)) continue;
+                for (const auto& candidate : {base,QDir::cleanPath(base+"/..")}) {
+                    if (candidate!=base && QFileInfo(base).fileName()!="logs") continue;
+                    QFileInfo file(QDir(candidate),archiveName_);
+                    if (file.isFile() && !file.isSymLink() && file.canonicalPath()==candidate) {
+                        archivePath=file.absoluteFilePath();
+                        break;
+                    }
+                }
+                if (!archivePath.isEmpty()) break;
+            }
+            if (!app || archivePath.isEmpty()) {
                 status_->setText(QStringLiteral("未找到对应的本机实验包。请等写入完成，或在实验复现页手动导入。"));
                 return;
             }
             dialog->hide();
             app->selectPage(4);
-            m8::open(*app,file.absoluteFilePath());
+            m8::open(*app,archivePath,archiveRun_);
         });
         auto* middle = new QHBoxLayout;
         picture_->setObjectName(QStringLiteral("replayPicture"));
@@ -230,6 +243,7 @@ public:
             return false;
         }
         // Retain a bounded tail of the journal. Ignore a partial line if a writer is still flushing.
+        localFolder_=QFileInfo(input).canonicalPath();
         constexpr qint64 limit = 48 * 1024 * 1024, lineLimit = 5 * 1024 * 1024;
         const auto end = input.size();
         bool truncated = end > limit;
@@ -263,7 +277,8 @@ public:
         {
             const QSignalBlocker blocker(events_);
             for (const auto& row : rows_) {
-                const int rank = (!row.value("receiver_frames").toArray().isEmpty() ? 4 : 0)
+                const int rank = (row.value("details").toObject().contains("experiment")?8:0)
+                    + (!row.value("receiver_frames").toArray().isEmpty() ? 4 : 0)
                     + (row.value("stage") == "link.reject" ? 3 : row.value("level") == "error" ? 2 : 0);
                 if (rank > highest) { selected = events_->count(); highest = rank; }
                 events_->addItem(headline(row));
@@ -320,8 +335,10 @@ private:
         const auto details = row.value("details").toObject();
         const auto run = details.value("run_id").toString();
         archiveName_ = details.value("experiment").toString();
+        archiveRun_ = run;
         static const QRegularExpression validName(QStringLiteral("^[0-9]{8}-[0-9]{6}-[0-9]{3}-[a-f0-9]{32}\\.pskexp$"));
-        experiment_->setVisible(validName.match(archiveName_).hasMatch());
+        if (!validName.match(archiveName_).hasMatch()) archiveName_.clear();
+        experiment_->setVisible(!archiveName_.isEmpty());
         outcomeIndex_ = -1;
         for (int j = i + 1; !run.isEmpty() && j < static_cast<int>(rows_.size()); ++j) {
             if (rows_[j].value("stage") == "stream" && rows_[j].value("details").toObject().value("run_id") == run) {
@@ -437,7 +454,7 @@ private:
     QPushButton* outcome_ = new QPushButton(QStringLiteral("片段结果"));
     int outcomeIndex_ = -1;
     QPushButton* experiment_ = new QPushButton(QStringLiteral("打开 M8"));
-    QString archiveName_;
+    QString archiveName_,archiveRun_,localFolder_;
     QLabel* status_ = new QLabel;
     Picture* picture_ = new Picture;
     QLabel* metrics_ = new QLabel;

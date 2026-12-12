@@ -38,6 +38,7 @@ constexpr qint64 maxDisk = 8192LL * MiB;
 constexpr qint64 reserveDisk = 1024LL * MiB;
 constexpr qint64 mediaWindow = 10000000;
 constexpr qint64 iqWindow = 100000;
+qint64 liveLimit(Mode mode) { return (mode == Mode::synchronized ? 1024LL : 256LL) * MiB; }
 QByteArray json(const QJsonObject& obj) { return QJsonDocument(obj).toJson(QJsonDocument::Compact); }
 qint64 number(quint64 v) { return static_cast<qint64>(v); }
 
@@ -67,6 +68,7 @@ class Reference {
     int index = 0;
 public:
     bool failed = false;
+    QString cuvid;
     std::deque<std::pair<qint64,qint64>> timestamps;
     std::function<void(Item)> emitImage;
     void drain()
@@ -111,10 +113,25 @@ public:
             started = true;
             const auto ffmpeg = QStandardPaths::findExecutable("ffmpeg");
             if (ffmpeg.isEmpty()) { failed = true; return; }
-            decoder.start(ffmpeg, {"-v","error","-nostdin","-protocol_whitelist","pipe","-threads","2",
-                "-f","matroska","-i","pipe:0","-map","0:v:0","-an","-filter_threads","1",
-                "-vf","scale=480:270:force_original_aspect_ratio=decrease:force_divisible_by=2",
-                "-fps_mode","passthrough","-c:v","mjpeg","-q:v","5","-threads","2","-f","image2pipe","pipe:1"});
+            QStringList args{"-v","error","-nostdin","-protocol_whitelist","pipe","-threads","2"};
+            // Resize during NVDEC mapping. Cold scale_cuda kernel compilation
+            // can take longer than the entire reference FIFO at 120 fps.
+            if (!cuvid.isEmpty())
+                args << "-hwaccel" << "cuda" << "-hwaccel_output_format" << "cuda"
+                     << "-c:v" << cuvid << "-resize" << "480x270";
+            // This is the encoder's own Matroska stream. Waiting for a full
+            // five-second probe at 120 fps consumes the entire 600-PTS FIFO.
+            args << "-probesize" << "262144" << "-analyzeduration" << "500000" << "-fpsprobesize" << "0"
+                 << "-f" << "matroska" << "-i" << "pipe:0" << "-map" << "0:v:0" << "-an" << "-filter_threads" << "1"
+                 << "-vf" << (!cuvid.isEmpty()
+                    ? "hwdownload,format=nv12"
+                    : "scale=480:270:force_original_aspect_ratio=decrease:force_divisible_by=2")
+                 // Preserve the Matroska millisecond clock. Using the guessed
+                 // rate collapses distinct USB frame times into the same PTS.
+                 << "-fps_mode" << "passthrough" << "-enc_time_base:v" << "1/1000"
+                 << "-c:v" << "mjpeg" << "-q:v" << "5" << "-threads" << "2"
+                 << "-f" << "image2pipe" << "pipe:1";
+            decoder.start(ffmpeg,args);
             if (!decoder.waitForStarted(4000)) { failed = true; return; }
         }
         if (decoder.bytesToWrite() > 8*MiB || decoder.write(bytes) != bytes.size()) { failed = true; return; }
@@ -228,6 +245,10 @@ struct Recorder::State {
     std::mutex mutex;
     std::condition_variable wake;
     std::deque<Item> queue;
+    // Raw samples are much larger than the timeline. Their short history must
+    // not evict packets or PCM while the reference decoder is opening.
+    std::array<std::deque<Item>,2> recent;
+    std::array<qsizetype,2> recentBytes{};
     qsizetype backlog = 0;
     std::atomic<int> lost{0};
     std::atomic<bool> limited{false};
@@ -235,6 +256,7 @@ struct Recorder::State {
     bool closing = false, video = false;
     std::thread writer;
     qint64 txOffset = 0, rxOffset = 0, sampleOffset = 0, lastStats = -100000;
+    qint64 cameraIndex = 0;
     double air = 0;
     quint64 revision = std::numeric_limits<quint64>::max();
 
@@ -242,7 +264,8 @@ struct Recorder::State {
     bool wanted(qint64 span) const
     {
         const auto t = trigger.load();
-        return !limited && (settings.mode == Mode::full || t < 0 || now() <= t+span);
+        return !limited && (settings.mode == Mode::full ||
+            (settings.mode == Mode::synchronized && span == mediaWindow) || t < 0 || now() <= t+span);
     }
     void push(Item item)
     {
@@ -250,6 +273,22 @@ struct Recorder::State {
         if (!item.meta.contains("us")) item.meta.insert("us",now());
         const std::lock_guard guard(mutex);
         if (closing) return;
+        if (settings.mode==Mode::synchronized && (item.meta.value("k")=="iq" || item.meta.value("k")=="camera")) {
+            const int i=item.meta.value("k")=="iq"?0:1;
+            auto& ring=recent[i];
+            auto& size=recentBytes[i];
+            const auto t=trigger.load();
+            const auto cutoff=(t<0?item.time():t)-iqWindow;
+            if (item.bytes.size()>maxBody) {++lost;return;}
+            size+=item.cost();
+            ring.push_back(std::move(item));
+            while (!ring.empty() && (ring.front().time()<cutoff || size>160*MiB)) {
+                if (ring.front().time()>=cutoff) ++lost;
+                size-=ring.front().cost();
+                ring.pop_front();
+            }
+            return;
+        }
         if (backlog + item.cost() > 160 * MiB || item.bytes.size() > maxBody) {
             ++lost;
             return;
@@ -309,7 +348,8 @@ void Recorder::State::run()
     // against whichever happened to finish last would shorten other tracks.
     std::array<std::deque<Item>,6> rings;
     std::array<qsizetype,6> sizes{};
-    constexpr std::array<qint64,6> spans{iqWindow,mediaWindow,mediaWindow,mediaWindow,
+    const bool continuous = settings.mode == Mode::synchronized;
+    const std::array<qint64,6> spans{iqWindow,continuous?iqWindow:mediaWindow,mediaWindow,mediaWindow,
                                          mediaWindow+2000000,mediaWindow+2000000};
     // 10 s of 720p30 NV12 takes 396 MiB. Leave at least half the archive for
     // payloads, post-trigger media, and IQ. Never preallocate the ring.
@@ -322,7 +362,7 @@ void Recorder::State::run()
         auto& ring=rings[group];
         auto& size=sizes[group];
         const auto span=spans[group];
-        if (settings.mode == Mode::full) { write(row); return; }
+        if (settings.mode == Mode::full || (continuous && group >= 2)) { write(row); return; }
         const auto t = trigger.load();
         if (t >= 0) {
             if (row.time() >= t-span && row.time() <= t+span) write(row);
@@ -346,6 +386,9 @@ void Recorder::State::run()
     };
     RawAvReader reader;
     Reference reference, original;
+    if (header.value("native").toBool() && header.value("height").toInt()>=1080 &&
+        (header.value("height").toInt()>=2160 || header.value("fps").toInt()>60))
+        reference.cuvid=header.value("codec").toInt()==int(VideoCodec::av1) ? "av1_cuvid" : "hevc_cuvid";
     reference.emitImage = [&](Item row) { retain(std::move(row),false); };
     original.emitImage = reference.emitImage;
     if (video && !source.isEmpty() && !header.value("repeat").toBool())
@@ -367,11 +410,11 @@ void Recorder::State::run()
         if (trigger >= 0 && !flushed) { flush(); flushed=true; }
         const auto k = row.meta.value("k").toString();
         if (k == "iq") retain(std::move(row),true);
-        else if (k == "rx" || k == "camera" || k == "pcm") {
+        else if (k == "rx" || k == "camera" || k == "pcm" || k == "original") {
             if (!row.image.isNull()) {
                 QBuffer jpeg(&row.bytes);
                 jpeg.open(QIODevice::WriteOnly);
-                if (!row.image.save(&jpeg, "JPEG", 80)) ++lost;
+                if (!row.image.save(&jpeg, "JPEG", continuous ? 72 : 80)) ++lost;
                 row.image = {};
             }
             retain(std::move(row),false);
@@ -402,6 +445,7 @@ void Recorder::State::run()
     if (temp) {
         QFile input(temp->filePath("source.mkv"));
         if (input.open(QIODevice::ReadOnly)) {
+            if (input.size() >= liveLimit(settings.mode)) ++lost;
             while (!input.atEnd() && !limited) {
                 auto chunk = input.read(MiB);
                 if (chunk.isEmpty()) { ++lost; break; }
@@ -486,6 +530,7 @@ Recorder::~Recorder() { finish({}); }
 QString Recorder::path() const { return s->filename; }
 qint64 Recorder::elapsedUs() const { return s->now(); }
 QString Recorder::liveCopy() const { return s->temp ? s->temp->filePath("source.mkv") : QString{}; }
+qint64 Recorder::liveCopyLimit() const { return liveLimit(s->settings.mode); }
 bool Recorder::pictures() const { return s->wanted(mediaWindow); }
 
 std::shared_ptr<psk::PacketIq> Recorder::taps() const
@@ -532,8 +577,9 @@ void Recorder::submission(qint64 index, qint64 pts, quint64 count, const QImage&
 {
     const auto us = s->now();
     QImage picture;
-    if (pictures() && !image.isNull()) picture = image.width() > 640 || image.height() > 360
-        ? image.scaled(640,360,Qt::KeepAspectRatio,Qt::FastTransformation) : image;
+    const QSize box = s->settings.mode == Mode::synchronized ? QSize(384,216) : QSize(640,360);
+    if (pictures() && !image.isNull()) picture = image.width() > box.width() || image.height() > box.height()
+        ? image.scaled(box,Qt::KeepAspectRatio,Qt::FastTransformation) : image;
     s->push({{{"k","rx"},{"us",us},{"id",index},{"pts",pts},{"presented",number(count)}},{},picture});
 }
 
@@ -544,8 +590,37 @@ void Recorder::pcm(qint64 pts, QByteArrayView samples, bool input)
 
 void Recorder::camera(qint64 pts, QByteArrayView pixels, QSize size, bool nv12)
 {
-    if (pictures()) s->push({{{"k","camera"},{"pts",pts},{"w",size.width()},{"h",size.height()},{"nv12",nv12}},
-                             QByteArray(pixels.data(),pixels.size()),{}});
+    if (!pictures()) return;
+    if (s->settings.mode == Mode::synchronized) {
+        // Pin the source timestamp before any asynchronous codec or preview work.
+        const auto* data = reinterpret_cast<const uchar*>(pixels.data());
+        const auto box = size.scaled(320,180,Qt::KeepAspectRatio);
+        QImage preview;
+        if (nv12) {
+            // Render only the preview pixels. Keep both full-size planes unchanged.
+            preview = QImage(box,QImage::Format_RGB32);
+            const auto* chroma=data+size.width()*size.height();
+            for (int y=0;y<box.height();++y) {
+                auto* row=reinterpret_cast<QRgb*>(preview.scanLine(y));
+                const int sy=y*size.height()/box.height();
+                for (int x=0;x<box.width();++x) {
+                    const int sx=x*size.width()/box.width();
+                    const int yy=298*(data[sy*size.width()+sx]-16);
+                    const auto* uv=chroma+(sy/2)*size.width()+(sx&~1);
+                    const int u=uv[0]-128,v=uv[1]-128;
+                    auto channel=[yy](int c){return std::clamp((yy+c+128)>>8,0,255);};
+                    row[x]=qRgb(channel(409*v),channel(-100*u-208*v),channel(516*u));
+                }
+            }
+        } else {
+            preview=QImage(data,size.width(),size.height(),size.width()*4,QImage::Format_ARGB32)
+                .scaled(box,Qt::IgnoreAspectRatio,Qt::FastTransformation).copy();
+        }
+        s->push({{{"k","original"},{"pts",pts},{"id",s->cameraIndex++},{"nv12",nv12}}, {},preview});
+        if (!s->wanted(iqWindow)) return;
+    }
+    s->push({{{"k","camera"},{"pts",pts},{"w",size.width()},{"h",size.height()},{"nv12",nv12}},
+             QByteArray(pixels.data(),pixels.size()),{}});
 }
 
 void Recorder::metrics(const StreamResult& r)
@@ -580,6 +655,13 @@ void Recorder::finish(const MediaResult& media, const StreamResult* result)
             s->summary.insert("max_gap_ms",result->presentationGapMaxMs);
             s->summary.insert("realtime_failures",result->realtimeFailures);
         }
+        for (auto& ring:s->recent) {
+            while (!ring.empty()) {
+                s->backlog+=ring.front().cost();
+                s->queue.push_back(std::move(ring.front()));
+                ring.pop_front();
+            }
+        }
         s->closing = true;
     }
     s->wake.notify_one();
@@ -587,8 +669,94 @@ void Recorder::finish(const MediaResult& media, const StreamResult* result)
     s->temp.reset();
 }
 
+// The live input is an independent remux. Decode it locally only after the
+// archive digest passes. No network protocol or media path comes from the log.
+static bool decodeLive(Archive& archive)
+{
+    QProcess decoder;
+    const auto exe=QStandardPaths::findExecutable("ffmpeg");
+    if (exe.isEmpty()) return false;
+    // A stream switch can deliver adjacent decoded frames with backwards
+    // source PTS. Carry the original input time separately from the strictly
+    // increasing JPEG transport index. Do not invent or discard source times.
+    decoder.start(exe,{"-v","error","-nostdin","-protocol_whitelist","pipe","-copyts",
+        "-threads","3","-f","matroska","-i","pipe:0","-map","0:v:0","-an","-filter_threads","1",
+        "-vf","scale=320:180:force_original_aspect_ratio=decrease:force_divisible_by=2,settb=1/1000,setpts=N",
+        "-stats_enc_pre:v","pipe:2","-stats_enc_pre_fmt:v","src {n} {tbi} {ptsi}",
+        "-fps_mode","passthrough","-enc_time_base:v","1/1000","-c:v","mjpeg","-q:v","6",
+        "-threads","2","-f","matroska","pipe:1"});
+    if (!decoder.waitForStarted(4000)) return false;
+    QElapsedTimer timeout;
+    timeout.start();
+    RawAvReader frames;
+    qint64 bytes=0;
+    qint64 lastPts=-1;
+    QByteArray stamps;
+    auto drain=[&] {
+        stamps+=decoder.readAllStandardError();
+        return stamps.size()<=4*MiB && timeout.elapsed()<90000 && frames.read(decoder.readAllStandardOutput(),
+            [&](AvTrack track,qint64 pts,QByteArrayView image) {
+                lastPts=pts;
+                bytes+=image.size();
+                if (track!=AvTrack::video || bytes>256LL*MiB || image.size()>MiB ||
+                    pts!=archive.liveImages.size() || pts>=120000) return false;
+                archive.liveImages.emplaceBack(image.data(),image.size());
+                return true;
+            });
+    };
+    bool ok=true;
+    for (const auto& row:archive.source) {
+        const auto data=archive.load(row);
+        if (data.fields.value("k")!="live" || data.bytes.size()!=row.bytes ||
+            decoder.write(data.bytes)!=data.bytes.size()) {ok=false;break;}
+        while (decoder.bytesToWrite()>0) {
+            decoder.waitForBytesWritten(50);
+            if (decoder.state()==QProcess::NotRunning || !drain()) {ok=false;break;}
+        }
+        if (!ok) break;
+    }
+    decoder.closeWriteChannel();
+    while (ok && decoder.state()!=QProcess::NotRunning) {
+        decoder.waitForFinished(50);
+        ok=drain();
+    }
+    if (!ok) {decoder.kill();decoder.waitForFinished(1000);}
+    bool complete=ok && drain() && decoder.exitStatus()==QProcess::NormalExit && decoder.exitCode()==0 &&
+        frames.complete() && !archive.liveImages.isEmpty();
+    bool damaged=false;
+    if (complete) {
+        for (const auto& line:stamps.split('\n')) {
+            if (line.trimmed().isEmpty()) continue;
+            // FFmpeg also reports corrupt input on stderr. Retain good frames
+            // only when every JPEG still has its own unambiguous source stamp.
+            if (!line.startsWith("src ")) {damaged=true;continue;}
+            const auto fields=line.trimmed().split(' ');
+            bool valid=false;
+            const int id=int(archive.original.size());
+            const auto pts=fields.value(3).toLongLong(&valid);
+            if (!valid || pts<0 || pts>864000000 || fields.size()!=4 || fields[0]!="src" ||
+                fields[1]!=QByteArray::number(id) || fields[2]!="1/1000" || id>=archive.liveImages.size()) {
+                complete=false;
+                break;
+            }
+            archive.original.append(Row{pts*1000,0,-1,int(archive.liveImages[id].size()),id,pts});
+        }
+        complete &= archive.original.size()==archive.liveImages.size();
+        std::stable_sort(archive.original.begin(),archive.original.end(),
+                         [](const Row& l,const Row& r){return l.pts<r.pts;});
+    }
+    if (damaged) archive.summary.insert("live_source_damaged",true);
+    if (!complete || damaged) diagnostics::failure("experiment.live",complete
+        ? QStringLiteral("直播源存在解码错误，已保留能核对时间戳的画面。") : QStringLiteral("直播原始画面提取失败。"),
+        {{"frames",int(archive.liveImages.size())},{"last_pts",lastPts},{"decoded_bytes",bytes},
+         {"pending",frames.buffered()},{"elapsed_ms",timeout.elapsed()},{"timestamps",int(archive.original.size())},
+         {"exit",decoder.exitCode()}});
+    return complete;
+}
+
 Record Archive::load(const Row& row, bool body) const
 {
+    if (row.header==-1) return { {}, body?liveImages.value(row.id):QByteArray{} };
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || !file.seek(row.offset)) return {};
     const auto fields = QJsonDocument::fromJson(file.read(row.header)).object();
@@ -628,6 +796,12 @@ std::shared_ptr<Archive> Archive::read(const QString& path)
             const auto byTime = [](const Row& l,const Row& b){return l.us<b.us;};
             for (auto* v : {&a->frames,&a->sender,&a->original,&a->events,&a->stats,&a->audio})
                 std::stable_sort(v->begin(),v->end(),byTime);
+            if (a->header.value("source")=="live" && !a->source.isEmpty() && a->original.isEmpty()
+                && !decodeLive(*a)) {
+                a->original.clear();
+                a->liveImages.clear();
+                a->summary.insert("live_decode_failed",true);
+            }
             a->error.clear();
             return a;
         }
@@ -668,6 +842,17 @@ std::shared_ptr<Archive> Archive::read(const QString& path)
         ++records;
     }
     return a;
+}
+
+int Archive::referenceAt(qint64 pts) const
+{
+    if (original.isEmpty()) return -1;
+    auto it=std::lower_bound(original.cbegin(),original.cend(),pts,[](const Row& r,qint64 t){return r.pts<t;});
+    if (liveImages.isEmpty()) return it==original.cend() || it->pts!=pts ? -1 : int(it-original.cbegin());
+    // A 30 Hz live source can produce a 120 Hz encoded track. Retain the
+    // original frame's own timestamp; never label duplicates as new captures.
+    if (it!=original.cbegin() && (it==original.cend() || pts-(it-1)->pts<=it->pts-pts)) --it;
+    return std::abs(it->pts-pts)<=80 ? int(it-original.cbegin()) : -1;
 }
 
 int Archive::packetForFrame(qint64 pts) const

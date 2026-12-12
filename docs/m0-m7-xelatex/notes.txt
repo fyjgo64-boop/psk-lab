@@ -212,7 +212,7 @@ hasVideo,usesDeviceClock,LiveStreamControls => 判断包是否携带实际画面
 >struct StreamResult => 源采集、编解码、空口、呈现、资源和音轨时序分层计数。由各层的首个差异识别问题位置。
 
 [src/stream.cpp]
-paceMuxedFile => 双轨本机录像由封装块中的视频时间戳控制发送节奏。管道限流约束预读量，避免按文件读速和播放时钟重复等待。
+paceMuxedFile => 双轨本机录像和 HTTP 直播由封装块中的视频时间戳控制发送节奏。管道限流约束预读量，避免按文件读速和播放时钟重复等待。
 >constexpr int rawStartupMs => 按目标帧率留出冷启动的短期余量，并由 64 MiB 字节门限限制大画幅积压。纯视频 30 fps 时上限为 17 帧。
 >if (request.capture && !encoderInput.prepare()) => 对原始 BGRA 和双轨采集统一使用同步读端，应用端仍异步写。待写字节为零后再通知 FFmpeg 读到文件尾。
 >if (request.capture && result.encoderOk && !captureClosed) => 编码器可能正常退出但只消耗了一个前缀。用采集侧的关闭状态识别这种提前结束，避免将前缀哈希一致解释为全程成功。
@@ -260,7 +260,7 @@ bigEndian,elementSize,element,number => 用 Matroska／EBML 约定编码元素 I
 readVint => 识别长度前缀及截断的 EBML 项，增量读取时等到完整字段。
 readBlock,readBlockGroup,readChildren => 逐级解析轨道、块时间与内部块数据，按层限定边界。
 readTracks => 从轨道元素取出视频编码标识及配置，供接收侧初始化解码。
-rawAvHeader,rawAvBlock => 为原始视频与 PCM 构造共同容器头和时间块，保存真实 PTS。
+rawAvHeader,rawAvBlock => 按像素布局声明 NV12 或 BGRA，原始视频与 PCM 使用同一毫秒时基。
 RawAvReader::read => 从接收字节片段中拼成完整 Matroska 元素，交付完整块，等待当前未齐的尾部数据。
 
 [src/audio_capture.hpp]
@@ -637,6 +637,9 @@ Invoke-ReplayCheck => 写端和读端独立运行。两个进程采用各自的�
 L1 => 一段收发绑定一个记录器。时间索引只保留位置和长度，打开大实验包时按需读取画面、音频和样点。
 
 [src/experiment.cpp]
+liveLimit => 长时同步最多保存 1 GiB 直播转封装。把同一上限交给 FFmpeg 并在归档时核对实际字节数。
+decodeLive,Archive::referenceAt => 离线解码随包保存的源流，按最接近的实际时间寻找直播参考。摄像头必须精确匹配，直播允许的时间差上限为 80 ms。
+>auto& ring=recent[i] => 1080p120 的 NV12 每秒超过 350 MiB。原始像素与 I/Q 独立保留短窗口，避免拥塞时覆盖需要全程保存的包和音频。
 json,number,fileHash => 以紧凑 JSON 保存字段。对原文件按字节求摘要，日后可判断是否找到同一份素材。
 cost,time => 队列预算同时计算图像和字节负载。时间窗口使用单调时钟，避免系统校时造成跳变。
 drain,openSource,sourceFrame,send,finish => 在记录线程中独立提取原片与编码后参考。按目标帧率对齐原片，调制前码流沿用媒体块的 PTS。两路都保留解码失败标记。
@@ -648,13 +651,14 @@ Recorder::State::run => 后台线程将发送字节交给封装解析器，把�
 >const int cameraMiB => 原始像素比预览图大。按实验容量限制原始相机缓存，优先保留能够对齐的两侧画面。
 >digest.addData(json(summary)) => 摘要覆盖每条记录和结束统计。校验可以发现损坏，无法证明文件作者身份。
 Recorder::start,Recorder::Recorder => 记录系统、软件版本、输入类型和初始参数。已结束的分段与新分段通过运行编号区分。
-Recorder::~Recorder,Recorder::path,Recorder::elapsedUs,Recorder::liveCopy,Recorder::pictures,Recorder::taps => 在源交付、发射与显示线程查询同一记录器。超出所选范围就停止额外的波形或图像复制。
+Recorder::~Recorder,Recorder::path,Recorder::elapsedUs,Recorder::liveCopy,Recorder::liveCopyLimit,Recorder::pictures,Recorder::taps => 在源交付、发射与显示线程查询同一记录器。超出所选范围就停止额外的波形或图像复制。
 Recorder::packet => 分开累积发送和接收字节偏移。无效帧占用空口时间，但接收字节数不增加。时长用本包实际采样率换算。
 Recorder::submission,Recorder::pcm,Recorder::camera => 把编码前的采集数据与解码后音频、应用已提交图像分别标记，保留媒体时间和记录时刻。
 Recorder::metrics,Recorder::action,Recorder::finish => 统计按时间抽样，参数变化和停止操作独立登记。收尾等待后台线程写完再关闭。
 Archive::load,Archive::read,Archive::packetForFrame => 导入时核对长度、偏移、摘要和参数，再按位置取数据。用视频块 PTS 查到完成这个块的通信分组。
 
 [src/experiment_page.cpp]
+Page::verifySync,checkSync => 从 JSONL 的打开按钮进入，按帧检查参考与分组，调用真实音频设备静音运行，核对四段播放中的采样进度及偏差。
 label,button,combo,stamp,atTime => 统一控件和时间单位。按时间寻找已经发生的最后一个事件，不能提前显示未来的帧。
 picture,cameraPicture => 对缩略图和摄像头字节分别核对长度与尺寸。NV12 的亮度平面可单独检查曝光和结构。
 Surface,paintEvent => 保持图像宽高比，明确标出没有画面的区间。时间轴另外标记参数生效和首次拒收等事件。
@@ -663,7 +667,7 @@ compareAll => 遍历实验中保存的分组，累计复算前后通过数和纠
 ready,importComplete,current,trial,archive,bothImages,hideEvent => 检查导入状态和当前判决，离开页面时暂停，避免音轨继续前进。
 Page::Page => 把拖动、逐包定位、原参数重算和导出操作连到同一份只读实验记录。
 Page::importFile,Page::finishImport => 在后台建立索引，优先定位首次拒收。缺少记录时显示提醒，不能把未记录误读为零。
-Page::pause,Page::resetAudio,Page::pumpAudio => 只在一倍速下播放接收 PCM，跳转时清掉原有队列并按新的媒体时间重新定位。
+Page::pause,Page::resetAudio,Page::pumpAudio => 一倍速回放以已处理的采样数推动画面。跳转时清空设备缓存，定位 PCM 块并跳过块内较早的采样。
 Page::step,Page::setPacket,Page::frame,Page::showTime => 逐帧用提交时刻，逐包用判决时刻。锁定同一 PTS 时查找匹配参考，按收发时刻比较时可以观察积压。
 Page::setControls,Page::alternative,Page::renderPacket => 载入实际生效的参数，在副本上调整信道。保留历史画面，给出新旧判决与纠错前错误数。
 Page::refreshPlots,Page::batch => 复用原实时仪器观察复算的样本。整段重算放在后台，支持停止。
@@ -675,3 +679,9 @@ checkWorkspace => 在独立读进程检查导入、拖动、信号图、改参�
 Invoke-ExperimentProcess => 每次启动独立进程，设置本机记录目录与超时，核对退出码并检查标准错误流没有输出实验负载。
 Read-Experiment => 独立解析每条记录的长度、字节偏移和空口区间，逐包拼回两侧负载，核对记录数和原文件。
 >foreach ($case in $cases) => 对普通文件和主动构造的拒收分别检查。提供视频时改测两个预览模式，观察接收画面与参考轨的关系。
+
+[scripts/verify-m8-sync.py]
+probe => 逐轨统计第一个时间戳和最后一包的结束时间。文件存在或进程已运行五分钟，都不能单独证明音视频录满五分钟。
+check_live_clock => 一个未来参考图可以在截止前解码、截止后显示。用 DTS 核对解码边界，并用每一帧的 PTS 独立复算原图配对偏差。
+read => 按记录顺序核对分组序号、块边界与时间戳。直接累积两端负载的摘要和 PCM 采样字节数，避免把大文件全部装入内存。
+inspect => 比较发送、解调和实际接收文件，检查采集覆盖、预览丢帧、音频欠载和播放器实测结果。保留所有失败项供定位。

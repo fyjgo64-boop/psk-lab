@@ -13,7 +13,7 @@ struct StreamResult;
 
 namespace m8 {
 
-enum class Mode { light, standard, full };
+enum class Mode { light, standard, full, synchronized };
 struct Options {
     Mode mode = Mode::light;
     unsigned iqMask = 7;
@@ -24,8 +24,9 @@ QString latest();
 QWidget* recordingControls(QWidget* parent);
 Options options(QWidget* parent);
 QWidget* workspace(QWidget* parent);
-bool open(QWidget& window, const QString& path);
+bool open(QWidget& window, const QString& path, const QString& expectedRun = {});
 int checkWorkspace(QWidget& window, const QString& path, const QString& screenshot);
+int checkSync(QWidget& window, const QString& log, const QString& report);
 
 QJsonObject configJson(const psk::LinkConfig& link);
 QJsonObject verdict(const psk::Delivery& frame, bool last);
@@ -49,6 +50,7 @@ public:
     void metrics(const StreamResult& stats);
     bool pictures() const;
     QString liveCopy() const;
+    qint64 liveCopyLimit() const;
     QString path() const;
     void finish(const MediaResult& media, const StreamResult* result = nullptr);
 private:
@@ -56,7 +58,7 @@ private:
     std::unique_ptr<State> s;
 };
 
-// The index retains offsets only. Pixels, payloads and IQ stay on disk until selected.
+// Payloads and IQ stay on disk. The only cached media are bounded live-source thumbnails.
 struct Row {
     qint64 us = 0, offset = 0;
     int header = 0, bytes = 0, id = 0;
@@ -73,9 +75,11 @@ struct Archive {
     QVector<Row> packets, frames, sender, original, blocks, audio, decodedAudio, events, stats, source;
     QHash<int, Row> iq;
     QHash<qint64, int> videoBlocks;
+    QVector<QByteArray> liveImages;
     static std::shared_ptr<Archive> read(const QString& path);
     Record load(const Row& row, bool body = true) const;
     int packetForFrame(qint64 pts) const;
+    int referenceAt(qint64 pts) const;
 };
 
 } // namespace m8

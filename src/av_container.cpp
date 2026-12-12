@@ -128,19 +128,21 @@ bool readTracks(QByteArrayView tracks, const RawAvReader::VideoConfiguration& co
 
 } // namespace
 
-QByteArray rawAvHeader(QSize size, int fps, int sampleRate, int channels)
+QByteArray rawAvHeader(QSize size, int fps, int sampleRate, int channels, bool nv12)
 {
     const auto ebml = number(0x4286, 1) + number(0x42F7, 1) + number(0x42F2, 4) + number(0x42F3, 8)
         + element(0x4282, "matroska") + number(0x4287, 4) + number(0x4285, 2);
     const auto info = number(0x2AD7B1, 1000000) + element(0x4D80, "PSK Lab") + element(0x5741, "PSK Lab");
-    // BITMAPINFOHEADER with negative height describes top-down, 32-bit BGRA.
+    // RGB uses a negative height for top-down rows. NV12 in VFW has a
+    // positive height and two packed planes (Y, followed by interleaved UV).
     QByteArray bitmap(40, '\0');
     qToLittleEndian<quint32>(40, bitmap.data());
     qToLittleEndian<qint32>(size.width(), bitmap.data() + 4);
-    qToLittleEndian<qint32>(-size.height(), bitmap.data() + 8);
+    qToLittleEndian<qint32>(nv12 ? size.height() : -size.height(), bitmap.data() + 8);
     qToLittleEndian<quint16>(1, bitmap.data() + 12);
-    qToLittleEndian<quint16>(32, bitmap.data() + 14);
-    qToLittleEndian<quint32>(size.width() * size.height() * 4, bitmap.data() + 20);
+    qToLittleEndian<quint16>(nv12 ? 12 : 32, bitmap.data() + 14);
+    if (nv12) std::memcpy(bitmap.data()+16, "NV12", 4);
+    qToLittleEndian<quint32>(size.width() * size.height() * (nv12 ? 3 : 8) / 2, bitmap.data() + 20);
     const auto video = number(0xD7, 1) + number(0x73C5, 1) + number(0x83, 1) + number(0x9C, 0)
         + element(0x86, "V_MS/VFW/FOURCC") + element(0x63A2, bitmap)
         + number(0x23E383, 1000000000 / fps)

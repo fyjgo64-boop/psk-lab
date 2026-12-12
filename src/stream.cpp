@@ -503,13 +503,13 @@ void addVideoTimestampLog(QStringList& arguments)
               << QStringLiteral("-stats_mux_pre_fmt:v") << QStringLiteral("psk-video-ts {tb} {pts} {dts}");
 }
 
-// File A/V shares one Matroska clock. Pacing each FFmpeg input track before
+// File and HTTP A/V share one Matroska clock. Pacing each FFmpeg input track before
 // encoding can accumulate scheduling delays. A bounded pipe lets us instead
 // regulate the one outgoing byte stream by its actual video timestamps.
 bool paceMuxedFile(const StreamRequest& request)
 {
 #ifdef Q_OS_WIN
-    return !request.capture && !request.liveInput && request.audio;
+    return !request.capture && (!request.liveInput || request.usesHttpLiveInput()) && request.audio;
 #else
     Q_UNUSED(request);
     return false;
@@ -605,6 +605,12 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
         arguments << QStringLiteral("-an");
     }
     if (httpInput && request.audio) {
+        // HTTP-FLV AAC timestamps are in milliseconds. Opus pre-skip adds a
+        // half-millisecond rounding offset. Keep the audio start time, absorb
+        // sub-2 ms jitter and slew longer drift before forming 20 ms packets.
+        // The independent source remux retains the input timestamps unchanged.
+        arguments << QStringLiteral("-af")
+                  << QStringLiteral("aresample=48000:async=100:min_comp=0.002:min_hard_comp=0.1");
         // Keep the same offset on both tracks when audio preroll starts before video.
         arguments << QStringLiteral("-avoid_negative_ts") << QStringLiteral("make_non_negative");
     }
@@ -627,7 +633,7 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
         if (request.audio) arguments << "-map" << "0:a:0?";
         if (!request.controls && media.videoSeconds > 0)
             arguments << "-t" << QString::number(media.videoSeconds);
-        arguments << "-map_metadata" << "-1" << "-c" << "copy" << "-fs" << "268435456"
+        arguments << "-map_metadata" << "-1" << "-c" << "copy" << "-fs" << QString::number(media.experiment->liveCopyLimit())
                   << "-f" << "matroska" << media.experiment->liveCopy();
     }
     return arguments;
@@ -724,7 +730,10 @@ namespace {
 
 constexpr qint64 deviceWarmupUs = 120000;
 constexpr qint64 deviceStartupLimitUs = 2500000;
-constexpr qint64 deviceDrainUs = 180000;
+// A capture callback can arrive after the last video period (including on
+// cold USB startup). Keep the original sample target and wait up to the FIFO
+// duration for real input. No silence is manufactured on timeout.
+constexpr qint64 deviceDrainUs = CaptureFrames::audioBufferMs * 1000LL;
 constexpr qint64 videoRateWindowUs = 1000000;
 constexpr int sustainedRateWindows = 2;
 constexpr double realtimeFpsUpperRatio = 1.05;
@@ -755,7 +764,7 @@ CaptureFrames::CaptureFrames(int targetFps, bool synchronizeDevices, qint64 dura
     : targetFps_(targetFps), synchronizeDevices_(synchronizeDevices), durationUs_(durationUs)
 {
     // A cold encoder can take longer than eight 30 fps frames to read its first input.
-    // Reserve half a second for raw input. submit() still enforces the 64 MiB ceiling.
+    // The raw input queue is also bounded by the pixel format's byte limit.
     constexpr int rawStartupMs = 500;
     const int reserveMs = synchronizeDevices_ ? audioBufferMs : rawStartupMs;
     stats_.videoQueueLimit = std::max(8, targetFps_ * reserveMs / 1000 + 2);
@@ -918,10 +927,14 @@ void CaptureFrames::enqueueVideo(TimedCaptureFrame frame, QSize size, qint64 dev
         }
         lastSlot_ = slot;
     }
-    constexpr qsizetype byteBudget = 64 * 1024 * 1024;
+    // 1080p120 NV12 is about 356 MiB/s. A 64-frame queue overran in the
+    // long USB run. Allow about a second at 60/120 fps, allocated
+    // on demand. Keep the normal BGRA queue and the time bound unchanged.
+    const int nv12MiB = targetFps_ > 60 ? 384 : 192;
+    const qsizetype byteBudget = (synchronizeDevices_ && !frame.nv12.isEmpty() ? nv12MiB : 64) * 1024 * 1024;
     const auto bytes = frame.captureBytes();
     if (bytes > byteBudget) {
-        stats_.error = QStringLiteral("单个摄像头帧超过 64 MiB 采集队列上限。");
+        stats_.error = QStringLiteral("单个摄像头帧超过采集队列字节上限。");
         return;
     }
     while (!frames_.empty() && (static_cast<qint64>(frames_.size()) >= stats_.videoQueueLimit || queuedBytes_ + bytes > byteBudget)) {
@@ -1307,7 +1320,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     if (request.capture) encoderInput.closeParentReader();
     if (avCapture) {
         const auto header = rawAvHeader(QSize(width, media.videoHeight), media.videoFps,
-                                        request.captureAudioRate, request.captureAudioChannels);
+                                        request.captureAudioRate, request.captureAudioChannels, request.cameraNv12);
         if (!encoderInput.write(header.constData(), header.size())) {
             report.message = QStringLiteral("向编码器写入采集流头失败。");
             terminate(encoder);
@@ -1326,7 +1339,9 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     QByteArray rawPreview;
     RawAvReader avReader, nativeReader;
     RawAvReader muxReader;
-    qint64 clockBaseNs = -1, clockThroughNs = 0;
+    qint64 clockBaseNs = -1, clockThroughNs = 0, httpReadyNs = -1;
+    const bool httpClock = muxClock && request.usesHttpLiveInput();
+    bool muxStarted = false;
     const RawAvReader::Block nativeBlock = [&](AvTrack track, qint64 pts, QByteArrayView data) {
         return track != AvTrack::video || native->packet(pts, data);
     };
@@ -1610,7 +1625,14 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         auto readSize = result.encoderBackpressure
             ? std::min<qint64>(available, std::max<qsizetype>(0, fileReadLimit - compressed.size())) : available;
         if (muxClock) {
-            readSize = now < clockThroughNs ? 0 : std::min<qint64>(readSize,4096);
+            // Absorb HTTP jitter upstream of the modem and the 120-surface
+            // decoder queue. The bounded encoder pipe applies backpressure
+            // while the socket fills. Include this wait in first-picture time.
+            if (httpClock && available > 0 && httpReadyNs < 0) {
+                result.firstCompressedMs = ms(now);
+                httpReadyNs = now + 1000000000LL;
+            }
+            readSize = now < std::max(clockThroughNs,httpReadyNs) ? 0 : std::min<qint64>(readSize,4096);
         }
         if (readSize > 0) {
             if (result.firstCompressedMs == 0) result.firstCompressedMs = ms(now);
@@ -1621,7 +1643,14 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             }
             if (muxClock && !muxReader.read(data,[&](AvTrack track,qint64 pts,QByteArrayView) {
                     if (track!=AvTrack::video) return true;
-                    if (clockBaseNs<0) clockBaseNs=now-pts*1000000;
+                    if (!muxStarted) {
+                        clockBaseNs=now-pts*1000000;
+                        muxStarted=true;
+                    }
+                    // A late HTTP segment must not be emitted as a multi-second
+                    // burst into the receiver after an actual network stall.
+                    if (httpClock && now-clockThroughNs>200000000 && clockThroughNs>0)
+                        clockBaseNs=std::max<qint64>(clockBaseNs,now-pts*1000000-100000000);
                     clockThroughNs=clockBaseNs+pts*1000000;
                     return true;
                 })) {
@@ -1915,6 +1944,14 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     checkRealtime(result.packetDelay95Ms <= 250, "packet_p95_ms");
     checkRealtime(result.firstFrameMs - result.firstCompressedMs <= 2000, "link_to_first_picture_ms");
     checkRealtime(captureKeptUp, "capture");
+    // A remote EOF can leave a perfectly valid prefix. Its payload digest
+    // does not establish that the source ran for the requested duration.
+    const double wantedSeconds = request.controls
+        ? (request.controls->endUs.load()-request.mediaStartUs)/1e6 : media.videoSeconds;
+    const double videoSeconds = report.decodedFrames / double(std::max(1,media.videoFps));
+    const bool liveShort = request.liveInput && !result.stopped && !result.durationReached &&
+        wantedSeconds>0 && videoSeconds+0.5<wantedSeconds;
+    checkRealtime(!liveShort, "live_duration");
     checkRealtime(!request.audio || result.videoNonmonotonicPts == 0, "video_timestamp_order");
     bool packetTimestampsOk = true;
     if (deviceClockCapture) {
@@ -1991,6 +2028,9 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             .arg(report.decodedFrames).arg(result.audio.decodedSamples)
         : QStringLiteral("连续流已从解调数据恢复，NVDEC 解码 %1 帧，CRC32 与 SHA-256 校验通过。")
             .arg(report.decodedFrames);
+    if (liveShort)
+        report.message += QStringLiteral(" 直播提前结束，恢复视频约 %1 秒，目标 %2 秒。")
+            .arg(videoSeconds,0,'f',2).arg(wantedSeconds,0,'f',2);
     return result;
 }
 

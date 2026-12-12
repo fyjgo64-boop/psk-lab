@@ -21,7 +21,7 @@ int playbackPrefillMs(const StreamRequest& request, bool deviceClockCapture)
 {
     if (deviceClockCapture) return 650;
     // Leave room for HTTP delivery gaps while bounding the high-rate texture queue.
-    if (request.usesHttpLiveInput()) return request.media.videoFps > 60 ? 350 : 1000;
+    if (request.usesHttpLiveInput()) return request.media.videoFps > 60 ? 600 : 1000;
     // UDP probing can release ~500 ms of audio before the paced video catches up.
     // Start past that initial burst. Keep room in the 120-frame queue for jitter.
     if (request.liveInput && QUrl(request.media.input).scheme() == QStringLiteral("udp"))
@@ -51,7 +51,10 @@ AvPlayback::AvPlayback(const StreamRequest& request)
     : headless_(request.headlessAudio), deviceClockCapture_(request.capture && request.capture->usesDeviceClock()),
       prefillMs_(playbackPrefillMs(request, deviceClockCapture_)),
       framePeriodMs_((1000 + std::max(1, request.media.videoFps) - 1) / std::max(1, request.media.videoFps)),
-      sinkBufferFrames_(deviceClockCapture_ ? 360 * framesPerMs : fileSinkBufferFrames)
+      // Keep enough of the recovered HTTP prefill in the sink itself. A busy
+      // render thread can miss more than one 160 ms refill interval.
+      sinkBufferFrames_(deviceClockCapture_ ? 500 * framesPerMs :
+                        request.usesHttpLiveInput() ? 650 * framesPerMs : fileSinkBufferFrames)
 {
     wall_.start();
     if (request.avTiming) {

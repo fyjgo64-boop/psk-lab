@@ -225,7 +225,7 @@ CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request
         request.cameraFormatMaxFps = negotiated.maxFrameRate();
         request.cameraPixelFormat = QVideoFrameFormat::pixelFormatToString(negotiated.pixelFormat());
         limitCameraEncoding(request.media, request.cameraFormatSize, request.cameraFormatMaxFps);
-        request.cameraNv12 = !request.audio && request.media.videoFps >= 60
+        request.cameraNv12 = request.media.videoFps >= 60
             && negotiated.pixelFormat() == QVideoFrameFormat::Format_NV12
             && request.cameraFormatSize == streamCanvasSize(request.media.videoHeight);
     }
@@ -290,7 +290,15 @@ CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request
     devicePump_.setTimerType(Qt::PreciseTimer);
     devicePump_.setInterval(8);
     QObject::connect(&devicePump_, &QTimer::timeout, &camera_, [this] {
-        if (capture_->sealed() || !capture_->stats().error.isEmpty()) stop();
+        if (!capture_->stats().error.isEmpty()) { stop(); return; }
+        if (!capture_->sealed()) return;
+        if (microphoneDevice_.isNull()) { stop(); return; }
+        // The microphone thread has sealed both inputs. No more samples enter
+        // the encoder. Closing the Windows camera can block the GUI for >300 ms,
+        // so let the player present its buffered tail first. Bound the grace
+        // period even when the decoder or the output device has stalled.
+        devicePump_.stop();
+        QTimer::singleShot(900,&camera_,[this]{ stop(); });
     });
 }
 
@@ -311,7 +319,7 @@ void CameraCapture::startDevices()
         microphoneThread_.setObjectName(QStringLiteral("PSK Lab microphone input"));
         microphoneThread_.start();
     }
-    // Stop the sensor as soon as the producer seals, even if the preview still has a backlog.
+    // Watch for the end of the capture window independently of the player.
     devicePump_.start();
     camera_.start();
 }
