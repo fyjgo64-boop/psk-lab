@@ -529,6 +529,7 @@ Recorder::Recorder(const MediaRequest& media, Options settings, const StreamRequ
         {"source_name",QFileInfo(s->source).fileName()},{"source_size",s->source.isEmpty()?0:QFileInfo(s->source).size()},
         {"source",!stream?"file":stream->liveInput?"live":stream->cameraInput?"camera":stream->capture?"fixture":"video"},
         {"height",media.videoHeight},{"fps",media.videoFps},{"codec",int(media.codec)},{"duration_s",media.videoSeconds}};
+    if (media.multiplex) s->header.insert("payload_format","m9-mux-1");
     if (stream) {
         s->header.insert("repeat",stream->repeatFile);
         s->header.insert("start_us",stream->mediaStartUs);

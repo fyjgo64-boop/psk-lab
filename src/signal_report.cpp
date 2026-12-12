@@ -17,7 +17,8 @@ struct Label {
 constexpr Label sources[]{{"basic-psk", "基础 PSK"}, {"professional-psk", "专业接收机"},
     {"text-file", "文本"}, {"image-file", "图片"}, {"audio-file", "音频"}, {"video-file", "视频文件"},
     {"binary-file", "其他文件"}, {"continuous-video", "连续纯视频"}, {"continuous-av", "连续音视频"},
-    {"live-url", "实时流 URL"}, {"camera", "摄像头"}, {"capture-fixture", "合成采集"}};
+    {"live-url", "实时流 URL"}, {"camera", "摄像头"}, {"capture-fixture", "合成采集"},
+    {"multiplex", "无线多业务"}};
 static_assert(sizeof sources / sizeof sources[0] == static_cast<std::size_t>(psk::SignalSource::count));
 
 constexpr Label modes[]{{"passband-psk", "通带 PSK"}, {"single-carrier", "单载波 PSK"},

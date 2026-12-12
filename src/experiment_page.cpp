@@ -1,4 +1,5 @@
 #include "experiment.hpp"
+#include "services.hpp"
 #include "diagnostics.hpp"
 #include "av_container.hpp"
 #ifdef PSKLAB_QT_MULTIMEDIA
@@ -557,6 +558,9 @@ void Page::finishImport()
         .arg(end.value("encoded").toInteger()).arg(end.value("decoded").toInteger())
         .arg(end.value("presented").toInteger()).arg(end.value("rejected").toInteger())
         .arg(end.value("max_gap_ms").toDouble(),0,'f',1));
+    if (h.value("payload_format")=="m9-mux-1")
+        counts_->setText(QStringLiteral("M9 无线多业务  ·  按分组复算  ·  拒收 %1  ·  分组时延含排队，累计空口不含空闲时间")
+            .arg(end.value("rejected").toInteger()));
     counts_->setToolTip(QString::fromUtf8(QJsonDocument(end).toJson()));
     const QSignalBlocker sliderBlock(slider_),numberBlock(number_);
     slider_->setRange(0,int((end.value("us").toInteger()+999)/1000));
@@ -827,6 +831,12 @@ void Page::renderPacket(bool keepScale)
     if (archive_->header.value("source")=="file" && n>=0 && n<=packet_.bytes.size()) {
         left_->note=QString::fromLatin1(packet_.bytes.left(std::min(48,n)).toHex(' '));
         right_->note=accepted ? QString::fromLatin1(packet_.bytes.mid(n,48).toHex(' ')) : QStringLiteral("校验未通过，负载未交付");
+        if (archive_->header.value("payload_format")=="m9-mux-1") {
+            left_->caption=QStringLiteral("无线多业务 · 发送");
+            right_->caption=QStringLiteral("无线多业务 · 接收");
+            left_->note=mux::describePayload(QByteArrayView(packet_.bytes).first(n));
+            if (accepted) right_->note=mux::describePayload(QByteArrayView(packet_.bytes).sliced(n));
+        }
         left_->update();right_->update();
     }
     const auto decision=accepted ? QStringLiteral("通过") : QStringLiteral("拒收 · ")+causes.value(result.value("failure").toInt());

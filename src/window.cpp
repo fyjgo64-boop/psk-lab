@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "services.hpp"
 #include "experiment.hpp"
 #include "diagnostics.hpp"
 #include "live_page.hpp"
@@ -203,6 +204,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     topLine->addWidget(choice(pages_, QStringLiteral("文件传输"), 2, "nav"));
     topLine->addWidget(choice(pages_, QStringLiteral("连续音视频"), 3, "nav"));
     topLine->addWidget(choice(pages_, QStringLiteral("实验复现"), 4, "nav"));
+    topLine->addWidget(choice(pages_, QStringLiteral("无线多业务"), 5, "nav"));
     topLine->addStretch();
     auto* instrumentButton = button(QStringLiteral("信号分析"), "signalPanelButton");
     instrumentButton->setCheckable(true);
@@ -210,6 +212,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     topLine->addWidget(instrumentButton);
     signalPanel_ = new SignalPanel(instrument_, outputRoot_, this, [this]() -> std::optional<psk::SignalSource> {
         if (livePage_ && workspaces_->currentWidget() == livePage_) return livePage_->signalSource();
+        if (page_ == 5) return psk::SignalSource::multiplex;
         return std::nullopt;
     });
     connect(instrumentButton, &QPushButton::toggled, this, &Window::setSignalPanelVisible);
@@ -224,7 +227,8 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
 
     auto* body = row(18);
     body->setContentsMargins(18, 16, 18, 10);
-    body->addWidget(buildParameters());
+    sidebar_ = buildParameters();
+    body->addWidget(sidebar_);
     workspaces_ = new QStackedWidget;
     workspaces_->addWidget(buildLab());
     workspaces_->addWidget(buildBer());
@@ -235,6 +239,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     }, instrument_);
     workspaces_->addWidget(livePage_);
     workspaces_->addWidget(m8::workspace(this));
+    workspaces_->addWidget(mux::workspace(outputRoot_,instrument_));
     body->addWidget(workspaces_, 1);
     outer->addLayout(body, 1);
 
@@ -862,6 +867,7 @@ bool Window::hasRun() const { return !observations_.run.sent.empty(); }
 void Window::selectPage(int page)
 {
     page_ = page;
+    sidebar_->setVisible(page != 5);
     if (auto* selected = pages_->button(page)) selected->setChecked(true);
     workspaces_->setCurrentIndex(page);
 }
@@ -875,7 +881,7 @@ void Window::setSignalPanelVisible(bool visible)
     signalPanel_->show();
     signalPanel_->raise();
     signalPanel_->activateWindow();
-    if (workspaces_->currentWidget() != livePage_ && hasRun())
+    if (page_ != 5 && workspaces_->currentWidget() != livePage_ && hasRun())
         instrument_->observeRun(observations_.run, runSequence_, lastRunCompleted_);
     signalPanel_->refresh();
 }

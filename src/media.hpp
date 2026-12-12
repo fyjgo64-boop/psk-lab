@@ -26,6 +26,7 @@ struct MediaRequest {
     std::shared_ptr<psk::SignalMonitor> instrument;
     QString runId = QUuid::createUuid().toString(QUuid::Id128);
     std::shared_ptr<m8::Recorder> experiment;
+    bool multiplex = false;
 };
 
 struct MediaResult {

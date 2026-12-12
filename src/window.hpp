@@ -111,6 +111,7 @@ private:
 
     QButtonGroup* pages_ = nullptr;
     QStackedWidget* workspaces_ = nullptr;
+    QWidget* sidebar_ = nullptr;
     QWidget* labCharts_ = nullptr;
     QStackedWidget* labViews_ = nullptr;
     QLabel* engine_ = nullptr;

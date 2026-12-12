@@ -22,6 +22,7 @@ void failure(const char* stage, const QString& message, QJsonObject details = {}
 void simulationFailure(const char* stage, const QString& message, const psk::Configuration& config,
                        int bits = 0, bool allRates = false);
 void fileFinished(const MediaRequest& request, const MediaResult& result);
+void servicesFinished(const MediaRequest& request, const MediaResult& result, qint64 queueDrops, const QString& error);
 void streamFinished(const StreamRequest& request, const StreamResult& result);
 void streamStartFailed(const StreamRequest& request, const QString& error);
 void packetRejected(const MediaRequest& media, const StreamRequest* stream, const psk::LinkConfig& link,

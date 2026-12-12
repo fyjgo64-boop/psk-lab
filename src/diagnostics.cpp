@@ -149,7 +149,7 @@ QJsonObject linkFields(const psk::LinkConfig& link)
 QJsonObject context(const MediaRequest& media, const StreamRequest* stream = nullptr)
 {
     QJsonObject data{{"run_id", media.runId}, {"initial_link", linkFields(media.link)},
-                     {"source", !stream ? "file" : stream->cameraInput ? "camera" : stream->liveInput ? "live"
+                     {"source", media.multiplex ? "multiplex" : !stream ? "file" : stream->cameraInput ? "camera" : stream->liveInput ? "live"
                            : stream->capture ? "fixture" : "recording"},
                      {"codec", media.codec == VideoCodec::passthrough ? "raw" : media.codec == VideoCodec::hevc ? "HEVC" : "AV1"},
                      {"height", media.videoHeight}, {"fps", media.videoFps}, {"seconds", media.videoSeconds}};
@@ -233,6 +233,18 @@ void fileFinished(const MediaRequest& request, const MediaResult& result)
     details.insert("rejected", static_cast<qint64>(result.dropped));
     details.insert("bit_errors", static_cast<qint64>(result.errors));
     failure("transfer", result.message, details);
+}
+
+void servicesFinished(const MediaRequest& request, const MediaResult& result, qint64 queueDrops, const QString& error)
+{
+    auto details = context(request);
+    details.insert("frames",qint64(result.frames));
+    details.insert("rejected",qint64(result.dropped));
+    details.insert("queue_drops",queueDrops);
+    if (!error.isEmpty()) failure("multiplex",error,details);
+    else if (request.experiment || queueDrops || result.dropped)
+        record("info","multiplex",QStringLiteral("无线多业务已结束，发送 %1 包，信道拒收 %2 包，队列丢弃 %3 包。")
+            .arg(result.frames).arg(result.dropped).arg(queueDrops),details);
 }
 
 void streamStartFailed(const StreamRequest& request, const QString& error)

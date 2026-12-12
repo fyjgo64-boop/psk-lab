@@ -164,7 +164,7 @@ void parseFrame(Delivery& delivery, const Bits& decoded, std::uint32_t expectedS
 }
 
 Signal channel(Signal signal, const LinkConfig& config, std::uint64_t seed, double fading,
-               std::size_t offset = 0)
+               std::size_t offset = 0, Signal* noise = nullptr)
 {
     const double energy = std::accumulate(signal.begin(), signal.end(), 0.0,
         [](double sum, Complex sample) { return sum + std::norm(sample); });
@@ -183,7 +183,11 @@ Signal channel(Signal signal, const LinkConfig& config, std::uint64_t seed, doub
     // Both paths share this flat mobile gain. Keep the receiver noise floor
     // independent of channel loss, including during a deep fade.
     config.radio.apply(signal, config.sampleRate, config.seed, offset);
+    if (noise) noise->assign(signal.begin(),signal.begin()+std::min<std::size_t>(4096,signal.size()));
     addNoise(signal, std::sqrt(0.5 / std::pow(10, config.sampleSnrDb / 10)), seed, true, config.backend);
+    if (noise) {
+        for (std::size_t n=0; n<noise->size(); ++n) (*noise)[n] = signal[n]-(*noise)[n];
+    }
     return signal;
 }
 
@@ -213,7 +217,7 @@ std::vector<double> rootRaisedCosine()
 }
 
 Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t seed, double fading,
-                    SignalSnapshot* observation, PacketIq* iq)
+                    SignalSnapshot* observation, PacketIq* iq, Signal* noise)
 {
     constexpr int training = 48;
     constexpr int guard = pulseSpan;
@@ -229,7 +233,7 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
     }
     static const auto pulse = rootRaisedCosine();
     const auto shaped = alignedFir(time, pulse, config.backend);
-    const auto noisy = channel(shaped, config, seed, fading);
+    const auto noisy = channel(shaped, config, seed, fading, 0, noise);
     const auto received = alignedFir(noisy, pulse, config.backend);
     if (iq) {
         iq->append(0, shaped);
@@ -369,7 +373,7 @@ void scrambleOfdm(Bits& bits)
 }
 
 Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, double fading,
-           SignalSnapshot* observation, PacketIq* iq)
+           SignalSnapshot* observation, PacketIq* iq, Signal* noise)
 {
     constexpr std::size_t symbolSamples = fftSize + prefix;
     constexpr std::array<int, 6> widths{1, 2, 3, 4, 6, 8};
@@ -486,7 +490,7 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     if (observation) observation->addSignal(SignalNode::transmitted, time);
     if (iq) iq->append(0, time);
     const std::size_t feedback = adaptive ? (usedTones - 4) * 3 * rate : 0;
-    time = channel(std::move(time), config, seed, fading, preamble.size() + feedback);
+    time = channel(std::move(time), config, seed, fading, preamble.size() + feedback, noise);
     if (iq) {
         iq->append(1, time);
         iq->append(2, time, prefix, symbolSamples);
@@ -553,8 +557,8 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
     auto capture = observation.monitor ? observation.monitor->begin(observation.source) : nullptr;
     auto* snapshot = capture ? &capture->snapshot : observation.replay;
     if (observation.iq) for (auto& node : observation.iq->nodes) node.clear();
-    const auto burst = single ? singleCarrier(config, sent, seed, fading, snapshot, observation.iq)
-                              : ofdm(config, sent, seed, fading, snapshot, observation.iq);
+    const auto burst = single ? singleCarrier(config, sent, seed, fading, snapshot, observation.iq, observation.additiveNoise)
+                              : ofdm(config, sent, seed, fading, snapshot, observation.iq, observation.additiveNoise);
     Delivery result;
     result.wireBits = sent.size();
     result.bitErrors = countErrors(sent, burst.decoded, config.backend);

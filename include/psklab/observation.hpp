@@ -15,7 +15,7 @@ struct Run;
 
 enum class SignalSource {
     basicPsk, professionalPsk, textFile, imageFile, audioFile, videoFile, binaryFile,
-    continuousVideo, continuousAv, liveUrl, camera, captureFixture, count
+    continuousVideo, continuousAv, liveUrl, camera, captureFixture, multiplex, count
 };
 
 enum class SignalNode {
@@ -132,6 +132,7 @@ struct PacketObservation {
     bool includesAudioTrack = false;
     SignalSnapshot* replay = nullptr;
     PacketIq* iq = nullptr;
+    Signal* additiveNoise = nullptr;  // Data portion only, before/after AWGN difference.
 };
 
 } // namespace psk

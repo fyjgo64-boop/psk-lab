@@ -355,7 +355,7 @@ private:
         const auto src = details.value("source").toString();
         const auto origin = src == "live" ? QStringLiteral("直播") : src == "camera" ? QStringLiteral("摄像头")
             : src == "recording" ? QStringLiteral("录像") : src == "fixture" ? QStringLiteral("合成采集")
-            : src == "file" ? QStringLiteral("文件") : QStringLiteral("运行事件");
+            : src == "multiplex" ? QStringLiteral("无线多业务") : src == "file" ? QStringLiteral("文件") : QStringLiteral("运行事件");
         const QStringList modes{QStringLiteral("单载波 PSK"), QStringLiteral("固定 OFDM"), QStringLiteral("自适应 OFDM")};
         QStringList lines{origin + "  " + details.value("codec").toString().left(12)};
         if (details.value("height").toInt() > 0)
@@ -375,6 +375,7 @@ private:
             << QStringLiteral("纠错前误码  %1 位").arg(value(observed,"bit_errors"))
             << QStringLiteral("非零综合征  %1").arg(value(observed,"syndromes"));
         if (details.contains("rejected")) lines << QStringLiteral("累计拒帧  %1").arg(value(details,"rejected"));
+        if (details.contains("queue_drops")) lines << QStringLiteral("队列丢弃  %1 包").arg(value(details,"queue_drops"));
         if (details.contains("matched")) lines << (details.value("matched").toBool() ? QStringLiteral("原判决与复算一致") : QStringLiteral("复算结果不同"));
         if (details.contains("decoded")) lines << QStringLiteral("编码 / 解码 / 提交  %1 / %2 / %3").arg(value(details,"encoded"), value(details,"decoded"), value(details,"presented"))
             << QStringLiteral("预览丢帧  %1").arg(value(details,"preview_drops"));

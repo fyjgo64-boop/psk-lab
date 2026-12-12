@@ -42,6 +42,7 @@ if(PSKLAB_GUI)
         src/main.cpp src/window.cpp src/plot.cpp src/media.cpp src/experiments.cpp src/transfer_page.cpp src/diagnostics.cpp src/replay.cpp
         src/stream.cpp src/bilibili_live.cpp src/live_page.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
         src/native_preview.cpp src/experiment.cpp src/experiment_page.cpp src/radio_controls.cpp
+        src/services.cpp src/services_page.cpp
         src/signal_panel.cpp src/signal_report.cpp src/signal_ui_check.cpp
     )
     target_link_libraries(PSKLab PRIVATE psk_core Qt6::Widgets Qt6::Concurrent Qt6::Network)
@@ -83,6 +84,9 @@ if(BUILD_TESTING)
         add_test(NAME bilibili_live_resolver COMMAND PSKLab --test-bilibili-live)
         set_tests_properties(bilibili_live_resolver PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         add_test(NAME av_capture_timing COMMAND PSKLab --test-av-timing)
+        add_test(NAME wireless_services COMMAND PSKLab --test-services)
+        add_test(NAME wireless_services_ui COMMAND PSKLab --test-services-ui)
+        set_tests_properties(wireless_services wireless_services_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45)
         set_tests_properties(av_capture_timing PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         if(TARGET Qt6::MultimediaWidgets)
             add_test(NAME camera_format_choice COMMAND PSKLab --test-camera-format)

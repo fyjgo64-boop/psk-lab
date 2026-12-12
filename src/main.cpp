@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "services.hpp"
 #include "diagnostics.hpp"
 #include "experiment.hpp"
 #include "live_page.hpp"
@@ -512,6 +513,7 @@ static int runLab(QApplication& app)
     if (arguments.value(1) == QStringLiteral("--transfer")) return fileExperiment(arguments);
     if (arguments.value(1) == QStringLiteral("--list-cameras")) return listCameras(arguments.value(2));
     if (arguments.value(1) == QStringLiteral("--test-av-timing")) return checkAvTiming();
+    if (arguments.value(1) == "--test-services") return mux::checkServices(arguments.value(2),arguments.value(3));
     if (arguments.value(1) == QStringLiteral("--test-bilibili-live")) {
         if (arguments.size() == 2) return checkBilibiliLiveResolver();
         if (arguments.size() != 4) return 2;
@@ -536,6 +538,7 @@ static int runLab(QApplication& app)
     }
     Window window;
     window.show();
+    if (arguments.value(1) == "--test-services-ui") return mux::checkUi(window,arguments.value(2));
     if (arguments.value(1) == "--experiment-capture-check" && arguments.size() == 5) {
         window.findChild<QComboBox*>("m8Recording")->setCurrentIndex(1);
         return checkReplayCapture(window,arguments.at(2),arguments.at(3),arguments.at(4).toInt());
