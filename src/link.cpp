@@ -209,7 +209,7 @@ std::vector<double> rootRaisedCosine()
 }
 
 Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t seed, double fading,
-                    SignalSnapshot* observation)
+                    SignalSnapshot* observation, PacketIq* iq)
 {
     constexpr int training = 48;
     constexpr int guard = pulseSpan;
@@ -227,6 +227,11 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
     const auto shaped = alignedFir(time, pulse, config.backend);
     const auto noisy = channel(shaped, config, seed, fading);
     const auto received = alignedFir(noisy, pulse, config.backend);
+    if (iq) {
+        iq->append(0, shaped);
+        iq->append(1, noisy);
+        iq->append(2, received);
+    }
     const auto observed = observation ? std::min(symbols, observationDecisions) : 0;
     if (observation) {
         observation->samplesPerSymbol = rate;
@@ -360,7 +365,7 @@ void scrambleOfdm(Bits& bits)
 }
 
 Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, double fading,
-           SignalSnapshot* observation)
+           SignalSnapshot* observation, PacketIq* iq)
 {
     constexpr std::size_t symbolSamples = fftSize + prefix;
     constexpr std::array<int, 6> widths{1, 2, 3, 4, 6, 8};
@@ -396,7 +401,12 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     Signal preamble;
     preamble.reserve(repeats * symbolSamples);
     for (int i = 0; i < repeats; ++i) preamble.insert(preamble.end(), training.begin(), training.end());
+    if (iq) iq->append(0, preamble);
     preamble = channel(std::move(preamble), config, seed ^ 0xa51d, fading);
+    if (iq) {
+        iq->append(1, preamble);
+        iq->append(2, preamble, prefix, symbolSamples);
+    }
     Signal bins(fftSize);
     Signal gains(fftSize);
     double idlePower = 0;
@@ -470,7 +480,12 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         appendSymbol(time, bins);
     }
     if (observation) observation->addSignal(SignalNode::transmitted, time);
+    if (iq) iq->append(0, time);
     time = channel(std::move(time), config, seed, fading);
+    if (iq) {
+        iq->append(1, time);
+        iq->append(2, time, prefix, symbolSamples);
+    }
     if (observation) {
         observation->addSignal(SignalNode::channel, time);
         observation->addSignal(SignalNode::rxFftInput, time, prefix, fftSize);
@@ -532,9 +547,10 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
     const double fading = 1 - 0.5 * config.fadeDepth * (1 - std::cos(2 * pi * (sequence % 64) / 64));
     const bool single = config.mode == PhysicalLink::singleCarrier;
     auto capture = observation.monitor ? observation.monitor->begin(observation.source) : nullptr;
-    auto* snapshot = capture ? &capture->snapshot : nullptr;
-    const auto burst = single ? singleCarrier(config, sent, seed, fading, snapshot)
-                              : ofdm(config, sent, seed, fading, snapshot);
+    auto* snapshot = capture ? &capture->snapshot : observation.replay;
+    if (observation.iq) for (auto& node : observation.iq->nodes) node.clear();
+    const auto burst = single ? singleCarrier(config, sent, seed, fading, snapshot, observation.iq)
+                              : ofdm(config, sent, seed, fading, snapshot, observation.iq);
     Delivery result;
     result.wireBits = sent.size();
     result.bitErrors = countErrors(sent, burst.decoded, config.backend);
@@ -555,7 +571,7 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
         snapshot->frameValid = result.valid;
         snapshot->includesAudioTrack = observation.includesAudioTrack;
         snapshot->evmReferenceGain = 1.0;
-        observation.monitor->publish(std::move(capture));
+        if (capture) observation.monitor->publish(std::move(capture));
     }
     result.milliseconds = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - start).count();

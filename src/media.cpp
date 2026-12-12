@@ -1,4 +1,5 @@
 #include "media.hpp"
+#include "experiment.hpp"
 #include "diagnostics.hpp"
 
 #include <QCoreApplication>
@@ -221,7 +222,12 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
         const bool last = input.atEnd();
         psk::Delivery frame;
         try {
-            frame = psk::transmit(request.link, payload, static_cast<std::uint32_t>(result.frames), last, observation);
+            auto tap = observation;
+            auto iq = request.experiment ? request.experiment->taps() : nullptr;
+            tap.iq = iq.get();
+            const auto seq = static_cast<std::uint32_t>(result.frames);
+            frame = psk::transmit(request.link, payload, seq, last, tap);
+            if (request.experiment) request.experiment->packet(request.link,0,seq,last,bytes,frame,iq,frame.milliseconds);
         } catch (const std::exception& error) {
             result.message = QString::fromUtf8(error.what());
             return result;
@@ -294,6 +300,7 @@ MediaResult transferFile(const MediaRequest& request, const TransferProgress& pr
                          const TransferCancelled& cancelled)
 {
     auto result = runTransfer(request, progress, cancelled);
+    if (request.experiment) request.experiment->finish(result);
     diagnostics::fileFinished(request, result);
     return result;
 }
@@ -309,6 +316,7 @@ bool writeMediaReport(const QString& filename, const MediaRequest& request, cons
     for (const auto count : result.tones) allocation.append(static_cast<qint64>(count));
     const QJsonObject metrics{
         {"version", QCoreApplication::applicationVersion()}, {"run_id", request.runId},
+        {"experiment",request.experiment ? QFileInfo(request.experiment->path()).fileName() : QString{}},
         {"input", request.input}, {"output", result.output}, {"written", result.written}, {"message", result.message},
         {"cancelled", result.cancelled},
         {"sha256", QString::fromLatin1(result.sha256)}, {"payload_bytes", result.sourceBytes}, {"recovered_bytes", result.recoveredBytes},

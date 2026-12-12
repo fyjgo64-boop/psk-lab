@@ -194,6 +194,8 @@ bool RawAvReader::read(QByteArray bytes, const Block& receive, const VideoConfig
         const auto length = static_cast<qsizetype>(size.value);
         if (pending.size() - header < length) break;
         const auto data = pending.sliced(header, length);
+        begin_ = consumed_ + cursor;
+        end_ = begin_ + header + length;
         if (timestampMs_ < 0 && id.value == timestamp && clusterRemaining_ != -2) {
             if (length < 1 || length > 7) return false;
             timestampMs_ = 0;
@@ -212,6 +214,7 @@ bool RawAvReader::read(QByteArray bytes, const Block& receive, const VideoConfig
             if (clusterRemaining_ == 0) clusterRemaining_ = -2;
         }
     }
+    consumed_ += cursor;
     buffer_.remove(0, cursor);
     return true;
 }

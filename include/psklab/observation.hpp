@@ -108,10 +108,30 @@ private:
     std::uint64_t nextId_ = 0;
 };
 
+// Optional forensic taps. Values are interleaved float32 I,Q at the actual
+// transmitter, channel and receiver input. No synthetic feedback samples.
+struct PacketIq {
+    std::array<std::vector<float>, 3> nodes;
+    unsigned mask = 7;
+    void append(unsigned node, const Signal& signal, std::size_t skip = 0, std::size_t stride = 0)
+    {
+        if (!(mask & (1u << node))) return;
+        auto& out = nodes[node];
+        out.reserve(out.size() + 2 * signal.size());
+        for (std::size_t i = 0; i < signal.size(); ++i) {
+            if (stride && i % stride < skip) continue;
+            out.push_back(static_cast<float>(signal[i].real()));
+            out.push_back(static_cast<float>(signal[i].imag()));
+        }
+    }
+};
+
 struct PacketObservation {
     SignalMonitor* monitor = nullptr;
     SignalSource source = SignalSource::binaryFile;
     bool includesAudioTrack = false;
+    SignalSnapshot* replay = nullptr;
+    PacketIq* iq = nullptr;
 };
 
 } // namespace psk

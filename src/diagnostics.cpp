@@ -1,4 +1,5 @@
 #include "diagnostics.hpp"
+#include "experiment.hpp"
 #include "replay.hpp"
 #include "stream.hpp"
 
@@ -151,6 +152,7 @@ QJsonObject context(const MediaRequest& media, const StreamRequest* stream = nul
                            : stream->capture ? "fixture" : "recording"},
                      {"codec", media.codec == VideoCodec::passthrough ? "raw" : media.codec == VideoCodec::hevc ? "HEVC" : "AV1"},
                      {"height", media.videoHeight}, {"fps", media.videoFps}, {"seconds", media.videoSeconds}};
+    if (media.experiment) data.insert("experiment",QFileInfo(media.experiment->path()).fileName());
     if (stream) {
         data.insert("bitrate_kbps", stream->bitrateKbps);
         data.insert("auto_limit_kbps", stream->autoBitrateLimitKbps);

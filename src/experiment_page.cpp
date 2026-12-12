@@ -1,0 +1,990 @@
+#include "experiment.hpp"
+#include "av_container.hpp"
+#ifdef PSKLAB_QT_MULTIMEDIA
+#include <QAudioSink>
+#include <QMediaDevices>
+#endif
+#include "plot.hpp"
+#include "signal_panel.hpp"
+#include "window.hpp"
+
+#include <QApplication>
+#include <QBuffer>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QCryptographicHash>
+#include <QDesktopServices>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QElapsedTimer>
+#include <QFileDialog>
+#include <QFutureWatcher>
+#include <QGridLayout>
+#include <QImageReader>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QPainter>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QSpinBox>
+#include <QTimer>
+#include <QStyle>
+#include <QThread>
+#include <QEventLoop>
+#include <QUrl>
+#include <QtConcurrentRun>
+
+#include <algorithm>
+#include <cmath>
+
+namespace m8 {
+namespace {
+QLabel* label(QString text = {}, const char* name = "")
+{
+    auto* w = new QLabel(text);
+    w->setObjectName(name);
+    w->setTextFormat(Qt::PlainText);
+    w->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    w->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    return w;
+}
+
+QPushButton* button(const QString& text, const char* name = "")
+{
+    auto* b = new QPushButton(text);
+    b->setObjectName(name);
+    return b;
+}
+
+QComboBox* combo(const QStringList& items, const char* name)
+{
+    auto* box = new QComboBox;
+    box->addItems(items);
+    box->setObjectName(name);
+    return box;
+}
+
+QString stamp(qint64 us)
+{
+    if (us<0) return QStringLiteral("—");
+    const auto ms = us / 1000;
+    return QStringLiteral("%1:%2.%3").arg(ms/60000,2,10,QChar('0'))
+        .arg(ms/1000%60,2,10,QChar('0')).arg(ms%1000,3,10,QChar('0'));
+}
+
+int atTime(const QVector<Row>& rows,qint64 us)
+{
+    return static_cast<int>(std::upper_bound(rows.begin(),rows.end(),us,
+        [](qint64 t, const Row& r){return t<r.us;})-rows.begin())-1;
+}
+
+QImage picture(QByteArray bytes)
+{
+    if (bytes.isEmpty() || bytes.size()>1024*1024 || !bytes.startsWith("\xff\xd8")) return {};
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer,"JPEG");
+    reader.setAutoDetectImageFormat(false);
+    const auto size = reader.size();
+    if (size.isEmpty() || size.width()>640 || size.height()>360) return {};
+    return reader.read();
+}
+
+// Decode only the camera buffer produced by the capture pipeline. BGRA has
+// tightly packed rows. For NV12, show measured luma without assuming a matrix.
+QImage cameraPicture(const Record& r)
+{
+    const int w=r.fields.value("w").toInt(), h=r.fields.value("h").toInt();
+    if (w<=0 || h<=0 || w>4096 || h>2160 || r.fields.value("k")!="camera") return {};
+    const auto* bytes=reinterpret_cast<const uchar*>(r.bytes.constData());
+    if (r.fields.value("nv12").toBool() && r.bytes.size()==w*h*3/2)
+        return QImage(bytes,w,h,w,QImage::Format_Grayscale8).copy();
+    if (r.bytes.size()==w*h*4) return QImage(bytes,w,h,w*4,QImage::Format_ARGB32).copy();
+    return {};
+}
+
+class Surface final : public QWidget {
+public:
+    QImage image;
+    QString caption, note;
+    explicit Surface(const char* name)
+    {
+        setObjectName(name);
+        setMinimumHeight(100);
+        setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
+    }
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(),QColor("#060e18"));
+        const auto area = rect().adjusted(0,26,0,0);
+        if (!image.isNull()) {
+            auto fit = image.size().scaled(area.size(),Qt::KeepAspectRatio);
+            QRect target(QPoint{},fit);
+            target.moveCenter(area.center());
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            p.drawImage(target,image);
+        } else {
+            p.setPen(QColor("#9fb9d5"));
+            p.drawText(area.adjusted(12,3,-12,-3),Qt::AlignCenter|Qt::TextWordWrap,note);
+        }
+        p.fillRect(0,0,width(),26,QColor("#132a40"));
+        p.setPen(QColor("#d9edff"));
+        p.drawText(QRect(10,0,width()-20,26),Qt::AlignVCenter|Qt::AlignLeft,caption);
+    }
+};
+
+class Timeline final : public QSlider {
+public:
+    QVector<int> marks;
+    Timeline() : QSlider(Qt::Horizontal) { setObjectName("m8Seek"); setMinimumHeight(22); }
+    void paintEvent(QPaintEvent* event) override
+    {
+        QSlider::paintEvent(event);
+        QPainter p(this);
+        p.setPen(QPen(QColor("#ffb15b"),2));
+        for (int mark : marks) {
+            const auto x = 7+QStyle::sliderPositionFromValue(minimum(),maximum(),mark,width()-14);
+            p.drawLine(x,0,x,5);
+        }
+    }
+};
+
+const QStringList modes{QStringLiteral("单载波 PSK"),QStringLiteral("固定 OFDM"),QStringLiteral("自适应 OFDM")};
+const QStringList causes{QStringLiteral("末帧标志"),QStringLiteral("帧头"),QStringLiteral("序号"),
+                         QStringLiteral("CRC32"),QStringLiteral("长度")};
+
+struct Trial {
+    psk::LinkConfig link;
+    psk::SignalSnapshot snapshot;
+    QJsonObject result;
+    bool matches = false, equalIq = false, hasIq = false;
+    QString error;
+};
+
+Trial calculate(const Archive& archive, const Row& row, const std::optional<psk::LinkConfig>& overrideLink,
+                bool instrument = true)
+{
+    Trial t;
+    const auto data = archive.load(row);
+    const auto& m = data.fields;
+    const auto n = m.value("n").toInt(-1);
+    if (n<0 || n>int(psk::payloadBytes) || data.bytes.size()!=row.bytes || n>data.bytes.size()) {
+        t.error = QStringLiteral("分组数据已缺失"); return t;
+    }
+    try {
+        t.link = overrideLink ? *overrideLink : parseConfig(m.value("link").toObject());
+        const auto* p = reinterpret_cast<const std::uint8_t*>(data.bytes.constData());
+        const bool last = m.value("last").toBool();
+        psk::PacketObservation observation;
+        if (instrument) observation.replay = &t.snapshot;
+        psk::PacketIq iq;
+        t.hasIq = archive.iq.contains(row.id);
+        if (t.hasIq && instrument) {
+            iq.mask = archive.header.value("iq_mask").toInt() & 7;
+            observation.iq = &iq;
+        }
+        const auto frame = psk::transmit(t.link,{p,p+n},static_cast<quint32>(row.id),last,observation);
+        t.result = verdict(frame,last);
+        QByteArray rx;
+        if (frame.valid && frame.finalFrame == last && !frame.payload.empty())
+            rx = QByteArray(reinterpret_cast<const char*>(frame.payload.data()),frame.payload.size());
+        t.matches = t.result == m.value("result").toObject() && rx == data.bytes.sliced(n);
+        if (t.hasIq && instrument) {
+            const auto saved = archive.load(archive.iq.value(row.id));
+            t.equalIq = saved.bytes == iqBytes(iq);
+        }
+    } catch (const std::exception& ex) { t.error = QString::fromUtf8(ex.what()); }
+    return t;
+}
+
+QJsonObject compareAll(const std::shared_ptr<Archive>& a, const std::optional<psk::LinkConfig>& change,
+                       const std::shared_ptr<std::atomic_bool>& stop)
+{
+    qint64 ok = 0, equal = 0, bits = 0, errors = 0, original = 0, done = 0;
+    for (const auto& row : a->packets) {
+        if (*stop) break;
+        auto t = calculate(*a,row,change,false);
+        if (!t.error.isEmpty()) return {{"error",t.error}};
+        original += a->load(row,false).fields.value("result").toObject().value("ok").toBool();
+        ok += t.result.value("ok").toBool();
+        equal += t.matches;
+        bits += t.result.value("bits").toInteger();
+        errors += t.result.value("errors").toInteger();
+        ++done;
+    }
+    QJsonObject report{{"checked",done},{"same",equal},{"accepted",ok},{"recorded_accepted",original},
+        {"cancelled",bool(*stop)},{"bits",bits},{"errors",errors},{"run_id",a->header.value("run_id")}};
+    if (change) report.insert("override",configJson(*change));
+    return report;
+}
+
+class Page final : public QWidget {
+public:
+    explicit Page(QWidget* parent);
+    ~Page() override { *stop_ = true; }
+    bool importFile(const QString& path);
+    void showTime(qint64 us, int pinned = -1);
+    void setPacket(int index);
+    bool ready() const { return archive_ && !archive_->packets.isEmpty(); }
+    bool importComplete() const { return load_->isEnabled(); }
+    int current() const { return current_; }
+    const Trial& trial() const { return trial_; }
+    const Archive& archive() const { return *archive_; }
+    bool bothImages() const { return !left_->image.isNull() && !right_->image.isNull(); }
+
+private:
+    void pause();
+    void hideEvent(QHideEvent*) override { pause(); }
+    void step(bool packet, int delta);
+    void refreshPlots(bool keepScale);
+    void setControls(const psk::LinkConfig& c);
+    psk::LinkConfig alternative() const;
+    void exportData();
+    void batch();
+    void renderPacket(bool keepScale);
+    void resetAudio();
+    void pumpAudio(qint64 pts);
+    void frame(Surface* panel, const QVector<Row>& list,int index, const QString& title);
+    void finishImport();
+    std::shared_ptr<Archive> archive_;
+    QFutureWatcher<std::shared_ptr<Archive>> loading_;
+    QFutureWatcher<QJsonObject> compare_;
+    std::shared_ptr<std::atomic_bool> stop_ = std::make_shared<std::atomic_bool>(false);
+    QJsonObject batchResult_;
+    Trial trial_;
+    Record packet_;
+    int current_ = -1;
+    qint64 cursor_ = 0, startUs_ = 0;
+    QElapsedTimer elapsed_;
+    QTimer timer_;
+    QCheckBox* sound_=new QCheckBox(QStringLiteral("接收音轨"));
+#ifdef PSKLAB_QT_MULTIMEDIA
+    std::unique_ptr<QAudioSink> sink_;
+    QIODevice* device_ = nullptr;
+    int audioIndex_ = -1;
+    qint64 untilMs_ = -1;
+#endif
+    QPushButton* load_ = button(QStringLiteral("导入实验"),"m8Import");
+    QPushButton* recent_ = button(QStringLiteral("最近一次"),"m8Latest");
+    QPushButton* run_ = button(QStringLiteral("播放"),"m8Play");
+    QPushButton* apply_ = button(QStringLiteral("改参复算"),"m8Apply");
+    QPushButton* baseline_ = button(QStringLiteral("原参数"),"m8Original");
+    QPushButton* batch_ = button(QStringLiteral("整段复算"),"m8Batch");
+    QPushButton* save_ = button(QStringLiteral("导出…"),"m8Save");
+    QComboBox* exports_ = combo({QStringLiteral("对照 JSON"),QStringLiteral("发送字节"),QStringLiteral("接收字节"),
+        QStringLiteral("当前分组 I/Q"),QStringLiteral("接收 PCM"),QStringLiteral("采集 PCM"),
+        QStringLiteral("摄像头 / 直播原始数据"),QStringLiteral("分组与画面索引")},"m8ExportMode");
+    QComboBox* events_ = combo({},"m8Events");
+    QComboBox* speed_ = combo({"0.25×","0.5×","1×","2×","4×"},"m8Speed");
+    QComboBox* sync_ = combo({QStringLiteral("收发时刻"),QStringLiteral("码流同 PTS"),QStringLiteral("原片同 PTS")},"m8Sync");
+    QComboBox* plotMode_ = combo({QStringLiteral("频谱与星座"),QStringLiteral("收发波形"),QStringLiteral("收发频谱"),
+        QStringLiteral("均衡与判决"),QStringLiteral("信道与载波"),QStringLiteral("眼图与 EVM")},"m8Plot");
+    QComboBox* mode_ = combo(modes,"m8Mode");
+    QComboBox* psk_ = combo({"BPSK","QPSK","8PSK"},"m8Psk");
+    QComboBox* backend_ = combo({"CPU","CUDA"},"m8Backend");
+    QDoubleSpinBox* snr_ = new QDoubleSpinBox;
+    QDoubleSpinBox* echo_ = new QDoubleSpinBox;
+    QSpinBox* delay_ = new QSpinBox;
+    QCheckBox* fec_ = new QCheckBox("FEC");
+    QSpinBox* number_ = new QSpinBox;
+    QLabel* info_ = label({},"m8Info");
+    QLabel* status_ = label({},"m8Status");
+    QLabel* clock_ = label({},"m8Clock");
+    QLabel* detail_ = label({},"m8Details");
+    QLabel* counts_ = label({},"m8Counts");
+    QLabel* iq_ = label({},"m8IQ");
+    QWidget* body_ = new QWidget;
+    Surface* left_ = new Surface("m8Tx");
+    Surface* right_ = new Surface("m8Rx");
+    Plot* tx_ = new Plot;
+    Plot* rx_ = new Plot;
+    Timeline* slider_ = new Timeline;
+    std::optional<psk::LinkConfig> override_;
+};
+
+Page::Page(QWidget* parent) : QWidget(parent)
+{
+    setObjectName("experimentPage");
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0,0,0,0);
+    auto* header = new QHBoxLayout;
+    auto* title = new QLabel(QStringLiteral("实验复现"));
+    title->setObjectName("title");
+    header->addWidget(title);
+    header->addWidget(info_,1);
+    header->addWidget(load_);
+    header->addWidget(recent_);
+    auto* folder=button(QStringLiteral("实验目录"));
+    header->addWidget(folder);
+    connect(folder,&QPushButton::clicked,this,[]{
+        const auto dir=directory();
+        if (!dir.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    });
+    header->addWidget(exports_);
+    header->addWidget(save_);
+    load_->setProperty("primary",true);
+    layout->addLayout(header);
+    layout->addWidget(status_);
+    auto* content = new QVBoxLayout(body_);
+    content->setContentsMargins(0,0,0,0);
+    content->setSpacing(6);
+    auto* middle = new QHBoxLayout;
+    middle->addWidget(left_,1);
+    middle->addWidget(right_,1);
+    detail_->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Ignored);
+    detail_->setAlignment(Qt::AlignTop|Qt::AlignLeft);
+    detail_->setStyleSheet("min-width:232px; max-width:232px; background:#112134; border:1px solid #263c55; border-radius:8px; padding:8px;");
+    middle->addWidget(detail_);
+    content->addLayout(middle,5);
+    content->addWidget(clock_);
+    content->addWidget(slider_);
+    auto* transport = new QHBoxLayout;
+    auto* back = button(QStringLiteral("上一帧"),"m8PrevFrame");
+    auto* next = button(QStringLiteral("下一帧"),"m8NextFrame");
+    auto* prevPacket = button(QStringLiteral("上一包"),"m8PrevPacket");
+    auto* nextPacket = button(QStringLiteral("下一包"),"m8NextPacket");
+    number_->setPrefix("# ");
+    number_->setObjectName("m8Packet");
+    number_->setKeyboardTracking(false);
+    number_->setMinimumWidth(96);
+    events_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    events_->setMinimumContentsLength(6);
+    speed_->setCurrentIndex(2);
+    for (auto* w : QList<QWidget*>{run_,back,next,speed_,sync_,prevPacket,number_,nextPacket}) transport->addWidget(w);
+    transport->addWidget(events_,1);
+    content->addLayout(transport);
+    auto* graphs = new QHBoxLayout;
+    tx_->setMinimumSize(160,130);
+    rx_->setMinimumSize(160,130);
+    graphs->addWidget(tx_,1);
+    graphs->addWidget(rx_,1);
+    content->addLayout(graphs,4);
+    auto* selector = new QHBoxLayout;
+    selector->addWidget(plotMode_);
+    selector->addWidget(sound_);
+    sound_->setObjectName("m8Sound");
+    sound_->setToolTip(QStringLiteral("1 倍速播放接收端解码的 PCM，按当前画面时间戳定位。"));
+#ifndef PSKLAB_QT_MULTIMEDIA
+    sound_->hide();
+#endif
+    connect(sound_,&QCheckBox::toggled,this,[this]{ resetAudio(); });
+    selector->addWidget(iq_,1);
+    selector->addWidget(counts_,1);
+    content->addLayout(selector);
+    auto* controls = new QHBoxLayout;
+    snr_->setRange(-30,60);
+    snr_->setSuffix(" dB");
+    snr_->setObjectName("m8Snr");
+    snr_->setToolTip(QStringLiteral("复基带采样 SNR"));
+    echo_->setRange(0,.95);
+    echo_->setSingleStep(.05);
+    echo_->setPrefix(QStringLiteral("回波 "));
+    delay_->setRange(1,80);
+    delay_->setSuffix(QStringLiteral(" 点"));
+    delay_->setToolTip(QStringLiteral("回波延迟样点数"));
+    for (auto* w : QList<QWidget*>{mode_,psk_,snr_,echo_,delay_,fec_,backend_,baseline_,apply_,batch_}) controls->addWidget(w);
+    apply_->setProperty("primary",true);
+    batch_->setToolTip(QStringLiteral("原参数逐包重算。改参后，将当前对照配置应用于所有已记录分组。"));
+    content->addLayout(controls);
+    layout->addWidget(body_,1);
+    body_->setEnabled(false);
+    save_->setEnabled(false);
+    info_->setText(QStringLiteral("M8  ·  分组、接收进度和仪器同步回放"));
+    status_->setText(QStringLiteral("先在底部选择“标准复现”或“完整实验”，再执行文件传输或连续收发。完成后点“最近一次”。"));
+    left_->caption = QStringLiteral("发送端  ·  编码参考");
+    left_->note = QStringLiteral("实验包内含调制前码流、实际分组参数与通信判决");
+    right_->caption = QStringLiteral("接收端  ·  应用提交");
+    right_->note = QStringLiteral("导入 .pskexp 开始回放，旧 JSONL 请从“运行日志”打开");
+    connect(load_,&QPushButton::clicked,this,[this]{
+        const auto path = QFileDialog::getOpenFileName(this,QStringLiteral("打开实验"),directory(),"PSK Lab (*.pskexp)",nullptr,QFileDialog::DontUseNativeDialog);
+        if (!path.isEmpty()) importFile(path);
+    });
+    connect(recent_,&QPushButton::clicked,this,[this]{ importFile(latest()); });
+    connect(&loading_,&QFutureWatcherBase::finished,this,[this]{ finishImport(); });
+    connect(slider_,&QSlider::sliderPressed,this,[this]{ pause(); });
+    connect(slider_,&QSlider::valueChanged,this,[this](int ms){ showTime(qint64(ms)*1000); });
+    connect(number_,&QSpinBox::valueChanged,this,[this](int id){
+        if (!ready()) return;
+        pause();
+        const auto& packets = archive_->packets;
+        const auto it = std::lower_bound(packets.begin(),packets.end(),id,[](const Row& r,int v){return r.id<v;});
+        if (it!=packets.end()) setPacket(static_cast<int>(it-packets.begin()));
+    });
+    connect(events_,&QComboBox::activated,this,[this](int i){
+        pause();
+        if (i>=0 && ready()) showTime(events_->itemData(i).toLongLong());
+    });
+    connect(back,&QPushButton::clicked,this,[this]{step(false,-1);});
+    connect(next,&QPushButton::clicked,this,[this]{step(false,1);});
+    connect(prevPacket,&QPushButton::clicked,this,[this]{step(true,-1);});
+    connect(nextPacket,&QPushButton::clicked,this,[this]{step(true,1);});
+    connect(sync_,&QComboBox::currentIndexChanged,this,[this]{showTime(cursor_,current_);});
+    connect(plotMode_,&QComboBox::currentIndexChanged,this,[this]{refreshPlots(false);});
+    connect(mode_,&QComboBox::currentIndexChanged,this,[this]{psk_->setEnabled(mode_->currentIndex()!=2);});
+    connect(run_,&QPushButton::clicked,this,[this]{
+        if (timer_.isActive()) {pause();return;}
+        if (!ready()) return;
+        if (cursor_>=archive_->summary.value("us").toInteger()) showTime(0);
+        startUs_=cursor_;
+        elapsed_.restart();
+        timer_.start(30);
+        run_->setText(QStringLiteral("暂停"));
+    });
+    connect(speed_,&QComboBox::currentIndexChanged,this,[this]{
+        startUs_=cursor_;elapsed_.restart();resetAudio();
+        sound_->setEnabled(ready() && !archive_->decodedAudio.isEmpty() && speed_->currentIndex()==2);
+    });
+    connect(&timer_,&QTimer::timeout,this,[this]{
+        const auto duration = archive_->summary.value("us").toInteger();
+        const auto us = startUs_ + qint64(elapsed_.nsecsElapsed()/1000.0 * std::pow(2,speed_->currentIndex()-2));
+        showTime(std::min(us,duration));
+        if (us>=duration) pause();
+    });
+    connect(apply_,&QPushButton::clicked,this,[this]{
+        pause(); override_=alternative(); batchResult_={}; renderPacket(false);
+    });
+    connect(baseline_,&QPushButton::clicked,this,[this]{
+        pause(); override_.reset(); batchResult_={}; renderPacket(false);
+    });
+    connect(batch_,&QPushButton::clicked,this,[this]{batch();});
+    connect(&compare_,&QFutureWatcherBase::finished,this,[this]{
+        batchResult_=compare_.result();
+        batch_->setText(QStringLiteral("整段复算"));
+        for (auto* b : {apply_,baseline_,load_,recent_}) b->setEnabled(true);
+        if (batchResult_.contains("error")) {status_->setText(batchResult_.value("error").toString());return;}
+        status_->setText(QStringLiteral("%1  ·  复算 %2 包  ·  原通过 %3 包  ·  复算通过 %4 包  ·  判决、统计与负载均一致 %5 包  ·  纠错前错位 %6")
+            .arg(batchResult_.value("cancelled").toBool()?QStringLiteral("已停止"):QStringLiteral("对照完成"))
+            .arg(batchResult_.value("checked").toInteger()).arg(batchResult_.value("recorded_accepted").toInteger())
+            .arg(batchResult_.value("accepted").toInteger()).arg(batchResult_.value("same").toInteger())
+            .arg(batchResult_.value("errors").toInteger()));
+    });
+    connect(save_,&QPushButton::clicked,this,[this]{exportData();});
+}
+
+bool Page::importFile(const QString& path)
+{
+    if (loading_.isRunning() || compare_.isRunning()) return false;
+    pause();
+    body_->setEnabled(false);
+    save_->setEnabled(false);
+    current_=-1;
+    cursor_=0;
+    archive_.reset();
+    sound_->setChecked(false);
+    override_.reset();
+    batchResult_={};
+    packet_={};
+    trial_={};
+    events_->clear();
+    slider_->marks.clear();
+    for (auto* w : {left_,right_}) { w->image={};w->caption.clear();w->note.clear();w->update(); }
+    for (auto* l : {info_,clock_,counts_,detail_,iq_}) l->clear();
+    for (auto* p : {tx_,rx_}) p->setPlot({}, {}, {}, {}, {});
+    if (path.isEmpty()) {status_->setText(QStringLiteral("没有已完成的 M8 实验。请先在底部选择记录模式。"));return false;}
+    load_->setEnabled(false);
+    recent_->setEnabled(false);
+    status_->setText(QStringLiteral("正在校验实验包并建立时间索引…"));
+    loading_.setFuture(QtConcurrent::run(&Archive::read,path));
+    return true;
+}
+
+void Page::finishImport()
+{
+    load_->setEnabled(true);
+    recent_->setEnabled(true);
+    auto a = loading_.result();
+    if (!a->error.isEmpty() || a->packets.isEmpty()) {
+        status_->setText(a->error.isEmpty()?QStringLiteral("没有已交付判决的通信分组。"):a->error);
+        return;
+    }
+    archive_=a;
+    const auto h=a->header, end=a->summary;
+    const bool partial = end.value("limited").toBool() || end.value("lost").toInt()
+        || end.value("reference_failed").toBool() || end.value("original_failed").toBool()
+        || (h.value("source")!="file" && !end.value("mapping").toBool());
+    info_->setText(QStringLiteral("%1  ·  %2  ·  %3 包  ·  %4 帧提交  ·  %5 组 I/Q")
+        .arg(h.value("mode").toInt()==2?QStringLiteral("完整实验"):QStringLiteral("标准复现"),h.value("utc").toString().left(19))
+        .arg(a->packets.size()).arg(a->frames.size()).arg(a->iq.size()));
+    info_->setToolTip(QString::fromUtf8(QJsonDocument(h).toJson()));
+    counts_->setText(QStringLiteral("编码 / 解码 / 提交  %1 / %2 / %3   ·   拒收 %4   ·   最大间隔 %5 ms")
+        .arg(end.value("encoded").toInteger()).arg(end.value("decoded").toInteger())
+        .arg(end.value("presented").toInteger()).arg(end.value("rejected").toInteger())
+        .arg(end.value("max_gap_ms").toDouble(),0,'f',1));
+    counts_->setToolTip(QString::fromUtf8(QJsonDocument(end).toJson()));
+    const QSignalBlocker sliderBlock(slider_),numberBlock(number_);
+    slider_->setRange(0,int((end.value("us").toInteger()+999)/1000));
+    number_->setRange(a->packets.first().id,a->packets.last().id);
+    for (const auto& e : a->events) {
+        const auto name = a->load(e,false).fields.value("name").toString().left(52);
+        events_->addItem(stamp(e.us)+"  "+name,e.us);
+        slider_->marks.append(int(e.us/1000));
+    }
+    const auto trigger=end.value("trigger_us").toInteger(-1);
+    qint64 initial=trigger>=0?trigger:a->packets.first().us;
+    if (trigger<0 && !a->frames.isEmpty()) {
+        const auto it = std::find_if(a->frames.crbegin(),a->frames.crend(),[](const Row& r){return r.bytes>0;});
+        if (it!=a->frames.crend()) initial=it->us;
+    }
+    if (trigger<0 && a->frames.isEmpty() && !a->iq.isEmpty()) initial=a->packets.last().us;
+    body_->setEnabled(true);
+    sound_->setEnabled(!a->decodedAudio.isEmpty() && speed_->currentIndex()==2);
+    save_->setEnabled(true);
+    const QSignalBlocker guardSync(sync_);
+    sync_->setCurrentIndex(a->original.isEmpty()?0:2);
+    showTime(initial);
+    if (partial) {
+        const auto note = QStringLiteral("记录不完整  ·  达到限额 %1  ·  缺口 %2  ·  参考或原片解码失败 %3")
+            .arg(end.value("limited").toBool()).arg(end.value("lost").toInt())
+            .arg(end.value("reference_failed").toBool() || end.value("original_failed").toBool());
+        info_->setText(note);
+        info_->setStyleSheet("color:#ffb15b");
+    } else info_->setStyleSheet({});
+}
+
+void Page::pause()
+{
+    timer_.stop();
+    resetAudio();
+    run_->setText(QStringLiteral("播放"));
+}
+
+void Page::resetAudio()
+{
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (sink_) sink_->reset();
+    device_=nullptr;
+    sink_.reset();
+    audioIndex_=-1;
+    untilMs_=-1;
+#endif
+}
+
+void Page::pumpAudio(qint64 pts)
+{
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (!timer_.isActive() || !sound_->isEnabled() || !sound_->isChecked() || speed_->currentIndex()!=2) return;
+    const auto& pcm=archive_->decodedAudio;
+    if (!sink_) {
+        QAudioFormat format;
+        format.setSampleRate(playbackSampleRate);
+        format.setChannelCount(playbackChannels);
+        format.setSampleFormat(QAudioFormat::Int16);
+        const auto output=QMediaDevices::defaultAudioOutput();
+        if (!output.isNull() && output.isFormatSupported(format)) {
+            sink_=std::make_unique<QAudioSink>(output,format);
+            sink_->setBufferFrameCount(playbackSampleRate/8);
+            device_=sink_->start();
+        }
+        if (!device_) {
+            sound_->setChecked(false);
+            status_->setText(QStringLiteral("音频设备不支持 48 kHz 双声道，画面继续回放。"));
+            return;
+        }
+    }
+    if (audioIndex_<0 || pts<untilMs_-220 || pts>untilMs_+150) {
+        const auto it=std::lower_bound(pcm.cbegin(),pcm.cend(),pts,[](const Row& r,qint64 t){return r.pts<t;});
+        audioIndex_=static_cast<int>(it-pcm.cbegin());
+        untilMs_=pts;
+    }
+    while (audioIndex_<pcm.size() && pcm[audioIndex_].pts<pts+80) {
+        const auto& row=pcm[audioIndex_];
+        if (sink_->bytesFree()<row.bytes) break;
+        const auto bytes=archive_->load(row).bytes;
+        if (device_->write(bytes)!=row.bytes) {sound_->setChecked(false);return;}
+        untilMs_=row.pts+row.bytes*1000LL/(playbackFrameBytes*playbackSampleRate);
+        ++audioIndex_;
+    }
+#else
+    Q_UNUSED(pts);
+#endif
+}
+
+void Page::step(bool packet,int delta)
+{
+    pause();
+    if (!ready()) return;
+    const auto& rows = packet ? archive_->packets : archive_->frames;
+    if (rows.isEmpty()) return;
+    const int index = std::clamp((packet?current_:atTime(rows,cursor_))+delta,0,int(rows.size())-1);
+    if (packet) setPacket(index);
+    else showTime(rows[index].us);
+}
+
+void Page::setPacket(int index)
+{
+    if (ready() && index>=0 && index<archive_->packets.size()) showTime(archive_->packets[index].us,index);
+}
+
+void Page::frame(Surface* panel,const QVector<Row>& rows,int index,const QString& title)
+{
+    panel->image={};
+    panel->caption=title;
+    panel->note=QStringLiteral("当前时刻无画面记录");
+    if (index>=0 && index<rows.size()) {
+        const auto& r=rows[index];
+        panel->image=picture(archive_->load(r).bytes);
+        panel->caption+=QStringLiteral("  ·  #%1  ·  %2").arg(r.id).arg(stamp(r.pts*1000));
+        if (r.bytes && panel->image.isNull()) panel->note=QStringLiteral("画面损坏或超出允许尺寸");
+    }
+    panel->update();
+}
+
+void Page::showTime(qint64 us,int pinned)
+{
+    if (!ready()) return;
+    const auto& a=*archive_;
+    cursor_=std::clamp<qint64>(us,0,a.summary.value("us").toInteger());
+    const QSignalBlocker guard(slider_);
+    slider_->setValue(int(cursor_/1000));
+    const int i = pinned>=0?pinned:atTime(a.packets,cursor_);
+    const int rx=atTime(a.frames,cursor_);
+    const bool original=sync_->currentIndex()==2;
+    const auto& refs=original?a.original:a.sender;
+    int tx=atTime(refs,cursor_);
+    int mapped=-1;
+    const bool inferred = !a.header.value("native").toBool() && !a.header.value("audio").toBool();
+    if (rx>=0) {
+        const auto pts=a.frames[rx].pts;
+        mapped=a.packetForFrame(pts);
+        if (sync_->currentIndex()!=0) {
+            const auto it=std::lower_bound(refs.cbegin(),refs.cend(),pts,[](const Row& r,qint64 t){return r.pts<t;});
+            tx=it==refs.cend() || it->pts!=pts ? -1 : int(it-refs.cbegin());
+        }
+    } else if (sync_->currentIndex()!=0) tx=-1;
+    frame(left_,refs,tx,original?QStringLiteral("原片 · 按目标帧率采样"):QStringLiteral("发送端 · 调制前码流"));
+    if (original && a.original.isEmpty() && !a.source.isEmpty() && rx>=0 && a.header.value("source")!="live") {
+        const auto pts=a.frames[rx].pts;
+        const auto it=std::lower_bound(a.source.cbegin(),a.source.cend(),pts,[](const Row& r,qint64 t){return r.pts<t;});
+        if (it!=a.source.cend() && it->pts==pts) {
+            const auto raw=a.load(*it);
+            left_->image=cameraPicture(raw);
+            left_->caption=(raw.fields.value("nv12").toBool()?QStringLiteral("摄像头 NV12 亮度"):QStringLiteral("摄像头 BGRA"))
+                +QStringLiteral("  ·  ")+stamp(pts*1000);
+        }
+    }
+    frame(right_,a.frames,rx,inferred?QStringLiteral("接收端 · 估算进度"):QStringLiteral("接收端 · 实际提交"));
+    if (a.header.value("source")=="file") {
+        left_->caption=QStringLiteral("发送分组 · 前 48 字节");
+        right_->caption=QStringLiteral("接收分组 · 前 48 字节");
+    }
+    const auto event=atTime(a.events,cursor_);
+    events_->setCurrentIndex(event);
+    const auto stats=atTime(a.stats,cursor_);
+    const auto metrics=stats>=0?a.load(a.stats[stats],false).fields:QJsonObject{};
+    QString text=QStringLiteral("实验时间  %1 / %2").arg(stamp(cursor_),stamp(a.summary.value("us").toInteger()));
+    if (rx>=0) {
+        const auto& r=a.frames[rx];
+        text+=QStringLiteral("    ·    未更新 %1 ms").arg((cursor_-r.us)/1000);
+        if (mapped>=0) text+=QStringLiteral("    ·    %1画面所在块的末包 #%2").arg(inferred?QStringLiteral("估算"):QString{}).arg(mapped);
+        if (!a.decodedAudio.isEmpty()) {
+            const int ai=atTime(a.decodedAudio,cursor_);
+            if (ai>=0) text+=QStringLiteral("    ·    接收音频 PTS %1 ms").arg(a.decodedAudio[ai].pts);
+            pumpAudio(r.pts);
+        }
+    }
+    if (!metrics.isEmpty()) text+=QStringLiteral("    ·    最近统计  解码 %1 帧  ·  GPU 分配峰值 %2 MiB")
+        .arg(metrics.value("decoded").toInteger()).arg(metrics.value("gpu_mib").toDouble(),0,'f',1);
+    clock_->setText(text);
+    clock_->setToolTip(text);
+    const bool samePacket=i==current_ && i>=0 && a.header.value("source")!="file";
+    for (auto* control : {baseline_,apply_,batch_,save_})
+        control->setEnabled((i>=0 && !compare_.isRunning()) || (control==batch_ && compare_.isRunning()));
+    if (samePacket) return;
+    current_=i;
+    if (i<0) {
+        detail_->setText(QStringLiteral("尚无分组判决"));
+        status_->setText(QStringLiteral("正在等待首包"));
+        for (auto* plot : {tx_,rx_}) plot->setPlot({}, {}, {}, {}, {});
+        iq_->clear();
+        return;
+    }
+    packet_=a.load(a.packets[i]);
+    const QSignalBlocker spin(number_);
+    number_->setValue(a.packets[i].id);
+    renderPacket(timer_.isActive());
+}
+
+void Page::setControls(const psk::LinkConfig& c)
+{
+    mode_->setCurrentIndex(int(c.mode));
+    psk_->setCurrentIndex(int(c.modulation)==2?0:int(c.modulation)==4?1:2);
+    psk_->setEnabled(c.mode!=psk::PhysicalLink::adaptiveOfdm);
+    snr_->setValue(c.sampleSnrDb);
+    echo_->setValue(c.echoGain);
+    delay_->setValue(c.echoSamples);
+    fec_->setChecked(c.fec);
+    backend_->setCurrentIndex(int(c.backend));
+}
+
+psk::LinkConfig Page::alternative() const
+{
+    auto c=trial_.link;
+    c.mode=static_cast<psk::PhysicalLink>(mode_->currentIndex());
+    c.modulation=static_cast<psk::Psk>(2<<psk_->currentIndex());
+    c.sampleSnrDb=snr_->value();
+    c.echoGain=echo_->value();
+    c.echoSamples=delay_->value();
+    c.fec=fec_->isChecked();
+    c.backend=static_cast<psk::Backend>(backend_->currentIndex());
+    return c;
+}
+
+void Page::renderPacket(bool keepScale)
+{
+    if (!ready() || current_<0) return;
+    const auto& r=archive_->packets[current_];
+    const auto m=packet_.fields;
+    const auto link=m.value("link").toObject();
+    const auto result=m.value("result").toObject();
+    const auto accepted=result.value("ok").toBool();
+    const auto n=m.value("n").toInt();
+    if (archive_->header.value("source")=="file" && n>=0 && n<=packet_.bytes.size()) {
+        left_->note=QString::fromLatin1(packet_.bytes.left(std::min(48,n)).toHex(' '));
+        right_->note=accepted ? QString::fromLatin1(packet_.bytes.mid(n,48).toHex(' ')) : QStringLiteral("校验未通过，负载未交付");
+        left_->update();right_->update();
+    }
+    const auto decision=accepted ? QStringLiteral("通过") : QStringLiteral("拒收 · ")+causes.value(result.value("failure").toInt());
+    auto line=QStringLiteral("分组 #%1    %2\n%3  ·  %4 dB  ·  %5 MS/s\n回波 %6  ·  延迟 %7 点  ·  FEC %8\n"
+        "发送 / 接收   %9 / %10 B\n首次样点  %11\n累计空口  %12 ms\n通信延迟  %13 ms\n缓冲  %14 KiB\n纠错前错位  %15 / %16\n非零综合征  %17")
+        .arg(r.id).arg(decision,modes.value(link.value("mode").toInt())).arg(link.value("snr").toDouble())
+        .arg(link.value("fs").toDouble()/1e6).arg(link.value("echo").toDouble()).arg(link.value("delay").toInt())
+        .arg(link.value("fec").toBool()?QStringLiteral("开"):QStringLiteral("关"))
+        .arg(n).arg(r.bytes-n).arg(m.value("sample").toInteger()).arg(m.value("air").toDouble()/1000,0,'f',3)
+        .arg(m.value("delay_ms").toDouble(),0,'f',2).arg(m.value("queued").toDouble()/1024,0,'f',1)
+        .arg(result.value("errors").toInteger()).arg(result.value("bits").toInteger()).arg(result.value("corrections").toInteger());
+    detail_->setText(line);
+    detail_->setToolTip(QString::fromUtf8(QJsonDocument(m).toJson()));
+    trial_=calculate(*archive_,r,override_);
+    if (!trial_.error.isEmpty()) {
+        status_->setText(trial_.error);
+        for (auto* plot : {tx_,rx_}) plot->setPlot({}, {}, {}, {}, {});
+        iq_->clear();
+        return;
+    }
+    if (!override_) setControls(trial_.link);
+    const auto& test=trial_.result;
+    const auto status=QStringLiteral("%1    ·    %2    ·    原判决 %3    →    复算 %4    ·    纠错前错位 %5 → %6    ·    %7")
+        .arg(override_?QStringLiteral("改参对照 · 画面保留原记录"):QStringLiteral("按原始参数复算"))
+        .arg(modes.value(int(trial_.link.mode)),decision,test.value("ok").toBool()?QStringLiteral("通过"):QStringLiteral("拒收"))
+        .arg(result.value("errors").toInteger()).arg(test.value("errors").toInteger())
+        .arg(trial_.matches?QStringLiteral("判决、统计与交付字节一致"):QStringLiteral("结果有差异"));
+    status_->setText(status);
+    status_->setToolTip(status);
+    iq_->setText(!trial_.hasIq?QStringLiteral("该包未保存 I/Q  ·  仪器按分组重算"):
+        trial_.equalIq?QStringLiteral("已核对录制 I/Q  ·  逐样点一致"):QStringLiteral("录制 I/Q 与复算不同  ·  图示复算"));
+    refreshPlots(keepScale);
+}
+
+void Page::refreshPlots(bool keepScale)
+{
+    if (!ready() || current_<0 || !trial_.error.isEmpty()) return;
+    using N=psk::SignalNode;
+    const auto& snap=trial_.snapshot;
+    const auto& link=trial_.link;
+    const bool single=link.mode==psk::PhysicalLink::singleCarrier;
+    const auto draw=[&](Plot* p,int view,N node,const QString& title){
+        drawRecordedSignal(*p,snap,view,node,title,keepScale);
+    };
+    switch (plotMode_->currentIndex()) {
+    case 0:
+        draw(tx_,1,N::channel,QStringLiteral("信道输出频谱"));
+        draw(rx_,3,N::decision,QStringLiteral("接收星座与参考"));
+        break;
+    case 1: case 2:
+        draw(tx_,plotMode_->currentIndex()-1,N::transmitted,QStringLiteral("发送复基带"));
+        draw(rx_,plotMode_->currentIndex()-1,N::channel,QStringLiteral("信道输出"));
+        break;
+    case 3:
+        if (!single) draw(tx_,3,N::fftBefore,QStringLiteral("均衡前"));
+        else draw(tx_,0,N::rxMatched,QStringLiteral("匹配滤波输出"));
+        draw(rx_,3,N::decision,QStringLiteral("最终判决输入"));
+        break;
+    case 4: {
+        Trace response{QStringLiteral("幅频响应"),QColor("#40dbca"),{}};
+        for (int k=-256;k<=256;++k) {
+            const double f=k/512.;
+            const auto h=1.+std::polar(link.echoGain,.4-2*psk::pi*f*link.echoSamples);
+            response.points.emplace_back(f*link.sampleRate/1e6,20*std::log10(std::abs(h)));
+        }
+        tx_->setPlot(QStringLiteral("双径相对频响"),QStringLiteral("依照回波模型计算 · 主径归一化"),"MHz","dB",{response},{},false,keepScale);
+        if (single) draw(rx_,7,N::decision,QStringLiteral("符号 EVM"));
+        else draw(rx_,6,N::dataTones,QStringLiteral("载波调制分配"));
+        break;
+    }
+    default:
+        if (single) draw(tx_,2,N::rxMatched,QStringLiteral("匹配滤波眼图"));
+        else draw(tx_,4,N::dataTones,QStringLiteral("OFDM 子载波信噪比"));
+        draw(rx_,7,N::decision,QStringLiteral("判决 EVM"));
+        break;
+    }
+}
+
+void Page::batch()
+{
+    if (compare_.isRunning()) { *stop_=true;return; }
+    pause();
+    *stop_=false;
+    batch_->setText(QStringLiteral("停止复算"));
+    status_->setText(QStringLiteral("逐包复算中，实测时间和原画面保持不变…"));
+    for (auto* b : {apply_,baseline_,load_,recent_}) b->setEnabled(false);
+    compare_.setFuture(QtConcurrent::run(compareAll,archive_,override_,stop_));
+}
+
+void Page::exportData()
+{
+    if (!ready() || current_<0) return;
+    pause();
+    const int type=exports_->currentIndex();
+    const auto& a=*archive_;
+    const auto& packet=a.packets[current_];
+    const auto target=QFileDialog::getSaveFileName(this,QStringLiteral("导出到新的 D 盘文件"),
+        directory()+"/"+exports_->currentText().replace('/','-')+(type==0?".json":type==7?".jsonl":".bin"),
+        "Files (*)",nullptr,QFileDialog::DontUseNativeDialog);
+    if (target.isEmpty()) return;
+    QFile out(target);
+    if (!QFileInfo(target).absoluteDir().canonicalPath().startsWith("D:/",Qt::CaseInsensitive)
+        || !out.open(QIODevice::WriteOnly|QIODevice::NewOnly)) {
+        status_->setText(QStringLiteral("请使用 D 盘上尚不存在的文件名。"));return;
+    }
+    bool ok=true;
+    auto write=[&](const QByteArray& bytes){ if (ok && out.write(bytes)!=bytes.size()) ok=false; };
+    auto description=[&](QJsonObject row){ write(QJsonDocument(row).toJson(QJsonDocument::Compact)+'\n'); };
+    if (type==0) {
+        QJsonObject report{{"header",a.header},{"summary",a.summary},{"original",packet_.fields},
+            {"cursor_us",cursor_},{"trial_config",configJson(trial_.link)},{"trial",trial_.result},
+            {"same",trial_.matches},{"iq_present",trial_.hasIq},{"iq_equal",trial_.equalIq},{"batch",batchResult_}};
+        if (a.iq.contains(packet.id)) report.insert("iq",a.load(a.iq.value(packet.id),false).fields);
+        write(QJsonDocument(report).toJson());
+    } else if (type==1 || type==2) {
+        for (const auto& r : a.packets) {
+            const auto part=a.load(r);
+            const int n=part.fields.value("n").toInt(-1);
+            if (n<0 || n>part.bytes.size()) {ok=false;break;}
+            write(type==1?part.bytes.left(n):part.bytes.sliced(n));
+        }
+    } else if (type==3) {
+        if (a.iq.contains(packet.id)) write(a.load(a.iq.value(packet.id)).bytes);
+    } else if (type==4 || type==5) {
+        for (const auto& r : a.audio) {
+            const auto part=a.load(r);
+            if (part.fields.value("input").toBool()==(type==5)) write(part.bytes);
+        }
+    } else if (type==6) {
+        for (const auto& r : a.source) write(a.load(r).bytes);
+    } else {
+        description(a.header);
+        for (const auto* rows : {&a.packets,&a.blocks,&a.frames,&a.audio,&a.events,&a.stats,&a.source}) {
+            for (const auto& r : *rows) {
+                auto meta=a.load(r,false).fields;
+                meta.insert("length",r.bytes);
+                description(meta);
+            }
+        }
+        description(a.summary);
+    }
+    if (!ok || !out.flush() || out.size()==0) {
+        out.remove();
+        status_->setText(QStringLiteral("没有对应记录或导出写入失败。"));
+    } else status_->setText(QStringLiteral("已导出 %1 字节  ·  %2").arg(out.size()).arg(target));
+}
+
+Page* pageOf(QWidget& window)
+{
+    return dynamic_cast<Page*>(window.findChild<QWidget*>("experimentPage"));
+}
+
+} // namespace
+
+QWidget* recordingControls(QWidget* parent)
+{
+    auto* widget=new QWidget(parent);
+    auto* h=new QHBoxLayout(widget);
+    h->setContentsMargins(0,0,0,0);
+    h->addWidget(new QLabel(QStringLiteral("M8 记录")));
+    auto* mode=combo({QStringLiteral("轻量诊断"),QStringLiteral("标准复现"),QStringLiteral("完整实验")},"m8Recording");
+    auto* nodes=combo({QStringLiteral("全部 I/Q"),QStringLiteral("发送 I/Q"),QStringLiteral("信道 I/Q"),
+                       QStringLiteral("接收 I/Q"),QStringLiteral("不存 I/Q")},"m8Nodes");
+    auto* limit=new QSpinBox;
+    limit->setObjectName("m8Limit");
+    limit->setRange(16,8192);
+    limit->setValue(1024);
+    limit->setSuffix(" MiB");
+    mode->setToolTip(QStringLiteral("对下一次传输或新片段生效。标准与完整模式都保存原始分组和收发数据，可能包含隐私。"));
+    nodes->setToolTip(QStringLiteral("标准模式保留首次拒收前后各 100 ms，完整模式记录所选节点直到达到容量限制。"));
+    limit->setToolTip(QStringLiteral("单个实验包容量上限。达到上限后不再写入，收发继续。"));
+    nodes->hide();limit->hide();
+    QObject::connect(mode,&QComboBox::currentIndexChanged,widget,[nodes,limit](int i){
+        nodes->setVisible(i!=0);limit->setVisible(i!=0);
+    });
+    h->addWidget(mode);h->addWidget(nodes);h->addWidget(limit);
+    return widget;
+}
+
+Options options(QWidget* parent)
+{
+    auto* mode=parent->findChild<QComboBox*>("m8Recording");
+    if (!mode) return {};
+    constexpr unsigned masks[]{7,1,2,4,0};
+    const auto index=parent->findChild<QComboBox*>("m8Nodes")->currentIndex();
+    return {static_cast<Mode>(mode->currentIndex()),masks[std::clamp(index,0,4)],parent->findChild<QSpinBox*>("m8Limit")->value()};
+}
+
+QWidget* workspace(QWidget* parent) { return new Page(parent); }
+bool open(QWidget& window,const QString& path)
+{
+    auto* page=pageOf(window);
+    return page && page->importFile(path);
+}
+
+int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot)
+{
+    const auto wait=[](auto ready,int ms) {
+        QElapsedTimer timer;timer.start();
+        while (!ready() && timer.elapsed()<ms) {
+            QApplication::processEvents(QEventLoop::AllEvents,20);
+            QThread::msleep(5);
+        }
+        return ready();
+    };
+    auto& main=static_cast<Window&>(window);
+    if (!wait([&]{return main.hasRun();},10000) || QFileInfo::exists(screenshot)) return 2;
+    main.selectPage(4);
+    auto* page=pageOf(main);
+    if (!open(main,path) || !wait([&]{return page->importComplete();},15000) || !page->ready()) return 3;
+    const auto& a=page->archive();
+    if (page->current()<0 || !page->trial().matches) return 4;
+    const int initial=page->current();
+    if (a.header.value("source")!="file" && (!page->bothImages() || a.videoBlocks.isEmpty())) return 5;
+    if (page->trial().hasIq && !page->trial().equalIq) return 6;
+    auto* plot=page->findChild<QComboBox*>("m8Plot");
+    for (int i=5;i>=0;--i) {plot->setCurrentIndex(i);QApplication::processEvents();}
+    const auto original=page->trial().link.sampleSnrDb;
+    page->findChild<QDoubleSpinBox*>("m8Snr")->setValue(original<0?37:-8);
+    page->findChild<QPushButton*>("m8Apply")->click();
+    if (page->trial().link.sampleSnrDb==original || page->trial().matches) return 7;
+    page->findChild<QPushButton*>("m8Original")->click();
+    if (!page->trial().matches || page->trial().link.sampleSnrDb!=original) return 8;
+    page->setPacket(0);
+    if (a.packets.size()>1) {
+        page->findChild<QPushButton*>("m8NextPacket")->click();
+        if (page->current()!=1) return 9;
+    }
+    auto* seek=page->findChild<QSlider*>("m8Seek");
+    seek->setValue(0);
+    page->findChild<QPushButton*>("m8Play")->click();
+    if (!wait([&]{return seek->value()>0;},2000)) return 10;
+    if (page->findChild<QPushButton*>("m8Play")->text()==QStringLiteral("暂停"))
+        page->findChild<QPushButton*>("m8Play")->click();
+    page->setPacket(initial);
+    page->findChild<QPushButton*>("m8Batch")->click();
+    if (!wait([&]{return page->findChild<QPushButton*>("m8Apply")->isEnabled();},60000)) return 11;
+    if (!page->findChild<QLabel*>("m8Status")->text().contains(QStringLiteral("均一致 %1 包").arg(a.packets.size()))) return 12;
+    QApplication::processEvents();
+    QFile file(screenshot);
+    return file.open(QIODevice::WriteOnly|QIODevice::NewOnly) && page->grab().save(&file,"PNG")?0:13;
+}
+
+} // namespace m8

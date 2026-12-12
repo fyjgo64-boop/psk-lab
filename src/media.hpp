@@ -10,6 +10,7 @@
 #include <functional>
 
 enum class VideoCodec { passthrough, hevc, av1 };
+namespace m8 { class Recorder; }
 
 // Empty optional outputs are ignored. Read-only inputs may refer to the same file.
 bool checkOutputPaths(const QStringList& inputs, const QStringList& outputs);
@@ -24,6 +25,7 @@ struct MediaRequest {
     psk::LinkConfig link;
     std::shared_ptr<psk::SignalMonitor> instrument;
     QString runId = QUuid::createUuid().toString(QUuid::Id128);
+    std::shared_ptr<m8::Recorder> experiment;
 };
 
 struct MediaResult {

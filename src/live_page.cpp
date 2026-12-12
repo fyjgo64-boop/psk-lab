@@ -1,6 +1,7 @@
 #include "live_page.hpp"
 #include "diagnostics.hpp"
 #include "replay.hpp"
+#include "experiment.hpp"
 #include "av_container.hpp"
 #include "av_playback.hpp"
 #include "bilibili_live.hpp"
@@ -216,6 +217,7 @@ void StreamDisplay::display(QImage image)
 
 void StreamDisplay::attachHistory(StreamRequest& request, bool pictures)
 {
+    experiment_ = request.media.experiment;
     inferredFps_ = !native_ && !request.audio ? request.media.videoFps : 0;
     history_ = request.replay = std::make_shared<diagnostics::ReplayHistory>(pictures && !request.metricsOnly);
 }
@@ -223,9 +225,10 @@ void StreamDisplay::attachHistory(StreamRequest& request, bool pictures)
 bool StreamDisplay::submit(TimedCaptureFrame frame)
 {
     const bool sample = history_ && history_->beginSample();
+    const bool copy = sample || (experiment_ && experiment_->pictures());
     QImage image;
     if (frame.gpuImage) {
-        if (!native_ || !native_->submit(*frame.gpuImage, frame.videoIndex, frame.ptsMs, sample ? &image : nullptr)) return false;
+        if (!native_ || !native_->submit(*frame.gpuImage, frame.videoIndex, frame.ptsMs, copy ? &image : nullptr)) return false;
         previewFrameSize_ = NativePreview::frameSize(*frame.gpuImage);
         recordPresented();
     } else {
@@ -233,11 +236,12 @@ bool StreamDisplay::submit(TimedCaptureFrame frame)
         display(std::move(frame.image));
         if (captureIndex_ >= 0 && frame.videoIndex == captureIndex_) captured_ = grab().toImage();
         if (presented_ == previous) return false;
-        if (sample) image = image_;
+        if (copy) image = image_;
     }
     if (history_) {
         const auto pts = inferredFps_ > 0 ? (frame.videoIndex * 1000 + inferredFps_ / 2) / inferredFps_ : frame.ptsMs;
-        history_->submitted(frame.videoIndex, pts, presented_, std::move(image));
+        if (experiment_) experiment_->submission(frame.videoIndex,pts,presented_,image);
+        history_->submitted(frame.videoIndex, pts, presented_, sample ? std::move(image) : QImage{});
     }
     return true;
 }
@@ -317,6 +321,7 @@ void StreamDisplay::displayPending(PlaybackBuffer& playback, bool endOfStream)
 void StreamDisplay::reset(int pacedFps, bool tracePaint, qint64 captureIndex)
 {
     history_.reset();
+    experiment_.reset();
     native_.reset();
     delete std::exchange(nativeSurface_, nullptr);
     nativeFallback_.clear();
@@ -494,6 +499,15 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     recordPictures_->setChecked(true);
     audioRow->addWidget(recordPictures_);
     sourceControls_.push_back(recordPictures_);
+    recordPrivate_ = new QCheckBox(QStringLiteral("允许 M8 保存摄像头或直播原始音视频"));
+    recordPrivate_->setObjectName("m8Consent");
+    recordPrivate_->setToolTip(QStringLiteral("仅在标准复现或完整实验模式生效。可能含麦克风、画面及原始码流，切换来源后自动取消。"));
+    audioRow->addWidget(recordPrivate_);
+    sourceControls_.push_back(recordPrivate_);
+    connect(input_, &QLineEdit::textChanged, this, [this] {
+        recordPrivate_->setChecked(false);
+        if (isBilibiliLiveLink(input_->text().trimmed())) recordPictures_->setChecked(false);
+    });
     form->addLayout(audioRow);
 
     auto* options = new QGridLayout;
@@ -641,6 +655,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     });
     connect(source_, &QComboBox::currentIndexChanged, this, [this, browse](int index) {
         recordPictures_->setChecked(index == 0);
+        recordPrivate_->setChecked(false);
         const bool url = source_->currentData().toString() == QStringLiteral("live-url");
         input_->setVisible(index == 0 || url);
         input_->setPlaceholderText(url ? QStringLiteral("粘贴 B 站直播间链接或实时媒体流地址")
@@ -790,6 +805,7 @@ psk::SignalSource LivePage::signalSource() const
 
 void LivePage::requestStop()
 {
+    if (playback_ && request_.media.experiment) request_.media.experiment->action(QStringLiteral("请求停止"));
     applyTimer_->stop();
     pendingRollover_ = false;
     previousSettings_.reset();
@@ -991,6 +1007,8 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
     segmentHasVideo_ = false;
     stop_ = false;
     playback_ = std::make_shared<PlaybackBuffer>(request.audio);
+    if ((!request.cameraInput && !request.liveInput && !request.capture) || recordPrivate_->isChecked())
+        m8::Recorder::start(request.media,m8::options(window()),&request);
     image_->attachHistory(request, recordPictures_->isChecked());
     request_ = request;
     instrument_->clear(streamSignalSource(request_));
@@ -1038,6 +1056,9 @@ void LivePage::applySettings()
         return;
     }
     pendingRollover_ = true;
+    if (request_.media.experiment) request_.media.experiment->action(QStringLiteral("切换编码或预览设置"),
+        {{"next_height",settings.preset.x()},{"next_fps",settings.preset.y()},{"next_bitrate",settings.bitrateKbps},
+         {"next_codec",int(settings.codec)},{"next_audio",settings.audio},{"next_preview",settings.previewMode}});
     stop_ = true;
     state_->setText(QStringLiteral("正在保存当前接收片段并切换设置…"));
 #ifdef PSKLAB_QT_MULTIMEDIA
@@ -1054,6 +1075,8 @@ void LivePage::updateLink()
 void LivePage::updateDuration()
 {
     if (controls_) controls_->endUs = seconds_->value() * 1000000LL;
+    if (playback_ && request_.media.experiment)
+        request_.media.experiment->action(QStringLiteral("调整输入时长"),{{"seconds",seconds_->value()}});
 }
 
 void LivePage::restoreSettings(const PipelineSettings& settings)
@@ -1130,6 +1153,7 @@ void LivePage::finish(StreamResult result)
     }
 #endif
     diagnostics::streamFinished(request_, result);
+    if (request_.media.experiment) request_.media.experiment->finish(result.media,&result);
     result_ = std::move(result);
     segments_.append(streamReport(request_, result_));
     if (result_.media.written) nextMediaUs_ = request_.mediaStartUs + result_.mediaDurationUs;

@@ -11,6 +11,8 @@ class QPushButton;
 class QStackedWidget;
 class QTimer;
 class Plot;
+void drawRecordedSignal(Plot& plot, const psk::SignalSnapshot& signal, int view,
+                        psk::SignalNode node, const QString& title, bool keepScale);
 
 class SignalPanel final : public QDialog {
 public:

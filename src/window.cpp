@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "experiment.hpp"
 #include "diagnostics.hpp"
 #include "live_page.hpp"
 #include "signal_panel.hpp"
@@ -201,6 +202,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     topLine->addWidget(choice(pages_, QStringLiteral("误码实验"), 1, "nav"));
     topLine->addWidget(choice(pages_, QStringLiteral("文件传输"), 2, "nav"));
     topLine->addWidget(choice(pages_, QStringLiteral("连续音视频"), 3, "nav"));
+    topLine->addWidget(choice(pages_, QStringLiteral("实验复现"), 4, "nav"));
     topLine->addStretch();
     auto* instrumentButton = button(QStringLiteral("信号分析"), "signalPanelButton");
     instrumentButton->setCheckable(true);
@@ -232,6 +234,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
         if (closeWhenIdle_) close();
     }, instrument_);
     workspaces_->addWidget(livePage_);
+    workspaces_->addWidget(m8::workspace(this));
     body->addWidget(workspaces_, 1);
     outer->addLayout(body, 1);
 
@@ -240,6 +243,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     bottomLine->setContentsMargins(19, 5, 19, 5);
     status_ = label(QStringLiteral("就绪"), "muted");
     bottomLine->addWidget(status_, 1);
+    bottomLine->addWidget(m8::recordingControls(this));
     bottomLine->addWidget(diagnostics::logButton(this));
     bottomLine->addWidget(label(QStringLiteral("Qt %1   /   本机仿真").arg(QString::fromLatin1(qVersion())), "muted"));
     outer->addWidget(bottom);

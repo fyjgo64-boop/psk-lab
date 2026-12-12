@@ -186,6 +186,13 @@ QString eyeReason()
 
 } // namespace
 
+void drawRecordedSignal(Plot& plot, const psk::SignalSnapshot& signal, int view,
+                        psk::SignalNode node, const QString& title, bool keepScale)
+{
+    auto chart = chartFor(signal,static_cast<View>(view),node);
+    plot.setPlot(title, chart.detail, chart.xLabel, chart.yLabel, std::move(chart.traces), {}, false, keepScale);
+}
+
 SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString outputRoot, QWidget* parent,
                          std::function<std::optional<SignalSource>()> activeSource)
     : QDialog(parent, Qt::Window), monitor_(std::move(monitor)), root_(std::move(outputRoot)),

@@ -24,9 +24,13 @@ public:
     bool read(QByteArray bytes, const Block& block, const VideoConfiguration& configuration = {});
     bool complete() const { return buffer_.isEmpty() && clusterRemaining_ <= 0; }
     qsizetype buffered() const { return buffer_.size(); }
+    // Absolute half-open Matroska block boundaries, valid inside the callback.
+    qint64 blockBegin() const { return begin_; }
+    qint64 blockEnd() const { return end_; }
 
 private:
     QByteArray buffer_;
+    qint64 consumed_ = 0, begin_ = 0, end_ = 0;
     qint64 clusterRemaining_ = -2;
     qint64 timestampMs_ = -1;
 };

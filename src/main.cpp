@@ -1,5 +1,6 @@
 #include "window.hpp"
 #include "diagnostics.hpp"
+#include "experiment.hpp"
 #include "live_page.hpp"
 #include "av_container.hpp"
 #include "av_playback.hpp"
@@ -101,6 +102,8 @@ int fileExperiment(const QStringList& arguments)
         request.instrument->setActive(true);
     }
     if (!checkOutputPaths({request.input}, {request.output, request.output + QStringLiteral(".json"), instrumentFile})) return 2;
+    if (options.contains("experiment") || options.contains("experiment-full"))
+        m8::Recorder::start(request,{options.contains("experiment-full") ? m8::Mode::full : m8::Mode::standard});
     const auto result = transferFile(request);
     if (!writeMediaReport(request.output + QStringLiteral(".json"), request, result)) return 3;
     if (request.instrument) {
@@ -137,6 +140,9 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     request.headlessAudio = flag("headless-audio");
     request.avTiming = flag("av-timing");
     request.metricsOnly = flag("metrics-only");
+    const bool experimentRequested = flag("experiment") || flag("experiment-full");
+    if (experimentRequested && (request.metricsOnly ||
+        ((cameraInput || request.liveInput) && !flag("record-private")))) return 2;
     if (flag("replay-frames") && (!flag("preview") || request.metricsOnly)) return 2;
     const auto instrumentFile = optionValue(options, QStringLiteral("instrument"));
     const auto paintTrace = optionValue(options, QStringLiteral("display-trace"));
@@ -212,6 +218,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
 
     const auto save = [&](const StreamResult& result) {
         diagnostics::streamFinished(request, result);
+        if (request.media.experiment) request.media.experiment->finish(result.media,&result);
         if (!writeStreamReport(request.media.output + QStringLiteral(".json"), request, result)) return 3;
         return result.recovered && result.decoderOk && result.audio.error.isEmpty() && result.previewError.isEmpty() ? 0 : 1;
     };
@@ -266,7 +273,11 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         result.media.message = result.capture.error;
         return save(result);
     }
-    if (!flag("preview")) return save(streamVideo(request));
+    const auto recordExperiment = [&] {
+        if (experimentRequested)
+            m8::Recorder::start(request.media,{flag("experiment-full") ? m8::Mode::full : m8::Mode::standard},&request);
+    };
+    if (!flag("preview")) { recordExperiment(); return save(streamVideo(request)); }
 
     StreamDisplay display;
     display.resize(viewSize);
@@ -300,6 +311,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         instrument->show();
     }
     auto playback = std::make_shared<PlaybackBuffer>(request.audio);
+    recordExperiment();
     display.attachHistory(request, flag("replay-frames"));
     std::unique_ptr<AvPlayback> av;
     if (request.audio) av = std::make_unique<AvPlayback>(request);
@@ -508,6 +520,16 @@ static int runLab(QApplication& app)
     }
     Window window;
     window.show();
+    if (arguments.value(1) == "--experiment-capture-check" && arguments.size() == 5) {
+        window.findChild<QComboBox*>("m8Recording")->setCurrentIndex(1);
+        return checkReplayCapture(window,arguments.at(2),arguments.at(3),arguments.at(4).toInt());
+    }
+    if (arguments.value(1) == "--experiment-ui-check" && arguments.size() == 4)
+        return m8::checkWorkspace(window,arguments.at(2),arguments.at(3));
+    if (arguments.value(1) == "--experiment" && arguments.size() == 3) {
+        window.selectPage(4);
+        m8::open(window,arguments.at(2));
+    }
     if (arguments.value(1) == QStringLiteral("--replay-log") && arguments.size() == 3)
         diagnostics::openReplay(window, arguments.at(2));
     if (arguments.value(1) == QStringLiteral("--replay-capture-check") && arguments.size() == 5)

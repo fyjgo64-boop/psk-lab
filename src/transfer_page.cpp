@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "experiment.hpp"
 #include "diagnostics.hpp"
 
 #include <QCheckBox>
@@ -371,6 +372,7 @@ void Window::startMedia()
     request.link.echoSamples = config.channel.echoSamples;
     request.link.fadeDepth = config.channel.fadeDepth;
     request.link.fec = fec_->isChecked();
+    m8::Recorder::start(request,m8::options(this));
     mediaRequest_ = request;
     media_ = {};
     cancelMedia_ = false;

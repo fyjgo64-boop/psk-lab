@@ -1,6 +1,7 @@
 #include "stream.hpp"
 #include "diagnostics.hpp"
 #include "replay.hpp"
+#include "experiment.hpp"
 #include "av_container.hpp"
 #include "bilibili_live.hpp"
 #include "native_preview.hpp"
@@ -399,6 +400,7 @@ struct ProcessLog {
 
 struct PacketResult {
     psk::Delivery frame;
+    std::shared_ptr<psk::PacketIq> iq;
     QString error;
 };
 
@@ -410,6 +412,7 @@ struct Pending {
     std::uint64_t linkRevision;
     quint32 sequence;
     QByteArray payload; // Shared with the worker. Keep until the original verdict, even across UI changes.
+    qint64 sentUs = -1;
 };
 
 struct VideoRateMeter {
@@ -500,6 +503,19 @@ void addVideoTimestampLog(QStringList& arguments)
               << QStringLiteral("-stats_mux_pre_fmt:v") << QStringLiteral("psk-video-ts {tb} {pts} {dts}");
 }
 
+// File A/V shares one Matroska clock. Pacing each FFmpeg input track before
+// encoding can accumulate scheduling delays. A bounded pipe lets us instead
+// regulate the one outgoing byte stream by its actual video timestamps.
+bool paceMuxedFile(const StreamRequest& request)
+{
+#ifdef Q_OS_WIN
+    return !request.capture && !request.liveInput && request.audio;
+#else
+    Q_UNUSED(request);
+    return false;
+#endif
+}
+
 QStringList encodeArguments(const StreamRequest& request, int width, bool deviceClockCapture,
                             const BilibiliLiveSource& bilibili)
 {
@@ -538,7 +554,7 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
         if (request.repeatFile) arguments << QStringLiteral("-stream_loop") << QStringLiteral("-1");
         if (fileInput && request.mediaStartUs > 0)
             arguments << QStringLiteral("-ss") << QString::number(request.mediaStartUs / 1e6, 'f', 6);
-        if (pacedInput) {
+        if (pacedInput && !paceMuxedFile(request)) {
             arguments << QStringLiteral("-re") << QStringLiteral("-readrate_initial_burst") << QStringLiteral("0.06")
                       << QStringLiteral("-readrate_catchup") << (httpInput ? QStringLiteral("1.25") : QStringLiteral("1"));
         }
@@ -604,7 +620,17 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
         << QStringLiteral("-cluster_time_limit") << QStringLiteral("40") << QStringLiteral("-live") << QStringLiteral("1")
         << QStringLiteral("-flush_packets") << QStringLiteral("1");
     if (deviceClockCapture) addVideoTimestampLog(arguments);
-    return arguments << QStringLiteral("pipe:1");
+    arguments << QStringLiteral("pipe:1");
+    if (media.experiment && !media.experiment->liveCopy().isEmpty()) {
+        // The second output remuxes the input packets without decoding them again.
+        arguments << "-map" << "0:v:0";
+        if (request.audio) arguments << "-map" << "0:a:0?";
+        if (!request.controls && media.videoSeconds > 0)
+            arguments << "-t" << QString::number(media.videoSeconds);
+        arguments << "-map_metadata" << "-1" << "-c" << "copy" << "-fs" << "268435456"
+                  << "-f" << "matroska" << media.experiment->liveCopy();
+    }
+    return arguments;
 }
 
 QStringList decodeArguments(const StreamRequest& request, bool deviceClockCapture)
@@ -1259,7 +1285,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     }
     // Bound FFmpeg's output while the modem drains. This also leaves room to close a congested segment cleanly.
     const bool fastFile = !request.capture && !request.liveInput && !request.audio && media.videoFps > 60;
-    if (autoBitrate || fastFile) {
+    const bool muxClock = paceMuxedFile(request);
+    if (autoBitrate || fastFile || muxClock) {
         if (!encoderOutput.enableBackpressure()) {
             report.message = QStringLiteral("无法创建编码器发送管道。");
             terminate(decoder);
@@ -1298,6 +1325,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     std::deque<BufferedRead> compressedReads;
     QByteArray rawPreview;
     RawAvReader avReader, nativeReader;
+    RawAvReader muxReader;
+    qint64 clockBaseNs = -1, clockThroughNs = 0;
     const RawAvReader::Block nativeBlock = [&](AvTrack track, qint64 pts, QByteArrayView data) {
         return track != AvTrack::video || native->packet(pts, data);
     };
@@ -1351,16 +1380,20 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         }
         sendHash.addData(bytes);
         report.sourceBytes += bytes.size();
-        pending.push_back({QtConcurrent::run(&pool, [link = selected.config, bytes, index, end, observation] {
+        const auto sentUs = media.experiment ? media.experiment->elapsedUs() : -1;
+        pending.push_back({QtConcurrent::run(&pool, [link = selected.config, bytes, index, end, observation, record = media.experiment] {
             PacketResult packet;
             try {
                 const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.constData());
-                packet.frame = psk::transmit(link, {data, data + bytes.size()}, index, end, observation);
+                auto taps = observation;
+                if (record) packet.iq = record->taps();
+                taps.iq = packet.iq.get();
+                packet.frame = psk::transmit(link, {data, data + bytes.size()}, index, end, taps);
             } catch (const std::exception& error) {
                 packet.error = QString::fromUtf8(error.what());
             }
             return packet;
-        }), started, end, selected.config, selected.revision, index, bytes});
+        }), started, end, selected.config, selected.revision, index, bytes, sentUs});
     };
 
     const auto submitBytes = [&](qsizetype size, bool end, qint64 now) {
@@ -1433,9 +1466,11 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                     encoderInput.close();
                     captureClosed = true;
                 }
-                if (request.audio && captureBaseMs < 0 && (!frame.isNull() || !sample.pcm.isEmpty())) captureBaseMs = sample.ptsMs;
+                if (request.audio && captureBaseMs < 0 && (sample.hasVideo() || !sample.pcm.isEmpty())) captureBaseMs = sample.ptsMs;
                 if (!sample.pcm.isEmpty()) {
-                    const auto block = rawAvBlock(AvTrack::audio, std::max<qint64>(0, sample.ptsMs - captureBaseMs), sample.pcm);
+                    const auto pts = std::max<qint64>(0, sample.ptsMs - captureBaseMs);
+                    if (media.experiment) media.experiment->pcm(pts, sample.pcm, true);
+                    const auto block = rawAvBlock(AvTrack::audio, pts, sample.pcm);
                     if (!encoderInput.write(block.constData(), block.size())) {
                         report.message = QStringLiteral("向编码器写入麦克风音频失败。");
                         break;
@@ -1463,6 +1498,11 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                     }
                     const QByteArrayView pixels = request.cameraNv12 ? QByteArrayView(sample.nv12)
                         : QByteArrayView(reinterpret_cast<const char*>(frame.constBits()), captureBytes);
+                    if (media.experiment) {
+                        const auto pts = request.audio ? std::max<qint64>(0,sample.ptsMs-captureBaseMs)
+                            : mediaTime(static_cast<qint64>(result.capturedFrames))/1000;
+                        media.experiment->camera(pts,pixels,QSize(width,media.videoHeight),request.cameraNv12);
+                    }
                     const auto block = request.audio
                         ? rawAvBlock(AvTrack::video, std::max<qint64>(0, sample.ptsMs - captureBaseMs), pixels)
                         : QByteArray::fromRawData(pixels.data(), pixels.size());
@@ -1567,13 +1607,25 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             }
             break;
         }
-        const auto readSize = result.encoderBackpressure
+        auto readSize = result.encoderBackpressure
             ? std::min<qint64>(available, std::max<qsizetype>(0, fileReadLimit - compressed.size())) : available;
+        if (muxClock) {
+            readSize = now < clockThroughNs ? 0 : std::min<qint64>(readSize,4096);
+        }
         if (readSize > 0) {
             if (result.firstCompressedMs == 0) result.firstCompressedMs = ms(now);
             const auto data = encoderOutput.read(readSize);
             if (data.size() != readSize) {
                 report.message = QStringLiteral("读取编码器发送管道失败。");
+                break;
+            }
+            if (muxClock && !muxReader.read(data,[&](AvTrack track,qint64 pts,QByteArrayView) {
+                    if (track!=AvTrack::video) return true;
+                    if (clockBaseNs<0) clockBaseNs=now-pts*1000000;
+                    clockThroughNs=clockBaseNs+pts*1000000;
+                    return true;
+                })) {
+                report.message = QStringLiteral("无法读取发送端视频时间戳。");
                 break;
             }
             compressed += data;
@@ -1646,6 +1698,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             ++delays[bucket];
             ++delayCount;
             const bool valid = frame.valid && frame.finalFrame == waiting.last;
+            if (media.experiment) media.experiment->packet(waiting.link,waiting.linkRevision,waiting.sequence,
+                waiting.last,waiting.payload,frame,delivered->iq,latency,queuedCompressedBytes,waiting.sentUs);
             if (autoBitrate) rateMeter.observe(waiting.linkRevision, now, valid ? frame.payload.size() : 0,
                 airtime, waiting.payload.size() == packetSize);
             if (valid) {
@@ -1727,6 +1781,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                         audio.decodedSamples += samples;
                         nextAudioSample += samples;
                         pcmHash.addData(payload);
+                        if (media.experiment) media.experiment->pcm(pts,payload);
                         if (preview) preview({{}, payload.toByteArray(), pts}, result);
                     }
                     return true;
@@ -1785,6 +1840,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         if (preview && now >= nextPreviewNs) {
             nextPreviewNs = now + 33000000;
             result.wallMs = ms(now);
+            if (media.experiment) media.experiment->metrics(result);
             if (request.replay) request.replay->observe(result);
             preview({}, result);
         }
@@ -1948,6 +2004,7 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
     for (const auto count : stats.tones) allocation.append(frameCount(count));
     QJsonObject json{
         {"version", QCoreApplication::applicationVersion()}, {"run_id", media.runId},
+        {"experiment",media.experiment ? QFileInfo(media.experiment->path()).fileName() : QString{}},
         {"input", request.liveInput ? QUrl(media.input).toDisplayString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment)
                                     : media.input},
         {"output", request.metricsOnly ? QJsonValue() : QJsonValue(media.output)}, {"status", stats.message},

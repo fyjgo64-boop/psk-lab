@@ -130,6 +130,7 @@ private:
     QWidget* nativeSurface_ = nullptr;
     std::shared_ptr<NativePreview> native_;
     std::shared_ptr<diagnostics::ReplayHistory> history_;
+    std::shared_ptr<m8::Recorder> experiment_;
     int inferredFps_ = 0;
     QString nativeFallback_;
     QElapsedTimer presentation_;
@@ -237,6 +238,7 @@ private:
     QCheckBox* hwInput_ = nullptr;
     QCheckBox* audio_ = nullptr;
     QCheckBox* recordPictures_ = nullptr;
+    QCheckBox* recordPrivate_ = nullptr;
     QLineEdit* input_ = nullptr;
     QLineEdit* output_ = nullptr;
     StreamDisplay* image_ = nullptr;

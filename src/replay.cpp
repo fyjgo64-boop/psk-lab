@@ -1,8 +1,13 @@
 #include "replay.hpp"
+#include "experiment.hpp"
+#include "window.hpp"
 #include "stream.hpp"
 
 #include <QBuffer>
 #include <QComboBox>
+#include <QDialog>
+#include <QDir>
+#include <QRegularExpression>
 #include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -156,6 +161,22 @@ public:
         navigation->addWidget(previous);
         navigation->addWidget(next);
         navigation->addWidget(outcome_);
+        navigation->addWidget(experiment_);
+        experiment_->setToolTip(QStringLiteral("仅在关联的本机实验包已写完后可打开"));
+        connect(experiment_,&QPushButton::clicked,this,[this]{
+            auto* dialog=dynamic_cast<QDialog*>(window());
+            auto* app=dialog?dynamic_cast<Window*>(dialog->parentWidget()):nullptr;
+            const auto base=m8::directory();
+            const QFileInfo file(QDir(base),archiveName_);
+            if (!app || base.isEmpty() || !file.isFile() || file.isSymLink()
+                || file.canonicalPath()!=base) {
+                status_->setText(QStringLiteral("未找到对应的本机实验包。请等写入完成，或在实验复现页手动导入。"));
+                return;
+            }
+            dialog->hide();
+            app->selectPage(4);
+            m8::open(*app,file.absoluteFilePath());
+        });
         auto* middle = new QHBoxLayout;
         picture_->setObjectName(QStringLiteral("replayPicture"));
         picture_->setMinimumSize(320, 180);
@@ -276,6 +297,7 @@ private:
         play_->setEnabled(false);
         seek_->setEnabled(false);
         outcome_->setEnabled(false);
+        experiment_->hide();
         picture_->image = {};
         picture_->placeholder = message;
         picture_->update();
@@ -297,6 +319,9 @@ private:
         const auto& row = rows_[i];
         const auto details = row.value("details").toObject();
         const auto run = details.value("run_id").toString();
+        archiveName_ = details.value("experiment").toString();
+        static const QRegularExpression validName(QStringLiteral("^[0-9]{8}-[0-9]{6}-[0-9]{3}-[a-f0-9]{32}\\.pskexp$"));
+        experiment_->setVisible(validName.match(archiveName_).hasMatch());
         outcomeIndex_ = -1;
         for (int j = i + 1; !run.isEmpty() && j < static_cast<int>(rows_.size()); ++j) {
             if (rows_[j].value("stage") == "stream" && rows_[j].value("details").toObject().value("run_id") == run) {
@@ -411,6 +436,8 @@ private:
     QComboBox* events_ = new QComboBox;
     QPushButton* outcome_ = new QPushButton(QStringLiteral("片段结果"));
     int outcomeIndex_ = -1;
+    QPushButton* experiment_ = new QPushButton(QStringLiteral("打开 M8"));
+    QString archiveName_;
     QLabel* status_ = new QLabel;
     Picture* picture_ = new Picture;
     QLabel* metrics_ = new QLabel;
