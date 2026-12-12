@@ -1,0 +1,50 @@
+variant 0  errors=0  margin=0.9797705802  eye=1.959549998  worst_index=709
+variant 1  errors=0  margin=0.2914163995  eye=0.5828335606  worst_index=21
+variant 2  errors=0  margin=0.2995783293  eye=0.5991574225  worst_index=21
+variant 3  errors=0  margin=0.07843547209  eye=0.1568709442  worst_index=39
+variant 4  errors=0  margin=0.2924923533  eye=0.5849855249  worst_index=21
+variant 5  errors=0  margin=0.07665860794  eye=0.1533172159  worst_index=39
+variant 6  errors=0  margin=0.07880923096  eye=0.1576184619  worst_index=39
+variant 7  errors=53  margin=-0.004246410283  eye=-0.008466225362  worst_index=801
+index=46 sent=0 z=0.0008923267561 wide=-1.102000025
+offset -5 bit=0 contribution=1.329760205e-05
+offset -4 bit=1 contribution=0.0005430109856
+offset -3 bit=0 contribution=0.005737208148
+offset -2 bit=1 contribution=-0.001137786825
+offset -1 bit=1 contribution=0.2537380576
+offset 0 bit=0 contribution=-0.5178502979
+offset 1 bit=1 contribution=0.254521784
+offset 2 bit=0 contribution=0.0002580470171
+offset 3 bit=0 contribution=0.005608261069
+offset 4 bit=0 contribution=-0.0005264158929
+offset 5 bit=1 contribution=-1.28390457e-05
+offset_test 0.4 -20 248
+offset_test 0.4 -12 158
+offset_test 0.4 -6 131
+offset_test 0.4 0 53
+offset_test 0.4 6 136
+offset_test 0.4 12 158
+offset_test 0.4 20 264
+offset_test 0.4 64 406
+offset_test 1 -20 251
+offset_test 1 -12 0
+offset_test 1 -6 0
+offset_test 1 0 0
+offset_test 1 6 0
+offset_test 1 12 0
+offset_test 1 20 261
+offset_test 1 64 496
+0 sync=0 recovered=3199 errors=0 lock=0 estimate=0 rms=1.035852975
+0 sync=1 recovered=3199 errors=0 lock=1 estimate=-0.05493061286 rms=1.02950465
+45 sync=0 recovered=3199 errors=0 lock=0 estimate=0 rms=0.7321883279
+45 sync=1 recovered=3199 errors=0 lock=1 estimate=44.97613969 rms=1.029512709
+90 sync=0 recovered=9??? errors=9 lock=0 estimate=0 rms=0.005548236427
+90 sync=1 recovered=3199 errors=0 lock=1 estimate=89.9714673 rms=1.030330403
+180 sync=0 recovered=??66 errors=16 lock=0 estimate=0 rms=1.035852975
+180 sync=1 recovered=3199 errors=0 lock=1 estimate=179.9450694 rms=1.02950465
+threshold 0 value=0.4230610751 recovered=319? errors=1
+threshold 2 value=0.1215599184 recovered=319? errors=1
+threshold 2.9 value=0.006946155113 recovered=319? errors=1
+threshold 3 value=-0.005071020244 recovered=3199 errors=0
+threshold 4 value=-0.1179309631 recovered=3199 errors=0
+threshold 12 value=-0.6746466726 recovered=3199 errors=0

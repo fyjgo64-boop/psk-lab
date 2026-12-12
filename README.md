@@ -2,6 +2,8 @@
 
 Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可运行。默认用 8 kHz 采样、5 ms 码元、1 kHz 载波和 128 阶频率采样 FIR，以 200 bit/s BPSK 收发示例 `3199` 的 16 位 BCD。默认输出目录为可执行文件旁的 `results`。当前源码版本为 1.3.1，按 M0–M7 验收。 [项目实施指导书](docs/项目实施指导书.md)
 
+先读 [原指导书精读 · 从 3199 到抽样判决](output/pdf/PSK_Lab_原指导书精读.pdf)。第 3–18 页拆解原题和收发链路，第 19–30 页用五道思考题、分段滤波和相位实验定位误码。第 31–40 页可跟着纸笔推导，第 42–45 页是分开的习题与解答。[第 15 位逐点复算及对照数据](docs/data/passband-primer/README.md)
+
 复习时可在 [M0–M7 程序设计与通信原理讲义](docs/PSK_Lab_M0-M7_程序设计与通信原理.pdf) 沿真实源码读采样、FIR、同步、FFT、均衡和音视频重采样。新增的 [M8 实验复现](#m8-实验复现) 结合实际接收时间轴与训练波形，解释相邻帧之间的 4.654 秒停顿。 [完整参考本与注释附录](docs/PSK_Lab_M0-M7_带注释源码与通信原理.pdf) · [代码导航](docs/M0-M7代码讲解.md) · [TeX 工程](docs/m0-m7-xelatex/README.md)
 
 [课程设计报告 · Word](docs/PSK_Lab_课程设计报告_综合复测版.docx) · [课程设计报告 · PDF](docs/PSK_Lab_课程设计报告_综合复测版.pdf) · [十项核验、整片对照和摄像头实测](docs/实验报告.md#综合复测与勘误) · [测量数据](docs/data/course-retest/results.json)
