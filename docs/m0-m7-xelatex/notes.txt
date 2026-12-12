@@ -93,6 +93,7 @@ Window::updateBerSurface => 将 Eb/N₀ 扫点和实际采样率作为两个轴�
 Window::exportCsv => 将测量点、误码数、采样率和相关参数原样导出，便于独立画图与复算。
 
 [src/check.cpp]
+adaptivePackets => 重放短分组，检查开关 FEC、空负载、全零负载、真实选阶、反馈和训练开销。再用回波检查同一帧内多种阶数，以及弱信道拒收。
 require,distance => 用统一断言报告失败，向量对照取最大复误差以捕捉跨块和边界的差异。
 filters => 扫四采样率、各阶与两类滤波器，核对设计复响应、对称、Nyquist 零点、半样点和 FFT 往返。
 baseLink => 检验前导零、无噪多阶 PSK、标准采样率与滤波阶组合，以及频偏、延时、ppm 注入的恢复。
@@ -145,11 +146,14 @@ processCpuMicroseconds => 以本机进程计时换算 CPU 时间，给墙钟吞�
 >struct Delivery => 有效负载、CRC 判定、纠错前错位、模拟样点、子载波分配及计算用时分别供业务层读取。
 
 [src/link.cpp]
+scrambleOfdm => 按编码位序异或同一串伪随机位，减少补零造成的外角聚集。每帧重置，XOR 两次抵消。解扰保留原有误码位置，不具有纠错能力。
+>const double penalty = adaptive => 估计增益和校正导频都引入额外误差。用四次训练和四条导频的实际能量估算损失，深衰落处不应按名义 SNR 选阶。
+>if (adaptive) scrambleOfdm(burst.decoded); => 先裁掉为填满最后一个 OFDM 符号而补的调制位，解扰后再统计误码、解交织和译码。分组内补零仍受 CRC 保护。
 appendBits,readBits => 物理映射使用高位先行的比特组，取到末尾不足位可补零，接收按原长度裁回。
 appendWord,readWord => 定义通信头及校验字的字节序，使帧里多字节字段能被一致地复原。
 crc32 => 在实际受保护字节区计算 CRC32，接收端对纠错后的同一区间复算。
 frameBits => 组织 magic、顺序、长度、末帧、填充和 CRC。启用 FEC 时作 Hamming(7,4) 按列编码交织。
-parseFrame => 解交织并由综合定位单错，复原原始帧，再以头部、序号、长度及 CRC 判定是否交付。
+parseFrame => 按列解交织。非零综合征指示译码器尝试翻转哪一位，两位出错可能导致误纠。验证帧头、序号、长度和覆盖填充的 CRC，失败就拒收。
 channel => 按每批样点的平均发射功率归一，作用于复衰落、延时回波和复 AWGN，采样 SNR 按统一功率口径设置。
 rootRaisedCosine => 生成有限根升余弦脉冲，特别处理解析式的可去奇点，统一成形和匹配滤波尺度。
 singleCarrier => 发送端先上采样并成形，训练后估计复增益，接收再匹配滤波、补偿和抽样判决。
@@ -158,8 +162,8 @@ gray,inverseGray => QAM 沿两个坐标轴用 Gray 标签减少相邻格点错�
 mapSymbol,unmapSymbol => PSK 按相角，方形 QAM 按归一化 I/Q 网格映射与就近判决，QPSK 有等价象限快路径。
 appendSymbol => IFFT 后按有效载波数还原发射尺度，再把尾部十六点复制到 OFDM 符号前。
 toFrequency => 按已知块边界跳过 CP，FFT 取回与发射端对应的子载波尺度。
-chooseWidth => 对估计 SNR 使用阶梯门限，输出逐载波位宽，随质量允许使用较高的 QAM 阶数。
-ofdm => 用训练和空载波噪声估计每个增益与 SNR，分配数据载波并插导频。接收逐块用导频校正再均衡和判决。
+chooseWidth => 把有效 SNR 再减去 1 dB 余量，依次比较 36、29、22、17、12 dB 门限。返回每条数据载波每个符号的比特数，发收两端使用同一分配表。
+ofdm => 自适应模式对四个训练符号的复数观测求平均，噪声用 96 个空频点的单次功率求平均。按每条载波的均衡误差估计选阶。固定模式仍有一个训练符号。
 >const double noisePower = => 用空 FFT 位置上的接收能量作噪声估计。同一训练突发为每条载波估计复传递函数。
 >pilotCorrection /= pilotEnergy => 四条导频以训练频响为参考求共同复增益，避免每个块的整体漂移重复混入判决。
 >const std::size_t feedback = => 自适应反馈用每数据载波三位 BPSK 模型计入模拟空口，固定分配则只计训练。
@@ -242,7 +246,7 @@ streamVideo => 负责业务全链路，编码器字节按序分帧，校验后�
 >const bool congested = => 同时检查队列压力与空口能力，编码更新按新片段生效，手动模式保留硬上限。
 >nextAirNs = readyNs => 按上一帧的模拟空口完成时刻和当前入队起点安排串行交付。
 >recvHash.addData => 接收哈希随实际交付负载累积，落盘和解码均读自通过有效性判定的恢复数据。
-streamReport,writeStreamReport => 生成各层机器可读的帧数、校验、延迟、资源、时钟、积压和参数变化位置，便于独立复算。
+streamReport,writeStreamReport => 累计六种阶数的子载波分配次数和实际模拟样点。每个 OFDM 分组分配 36 条数据载波，统计时不能把分配次数当成视频帧数或调制符号总数。
 
 [src/av_container.hpp]
 complete,buffered => 用解析器剩余字节判断是否消费到完整容器边界，头部、配置与媒体内容由不同回调处理。

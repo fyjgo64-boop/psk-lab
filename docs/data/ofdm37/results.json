@@ -1,0 +1,2098 @@
+{
+  "date": "2026-12-12",
+  "baseline": "721e4e1",
+  "modem": "e245651",
+  "source": {
+    "codec_name": "h264",
+    "width": 2560,
+    "height": 1394,
+    "r_frame_rate": "30/1",
+    "duration": "374.733300",
+    "nb_frames": "11242"
+  },
+  "source_description": "Screen recording 2026-01-01 195435, video track only",
+  "controls": {
+    "before": {
+      "packets": [
+        {
+          "payload_bytes": 16,
+          "seq587": {
+            "errors": 9,
+            "syndromes": 8,
+            "crc": 0,
+            "samples": 4376,
+            "QAM64": 0,
+            "QAM256": 36
+          },
+          "fec": {
+            "single": "7/7",
+            "separated": "1/1",
+            "same-word-rejected": "1/1"
+          },
+          "batch4096": {
+            "errors": 1459,
+            "syndromes": 1457,
+            "rejected": 2,
+            "QAM64": 499,
+            "QAM256": 146957,
+            "samples": 17942176
+          }
+        },
+        {
+          "payload_bytes": 1024,
+          "seq587": {
+            "errors": 0,
+            "syndromes": 0,
+            "crc": 1,
+            "samples": 4376,
+            "QAM64": 0,
+            "QAM256": 36
+          },
+          "fec": {
+            "single": "7/7",
+            "separated": "1/1",
+            "same-word-rejected": "1/1"
+          },
+          "batch4096": {
+            "errors": 7,
+            "syndromes": 7,
+            "rejected": 0,
+            "QAM64": 499,
+            "QAM256": 146957,
+            "samples": 17942176
+          }
+        }
+      ]
+    },
+    "pn-only": {
+      "packets": [
+        {
+          "payload_bytes": 16,
+          "seq587": {
+            "errors": 0,
+            "syndromes": 0,
+            "crc": 1,
+            "samples": 4376,
+            "QAM64": 0,
+            "QAM256": 36
+          },
+          "fec": {
+            "single": "7/7",
+            "separated": "1/1",
+            "same-word-rejected": "1/1"
+          },
+          "batch4096": {
+            "errors": 8,
+            "syndromes": 8,
+            "rejected": 0,
+            "QAM64": 499,
+            "QAM256": 146957,
+            "samples": 17942176
+          }
+        },
+        {
+          "payload_bytes": 1024,
+          "seq587": {
+            "errors": 0,
+            "syndromes": 0,
+            "crc": 1,
+            "samples": 4376,
+            "QAM64": 0,
+            "QAM256": 36
+          },
+          "fec": {
+            "single": "7/7",
+            "separated": "1/1",
+            "same-word-rejected": "1/1"
+          },
+          "batch4096": {
+            "errors": 10,
+            "syndromes": 10,
+            "rejected": 0,
+            "QAM64": 499,
+            "QAM256": 146957,
+            "samples": 17942176
+          }
+        }
+      ]
+    },
+    "estimate-only": {
+      "packets": [
+        {
+          "payload_bytes": 16,
+          "seq587": {
+            "errors": 0,
+            "syndromes": 0,
+            "crc": 1,
+            "samples": 4616,
+            "QAM64": 0,
+            "QAM256": 36
+          },
+          "fec": {
+            "single": "7/7",
+            "separated": "1/1",
+            "same-word-rejected": "1/1"
+          },
+          "batch4096": {
+            "errors": 21,
+            "syndromes": 21,
+            "rejected": 0,
+            "QAM64": 32649,
+            "QAM256": 114807,
+            "samples": 20123856
+          }
+        },
+        {
+          "payload_bytes": 1024,
+          "seq587": {
+            "errors": 0,
+            "syndromes": 0,
+            "crc": 1,
+            "samples": 4616,
+            "QAM64": 0,
+            "QAM256": 36
+          },
+          "fec": {
+            "single": "7/7",
+            "separated": "1/1",
+            "same-word-rejected": "1/1"
+          },
+          "batch4096": {
+            "errors": 0,
+            "syndromes": 0,
+            "rejected": 0,
+            "QAM64": 32649,
+            "QAM256": 114807,
+            "samples": 20123856
+          }
+        }
+      ]
+    },
+    "after": {
+      "packets": [
+        {
+          "payload_bytes": 16,
+          "seq587": {
+            "errors": 0,
+            "syndromes": 0,
+            "crc": 1,
+            "samples": 4616,
+            "QAM64": 0,
+            "QAM256": 36
+          },
+          "fec": {
+            "single": "7/7",
+            "separated": "1/1",
+            "same-word-rejected": "1/1"
+          },
+          "batch4096": {
+            "errors": 0,
+            "syndromes": 0,
+            "rejected": 0,
+            "QAM64": 32649,
+            "QAM256": 114807,
+            "samples": 20123856
+          }
+        },
+        {
+          "payload_bytes": 1024,
+          "seq587": {
+            "errors": 0,
+            "syndromes": 0,
+            "crc": 1,
+            "samples": 4616,
+            "QAM64": 0,
+            "QAM256": 36
+          },
+          "fec": {
+            "single": "7/7",
+            "separated": "1/1",
+            "same-word-rejected": "1/1"
+          },
+          "batch4096": {
+            "errors": 0,
+            "syndromes": 0,
+            "rejected": 0,
+            "QAM64": 32649,
+            "QAM256": 114807,
+            "samples": 20123856
+          }
+        }
+      ]
+    }
+  },
+  "packet_587": [
+    {
+      "case": "before",
+      "tx_time_mean_power": 2.30173,
+      "normalization_scale": 0.659133,
+      "symbols": 1836,
+      "wrong_symbols": 9,
+      "zero_gray_words": 1783,
+      "evm_percent": 2.325622
+    },
+    {
+      "case": "after",
+      "tx_time_mean_power": 0.99941,
+      "normalization_scale": 1.0003,
+      "symbols": 1836,
+      "wrong_symbols": 0,
+      "zero_gray_words": 26,
+      "evm_percent": 1.33755
+    }
+  ],
+  "recordings": [
+    {
+      "requested_height": 360,
+      "requested_fps": 30,
+      "requested_video_kbps": 900,
+      "requested_seconds": 0,
+      "codec": "HEVC",
+      "hardware_input": true,
+      "preview_mode": "native",
+      "qt_platform": "offscreen",
+      "workers": 3,
+      "backend": "CPU",
+      "sample_rate_hz": 4000000,
+      "snr_db": 37,
+      "seed": 3199,
+      "link": 2,
+      "echo_gain": 0,
+      "fec": true,
+      "packet_frames": 42291,
+      "packet_errors": 0,
+      "wire_bits": 615756960,
+      "wire_errors": 0,
+      "hamming_syndromes": 0,
+      "tone_counts": [
+        0,
+        0,
+        0,
+        0,
+        335933,
+        1186543
+      ],
+      "simulated_samples": 207717416,
+      "effective_air_bps": 6222640.243127857,
+      "packet_p95_ms": 47,
+      "tx_bytes": 40392211,
+      "rx_bytes": 40392211,
+      "wall_ms": 379519.0364,
+      "encoded_frames": 11242,
+      "decoded_frames": 11242,
+      "presented_frames": 11242,
+      "preview_dropped_frames": 0,
+      "unpresented_frames": 0,
+      "video_lost_frames": 0,
+      "decoded_preview_width": 640,
+      "decoded_preview_height": 348,
+      "presentation_fps": 30.004222707982727,
+      "playback_kept_up": true,
+      "realtime_failures": [],
+      "written": true,
+      "preset": "360p30",
+      "exit": 0,
+      "target": 11242,
+      "actual_link": true,
+      "tone_check": true,
+      "sha_ok": true,
+      "pts_ok": true,
+      "max_pts_rounding_ms": 0.333333,
+      "nvdec_handoffs": 11242,
+      "passed": true,
+      "quality": {
+        "error": "",
+        "frames": 11242,
+        "psnr_db": 28.398948,
+        "ssim": 0.916191
+      },
+      "last_observed_packet": {
+        "sequence": 42276,
+        "payload_bits": 8192,
+        "evm_percent": 1.2733673561932672,
+        "frame_valid": true,
+        "bit_errors": 0,
+        "data_tones": [
+          {
+            "center_hz": -1250000,
+            "evm_percent": 1.6765454236070552,
+            "index": -20,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.86028974551427
+          },
+          {
+            "center_hz": -1187500,
+            "evm_percent": 1.303022730020063,
+            "index": -19,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.83936330747842
+          },
+          {
+            "center_hz": -1125000,
+            "evm_percent": 1.4830291320871578,
+            "index": -18,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.83979950047046
+          },
+          {
+            "center_hz": -1000000,
+            "evm_percent": 1.1581760136662118,
+            "index": -16,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.7729920936426
+          },
+          {
+            "center_hz": -937500,
+            "evm_percent": 0.9329946139858972,
+            "index": -15,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.77914353336841
+          },
+          {
+            "center_hz": -875000,
+            "evm_percent": 1.1449003438994796,
+            "index": -14,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.84442791547809
+          },
+          {
+            "center_hz": -812500,
+            "evm_percent": 1.2860564733344646,
+            "index": -13,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.76998261784719
+          },
+          {
+            "center_hz": -750000,
+            "evm_percent": 0.9361197057365813,
+            "index": -12,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.78992658958449
+          },
+          {
+            "center_hz": -687500,
+            "evm_percent": 0.8850163854201121,
+            "index": -11,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.81486059777532
+          },
+          {
+            "center_hz": -625000,
+            "evm_percent": 0.891535757325401,
+            "index": -10,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.80551937185365
+          },
+          {
+            "center_hz": -562500,
+            "evm_percent": 1.2056598938436804,
+            "index": -9,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.78086725558898
+          },
+          {
+            "center_hz": -500000,
+            "evm_percent": 1.0887630130441173,
+            "index": -8,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.80663545482467
+          },
+          {
+            "center_hz": -375000,
+            "evm_percent": 1.0749037376742467,
+            "index": -6,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.805599855387726
+          },
+          {
+            "center_hz": -312500,
+            "evm_percent": 1.3036073396212788,
+            "index": -5,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.796148933088034
+          },
+          {
+            "center_hz": -250000,
+            "evm_percent": 1.2755452454985312,
+            "index": -4,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.751197061519385
+          },
+          {
+            "center_hz": -187500,
+            "evm_percent": 1.5688467663712489,
+            "index": -3,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.785614315501356
+          },
+          {
+            "center_hz": -125000,
+            "evm_percent": 1.0202824260665238,
+            "index": -2,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.804091857233566
+          },
+          {
+            "center_hz": -62500,
+            "evm_percent": 1.31132155446908,
+            "index": -1,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.76838023042797
+          },
+          {
+            "center_hz": 62500,
+            "evm_percent": 0.9673980176967389,
+            "index": 1,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.801137124227985
+          },
+          {
+            "center_hz": 125000,
+            "evm_percent": 1.3099763197282959,
+            "index": 2,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.81294287730759
+          },
+          {
+            "center_hz": 187500,
+            "evm_percent": 1.6242854022129931,
+            "index": 3,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.76230303474985
+          },
+          {
+            "center_hz": 250000,
+            "evm_percent": 1.1631179939129865,
+            "index": 4,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.80454830065233
+          },
+          {
+            "center_hz": 312500,
+            "evm_percent": 1.2697086671687237,
+            "index": 5,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.769721434992285
+          },
+          {
+            "center_hz": 375000,
+            "evm_percent": 1.1795725060973883,
+            "index": 6,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.79404917708149
+          },
+          {
+            "center_hz": 500000,
+            "evm_percent": 1.1425679907020247,
+            "index": 8,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.783884157754734
+          },
+          {
+            "center_hz": 562500,
+            "evm_percent": 1.2256499860539756,
+            "index": 9,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.76009928624994
+          },
+          {
+            "center_hz": 625000,
+            "evm_percent": 1.473994853800315,
+            "index": 10,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.78432878557727
+          },
+          {
+            "center_hz": 687500,
+            "evm_percent": 1.5982734252468898,
+            "index": 11,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.788589916074955
+          },
+          {
+            "center_hz": 750000,
+            "evm_percent": 1.681312076756821,
+            "index": 12,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.79084182242246
+          },
+          {
+            "center_hz": 812500,
+            "evm_percent": 1.0516561084492326,
+            "index": 13,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.78840689458841
+          },
+          {
+            "center_hz": 875000,
+            "evm_percent": 1.2588500323692768,
+            "index": 14,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.80364947822132
+          },
+          {
+            "center_hz": 937500,
+            "evm_percent": 0.9575097712474253,
+            "index": 15,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.79462677418626
+          },
+          {
+            "center_hz": 1000000,
+            "evm_percent": 1.390669954147437,
+            "index": 16,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.77411120684232
+          },
+          {
+            "center_hz": 1125000,
+            "evm_percent": 1.6988152281494215,
+            "index": 18,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.839620077026815
+          },
+          {
+            "center_hz": 1187500,
+            "evm_percent": 1.465164823323673,
+            "index": 19,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.84754302917063
+          },
+          {
+            "center_hz": 1250000,
+            "evm_percent": 1.393350499853644,
+            "index": 20,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.79518747212401
+          }
+        ]
+      },
+      "previous_rejections": 2,
+      "previous_packets": 42295,
+      "previous_pre_fec": 568,
+      "previous_output_saved": false,
+      "qam256_percent": 77.93509,
+      "ber_before_fec": 0.0
+    },
+    {
+      "requested_height": 720,
+      "requested_fps": 60,
+      "requested_video_kbps": 1800,
+      "requested_seconds": 0,
+      "codec": "HEVC",
+      "hardware_input": true,
+      "preview_mode": "native",
+      "qt_platform": "offscreen",
+      "workers": 3,
+      "backend": "CPU",
+      "sample_rate_hz": 8000000,
+      "snr_db": 37,
+      "seed": 3199,
+      "link": 2,
+      "echo_gain": 0,
+      "fec": true,
+      "packet_frames": 86341,
+      "packet_errors": 0,
+      "wire_bits": 1257124960,
+      "wire_errors": 0,
+      "hamming_syndromes": 0,
+      "tone_counts": [
+        0,
+        0,
+        0,
+        0,
+        679562,
+        2428714
+      ],
+      "simulated_samples": 423842056,
+      "effective_air_bps": 12738315.557818338,
+      "packet_p95_ms": 45,
+      "tx_bytes": 84359904,
+      "rx_bytes": 84359904,
+      "wall_ms": 375159.0379,
+      "encoded_frames": 22484,
+      "decoded_frames": 22484,
+      "presented_frames": 22484,
+      "preview_dropped_frames": 0,
+      "unpresented_frames": 0,
+      "video_lost_frames": 0,
+      "decoded_preview_width": 1280,
+      "decoded_preview_height": 698,
+      "presentation_fps": 60.001766389233225,
+      "playback_kept_up": true,
+      "realtime_failures": [],
+      "written": true,
+      "preset": "720p60",
+      "exit": 0,
+      "target": 22484,
+      "actual_link": true,
+      "tone_check": true,
+      "sha_ok": true,
+      "pts_ok": true,
+      "max_pts_rounding_ms": 0.333333,
+      "nvdec_handoffs": 22484,
+      "passed": true,
+      "quality": {
+        "error": "",
+        "frames": 22484,
+        "psnr_db": 32.775544,
+        "ssim": 0.971762
+      },
+      "last_observed_packet": {
+        "sequence": 86340,
+        "payload_bits": 0,
+        "evm_percent": 1.4993131438402272,
+        "frame_valid": true,
+        "bit_errors": 0,
+        "data_tones": [
+          {
+            "center_hz": -2500000,
+            "evm_percent": 1.3729535200638052,
+            "index": -20,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.436607752774364
+          },
+          {
+            "center_hz": -2375000,
+            "evm_percent": 1.1774707500572432,
+            "index": -19,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.37744216380088
+          },
+          {
+            "center_hz": -2250000,
+            "evm_percent": 1.1412714622694022,
+            "index": -18,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.44379454027081
+          },
+          {
+            "center_hz": -2000000,
+            "evm_percent": 1.394714184307664,
+            "index": -16,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.46218811150722
+          },
+          {
+            "center_hz": -1875000,
+            "evm_percent": 1.4906606061342298,
+            "index": -15,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.43851775978158
+          },
+          {
+            "center_hz": -1750000,
+            "evm_percent": 1.1611828514297815,
+            "index": -14,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.411026121197956
+          },
+          {
+            "center_hz": -1625000,
+            "evm_percent": 1.536131078119754,
+            "index": -13,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.4417610688433
+          },
+          {
+            "center_hz": -1500000,
+            "evm_percent": 1.5973130917580074,
+            "index": -12,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.44019201803759
+          },
+          {
+            "center_hz": -1375000,
+            "evm_percent": 0.9386257621104961,
+            "index": -11,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.38881413429785
+          },
+          {
+            "center_hz": -1250000,
+            "evm_percent": 1.351846883193099,
+            "index": -10,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.375277589692814
+          },
+          {
+            "center_hz": -1125000,
+            "evm_percent": 1.5309727481009494,
+            "index": -9,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.43857636815799
+          },
+          {
+            "center_hz": -1000000,
+            "evm_percent": 1.9515074811734312,
+            "index": -8,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.47051976584888
+          },
+          {
+            "center_hz": -750000,
+            "evm_percent": 2.1321090143458887,
+            "index": -6,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.37638239759155
+          },
+          {
+            "center_hz": -625000,
+            "evm_percent": 1.47625552360566,
+            "index": -5,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.44454326702024
+          },
+          {
+            "center_hz": -500000,
+            "evm_percent": 1.5595777423192534,
+            "index": -4,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.40773218073128
+          },
+          {
+            "center_hz": -375000,
+            "evm_percent": 2.4228574320585814,
+            "index": -3,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.46608024155804
+          },
+          {
+            "center_hz": -250000,
+            "evm_percent": 1.7631910178123604,
+            "index": -2,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.36331442783868
+          },
+          {
+            "center_hz": -125000,
+            "evm_percent": 1.5509133840353266,
+            "index": -1,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.416359946355705
+          },
+          {
+            "center_hz": 125000,
+            "evm_percent": 1.3854112837914963,
+            "index": 1,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.42854154560834
+          },
+          {
+            "center_hz": 250000,
+            "evm_percent": 1.0954218609390867,
+            "index": 2,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.43820176341996
+          },
+          {
+            "center_hz": 375000,
+            "evm_percent": 1.408222020257869,
+            "index": 3,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.393833593968324
+          },
+          {
+            "center_hz": 500000,
+            "evm_percent": 1.338341216694501,
+            "index": 4,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.42638621207776
+          },
+          {
+            "center_hz": 625000,
+            "evm_percent": 1.1562705794022778,
+            "index": 5,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.41176191216522
+          },
+          {
+            "center_hz": 750000,
+            "evm_percent": 1.768668683153983,
+            "index": 6,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.4733783542286
+          },
+          {
+            "center_hz": 1000000,
+            "evm_percent": 1.1632608553830641,
+            "index": 8,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.39719717047064
+          },
+          {
+            "center_hz": 1125000,
+            "evm_percent": 1.4193436225005085,
+            "index": 9,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.38149827126112
+          },
+          {
+            "center_hz": 1250000,
+            "evm_percent": 1.4375813691538377,
+            "index": 10,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.403635309975606
+          },
+          {
+            "center_hz": 1375000,
+            "evm_percent": 1.9700345542372353,
+            "index": 11,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.4623058411799
+          },
+          {
+            "center_hz": 1500000,
+            "evm_percent": 1.8120360526666082,
+            "index": 12,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.444826982929435
+          },
+          {
+            "center_hz": 1625000,
+            "evm_percent": 1.1119308845641012,
+            "index": 13,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.43408201212468
+          },
+          {
+            "center_hz": 1750000,
+            "evm_percent": 1.3843285198341584,
+            "index": 14,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.4316992540274
+          },
+          {
+            "center_hz": 1875000,
+            "evm_percent": 1.3421299685115244,
+            "index": 15,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.41679531888065
+          },
+          {
+            "center_hz": 2000000,
+            "evm_percent": 1.0530874831680215,
+            "index": 16,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.437979604200216
+          },
+          {
+            "center_hz": 2250000,
+            "evm_percent": 1.261535268914369,
+            "index": 18,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.45145702775803
+          },
+          {
+            "center_hz": 2375000,
+            "evm_percent": 1.869237838357956,
+            "index": 19,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.399150373929444
+          },
+          {
+            "center_hz": 2500000,
+            "evm_percent": 1.9274707219362093,
+            "index": 20,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.444769369401605
+          }
+        ]
+      },
+      "previous_rejections": 0,
+      "previous_packets": 86292,
+      "previous_pre_fec": 771,
+      "previous_output_saved": true,
+      "qam256_percent": 78.13701,
+      "ber_before_fec": 0.0
+    },
+    {
+      "requested_height": 1080,
+      "requested_fps": 60,
+      "requested_video_kbps": 3500,
+      "requested_seconds": 0,
+      "codec": "HEVC",
+      "hardware_input": true,
+      "preview_mode": "native",
+      "qt_platform": "offscreen",
+      "workers": 3,
+      "backend": "CPU",
+      "sample_rate_hz": 8000000,
+      "snr_db": 37,
+      "seed": 3199,
+      "link": 2,
+      "echo_gain": 0,
+      "fec": true,
+      "packet_frames": 164169,
+      "packet_errors": 0,
+      "wire_bits": 2390300640,
+      "wire_errors": 0,
+      "hamming_syndromes": 0,
+      "tone_counts": [
+        0,
+        0,
+        0,
+        0,
+        1298873,
+        4611211
+      ],
+      "simulated_samples": 806147784,
+      "effective_air_bps": 13013490.677742682,
+      "packet_p95_ms": 62,
+      "tx_bytes": 163918698,
+      "rx_bytes": 163918698,
+      "wall_ms": 375324.6933,
+      "encoded_frames": 22484,
+      "decoded_frames": 22484,
+      "presented_frames": 22484,
+      "preview_dropped_frames": 0,
+      "unpresented_frames": 0,
+      "video_lost_frames": 0,
+      "decoded_preview_width": 1920,
+      "decoded_preview_height": 1046,
+      "presentation_fps": 59.994894571363766,
+      "playback_kept_up": true,
+      "realtime_failures": [],
+      "written": true,
+      "preset": "1080p60",
+      "exit": 0,
+      "target": 22484,
+      "actual_link": true,
+      "tone_check": true,
+      "sha_ok": true,
+      "pts_ok": true,
+      "max_pts_rounding_ms": 0.333333,
+      "nvdec_handoffs": 22484,
+      "passed": true,
+      "quality": {
+        "error": "",
+        "frames": 22484,
+        "psnr_db": 35.890884,
+        "ssim": 0.984115
+      },
+      "last_observed_packet": {
+        "sequence": 164130,
+        "payload_bits": 4648,
+        "evm_percent": 1.3718965015370543,
+        "frame_valid": true,
+        "bit_errors": 0,
+        "data_tones": [
+          {
+            "center_hz": -2500000,
+            "evm_percent": 1.521980520573356,
+            "index": -20,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.25789218153886
+          },
+          {
+            "center_hz": -2375000,
+            "evm_percent": 1.4610875009749218,
+            "index": -19,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.26136112533077
+          },
+          {
+            "center_hz": -2250000,
+            "evm_percent": 1.0939155602527606,
+            "index": -18,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.224825492948426
+          },
+          {
+            "center_hz": -2000000,
+            "evm_percent": 1.2285237504455366,
+            "index": -16,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.25004903014745
+          },
+          {
+            "center_hz": -1875000,
+            "evm_percent": 1.6169940487171601,
+            "index": -15,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.307060040633
+          },
+          {
+            "center_hz": -1750000,
+            "evm_percent": 1.0604560656662492,
+            "index": -14,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.20156368379121
+          },
+          {
+            "center_hz": -1625000,
+            "evm_percent": 1.3928491892401864,
+            "index": -13,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.24738417731664
+          },
+          {
+            "center_hz": -1500000,
+            "evm_percent": 1.0546610699152767,
+            "index": -12,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.241530605711326
+          },
+          {
+            "center_hz": -1375000,
+            "evm_percent": 1.080102541660925,
+            "index": -11,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.266328707171965
+          },
+          {
+            "center_hz": -1250000,
+            "evm_percent": 1.6865573092910395,
+            "index": -10,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.20296946820253
+          },
+          {
+            "center_hz": -1125000,
+            "evm_percent": 1.485291722633693,
+            "index": -9,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.254427923329686
+          },
+          {
+            "center_hz": -1000000,
+            "evm_percent": 1.3079530347603066,
+            "index": -8,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.27050674691199
+          },
+          {
+            "center_hz": -750000,
+            "evm_percent": 1.790093232269854,
+            "index": -6,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.245845066472675
+          },
+          {
+            "center_hz": -625000,
+            "evm_percent": 1.2619554871618976,
+            "index": -5,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.25625273904153
+          },
+          {
+            "center_hz": -500000,
+            "evm_percent": 1.3319418652458432,
+            "index": -4,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.23646778195027
+          },
+          {
+            "center_hz": -375000,
+            "evm_percent": 1.643226092261145,
+            "index": -3,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.227811202698916
+          },
+          {
+            "center_hz": -250000,
+            "evm_percent": 1.4210458874009027,
+            "index": -2,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.23977917113521
+          },
+          {
+            "center_hz": -125000,
+            "evm_percent": 1.6626087429121756,
+            "index": -1,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.23450207425441
+          },
+          {
+            "center_hz": 125000,
+            "evm_percent": 1.1596996174304164,
+            "index": 1,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.28710800416862
+          },
+          {
+            "center_hz": 250000,
+            "evm_percent": 1.4297668379284674,
+            "index": 2,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.207922654429055
+          },
+          {
+            "center_hz": 375000,
+            "evm_percent": 1.0914167056478792,
+            "index": 3,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.23496716265171
+          },
+          {
+            "center_hz": 500000,
+            "evm_percent": 1.0630616687524015,
+            "index": 4,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.24384182259593
+          },
+          {
+            "center_hz": 625000,
+            "evm_percent": 1.4955240998491477,
+            "index": 5,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.25871672349215
+          },
+          {
+            "center_hz": 750000,
+            "evm_percent": 1.2654016282161504,
+            "index": 6,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.235982149248784
+          },
+          {
+            "center_hz": 1000000,
+            "evm_percent": 1.2124804359274788,
+            "index": 8,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.240995730412735
+          },
+          {
+            "center_hz": 1125000,
+            "evm_percent": 1.189569688623348,
+            "index": 9,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.2759191486204
+          },
+          {
+            "center_hz": 1250000,
+            "evm_percent": 1.3679483086707416,
+            "index": 10,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.22407608984475
+          },
+          {
+            "center_hz": 1375000,
+            "evm_percent": 1.4724838870101287,
+            "index": 11,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.284627700185396
+          },
+          {
+            "center_hz": 1500000,
+            "evm_percent": 1.621233675365155,
+            "index": 12,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.26811632712491
+          },
+          {
+            "center_hz": 1625000,
+            "evm_percent": 1.1033880504091997,
+            "index": 13,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.21974753124076
+          },
+          {
+            "center_hz": 1750000,
+            "evm_percent": 2.0670844650458218,
+            "index": 14,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.28862302997605
+          },
+          {
+            "center_hz": 1875000,
+            "evm_percent": 1.5069287481647613,
+            "index": 15,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.25457469355297
+          },
+          {
+            "center_hz": 2000000,
+            "evm_percent": 1.4513174988271493,
+            "index": 16,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.263042751125425
+          },
+          {
+            "center_hz": 2250000,
+            "evm_percent": 1.4714838258885157,
+            "index": 18,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.22685950382641
+          },
+          {
+            "center_hz": 2375000,
+            "evm_percent": 1.2375324424381529,
+            "index": 19,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.25555746959124
+          },
+          {
+            "center_hz": 2500000,
+            "evm_percent": 1.2677156903655091,
+            "index": 20,
+            "modulation": "256QAM",
+            "modulation_order": 256,
+            "snr_db": 37.269599541897485
+          }
+        ]
+      },
+      "previous_rejections": 1,
+      "previous_packets": 156178,
+      "previous_pre_fec": 807,
+      "previous_output_saved": false,
+      "qam256_percent": 78.02277,
+      "ber_before_fec": 0.0
+    },
+    {
+      "requested_height": 2160,
+      "requested_fps": 60,
+      "requested_video_kbps": 6500,
+      "requested_seconds": 0,
+      "codec": "HEVC",
+      "hardware_input": true,
+      "preview_mode": "native",
+      "qt_platform": "offscreen",
+      "workers": 3,
+      "backend": "CPU",
+      "sample_rate_hz": 16000000,
+      "snr_db": 37,
+      "seed": 3199,
+      "link": 2,
+      "echo_gain": 0,
+      "fec": true,
+      "packet_frames": 296920,
+      "packet_errors": 0,
+      "wire_bits": 4323155200,
+      "wire_errors": 0,
+      "hamming_syndromes": 0,
+      "tone_counts": [
+        0,
+        0,
+        0,
+        0,
+        2336822,
+        8352298
+      ],
+      "simulated_samples": 1457553680,
+      "effective_air_bps": 26395197.081191078,
+      "packet_p95_ms": 46,
+      "tx_bytes": 300565755,
+      "rx_bytes": 300565755,
+      "wall_ms": 375239.1049,
+      "encoded_frames": 22484,
+      "decoded_frames": 22484,
+      "presented_frames": 22484,
+      "preview_dropped_frames": 0,
+      "unpresented_frames": 0,
+      "video_lost_frames": 0,
+      "decoded_preview_width": 3840,
+      "decoded_preview_height": 2092,
+      "presentation_fps": 60.00645527789856,
+      "playback_kept_up": true,
+      "realtime_failures": [],
+      "written": true,
+      "preset": "4K60",
+      "exit": 0,
+      "target": 22484,
+      "actual_link": true,
+      "tone_check": true,
+      "sha_ok": true,
+      "pts_ok": true,
+      "max_pts_rounding_ms": 0.333333,
+      "nvdec_handoffs": 22484,
+      "passed": true,
+      "quality": {
+        "error": "",
+        "frames": 22484,
+        "psnr_db": 40.612404,
+        "ssim": 0.990415
+      },
+      "last_observed_packet": {
+        "sequence": 296786,
+        "payload_bits": 8192,
+        "evm_percent": 1.3634901196341307,
+        "frame_valid": true,
+        "bit_errors": 0,
+        "data_tones": [
+          {
+            "center_hz": -5000000,
+            "evm_percent": 0.8857069211475037,
+            "index": -20,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.52375244143464
+          },
+          {
+            "center_hz": -4750000,
+            "evm_percent": 1.339959913801761,
+            "index": -19,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.55178555606494
+          },
+          {
+            "center_hz": -4500000,
+            "evm_percent": 1.2152473176908476,
+            "index": -18,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.500722915446175
+          },
+          {
+            "center_hz": -4000000,
+            "evm_percent": 1.2603196736532465,
+            "index": -16,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.49073627098027
+          },
+          {
+            "center_hz": -3750000,
+            "evm_percent": 1.5514042314221728,
+            "index": -15,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.49411475917519
+          },
+          {
+            "center_hz": -3500000,
+            "evm_percent": 1.4275447263244336,
+            "index": -14,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.496412195726144
+          },
+          {
+            "center_hz": -3250000,
+            "evm_percent": 1.2557712715352933,
+            "index": -13,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.494323675762026
+          },
+          {
+            "center_hz": -3000000,
+            "evm_percent": 1.2577019720753668,
+            "index": -12,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.47309343369494
+          },
+          {
+            "center_hz": -2750000,
+            "evm_percent": 1.4557794085965594,
+            "index": -11,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.533622060521424
+          },
+          {
+            "center_hz": -2500000,
+            "evm_percent": 1.7924634531132493,
+            "index": -10,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.56198213144642
+          },
+          {
+            "center_hz": -2250000,
+            "evm_percent": 1.2146007714482394,
+            "index": -9,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.50351402349606
+          },
+          {
+            "center_hz": -2000000,
+            "evm_percent": 1.3238890535392862,
+            "index": -8,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.501439781791795
+          },
+          {
+            "center_hz": -1500000,
+            "evm_percent": 1.4614332843620206,
+            "index": -6,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.49161370561644
+          },
+          {
+            "center_hz": -1250000,
+            "evm_percent": 1.7889214172884003,
+            "index": -5,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.490476000695864
+          },
+          {
+            "center_hz": -1000000,
+            "evm_percent": 1.1774393841107793,
+            "index": -4,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.53556386693167
+          },
+          {
+            "center_hz": -750000,
+            "evm_percent": 1.526164860955155,
+            "index": -3,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.46700937555951
+          },
+          {
+            "center_hz": -500000,
+            "evm_percent": 1.2175532529297897,
+            "index": -2,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.476555299548245
+          },
+          {
+            "center_hz": -250000,
+            "evm_percent": 0.8468841006230965,
+            "index": -1,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.518836923802425
+          },
+          {
+            "center_hz": 250000,
+            "evm_percent": 1.2165714152158136,
+            "index": 1,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.497429738295736
+          },
+          {
+            "center_hz": 500000,
+            "evm_percent": 2.343318007718616,
+            "index": 2,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.44632169976419
+          },
+          {
+            "center_hz": 750000,
+            "evm_percent": 1.3071407933830572,
+            "index": 3,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.51893058114746
+          },
+          {
+            "center_hz": 1000000,
+            "evm_percent": 1.3257777855863837,
+            "index": 4,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.47734602569384
+          },
+          {
+            "center_hz": 1250000,
+            "evm_percent": 1.759119726597574,
+            "index": 5,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.52206718538281
+          },
+          {
+            "center_hz": 1500000,
+            "evm_percent": 1.604922137735666,
+            "index": 6,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.49460808971944
+          },
+          {
+            "center_hz": 2000000,
+            "evm_percent": 1.2423529875675108,
+            "index": 8,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.540442345951256
+          },
+          {
+            "center_hz": 2250000,
+            "evm_percent": 0.9943100842967947,
+            "index": 9,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.51172129024967
+          },
+          {
+            "center_hz": 2500000,
+            "evm_percent": 1.2013354204688047,
+            "index": 10,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.49250849040948
+          },
+          {
+            "center_hz": 2750000,
+            "evm_percent": 1.8257126765038139,
+            "index": 11,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.46067629860552
+          },
+          {
+            "center_hz": 3000000,
+            "evm_percent": 1.669851174864775,
+            "index": 12,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.46987844901021
+          },
+          {
+            "center_hz": 3250000,
+            "evm_percent": 1.0505140959722874,
+            "index": 13,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.522756072678334
+          },
+          {
+            "center_hz": 3500000,
+            "evm_percent": 1.4216222653603328,
+            "index": 14,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.4786810959113
+          },
+          {
+            "center_hz": 3750000,
+            "evm_percent": 1.3009141996624192,
+            "index": 15,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.493343076245594
+          },
+          {
+            "center_hz": 4000000,
+            "evm_percent": 0.9021839280940482,
+            "index": 16,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.51019981624533
+          },
+          {
+            "center_hz": 4500000,
+            "evm_percent": 1.1661209525509986,
+            "index": 18,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.54480034330477
+          },
+          {
+            "center_hz": 4750000,
+            "evm_percent": 1.2899077765920162,
+            "index": 19,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.479924361291594
+          },
+          {
+            "center_hz": 5000000,
+            "evm_percent": 1.211537003267985,
+            "index": 20,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.51425849616296
+          }
+        ]
+      },
+      "previous_rejections": 1,
+      "previous_packets": 29611,
+      "previous_pre_fec": 83,
+      "previous_output_saved": false,
+      "qam256_percent": 78.13831,
+      "ber_before_fec": 0.0
+    },
+    {
+      "requested_height": 2160,
+      "requested_fps": 120,
+      "requested_video_kbps": 8000,
+      "requested_seconds": 0,
+      "codec": "HEVC",
+      "hardware_input": true,
+      "preview_mode": "native",
+      "qt_platform": "offscreen",
+      "workers": 4,
+      "backend": "CPU",
+      "sample_rate_hz": 24000000,
+      "snr_db": 37,
+      "seed": 3199,
+      "link": 2,
+      "echo_gain": 0,
+      "fec": true,
+      "packet_frames": 264984,
+      "packet_errors": 0,
+      "wire_bits": 3858167040,
+      "wire_errors": 0,
+      "hamming_syndromes": 0,
+      "tone_counts": [
+        0,
+        0,
+        0,
+        0,
+        2084731,
+        7454693
+      ],
+      "simulated_samples": 1300759104,
+      "effective_air_bps": 39518294.080836385,
+      "packet_p95_ms": 26,
+      "tx_bytes": 267728025,
+      "rx_bytes": 267728025,
+      "wall_ms": 375181.2096,
+      "encoded_frames": 44968,
+      "decoded_frames": 44968,
+      "presented_frames": 44968,
+      "preview_dropped_frames": 0,
+      "unpresented_frames": 0,
+      "video_lost_frames": 0,
+      "decoded_preview_width": 3840,
+      "decoded_preview_height": 2092,
+      "presentation_fps": 120.06171359512514,
+      "playback_kept_up": true,
+      "realtime_failures": [],
+      "written": true,
+      "preset": "4K120",
+      "exit": 0,
+      "target": 44968,
+      "actual_link": true,
+      "tone_check": true,
+      "sha_ok": true,
+      "pts_ok": true,
+      "max_pts_rounding_ms": 0.333333,
+      "nvdec_handoffs": 44968,
+      "passed": true,
+      "quality": {
+        "error": "",
+        "frames": 44968,
+        "psnr_db": 40.33642,
+        "ssim": 0.989359
+      },
+      "last_observed_packet": {
+        "sequence": 264951,
+        "payload_bits": 1680,
+        "evm_percent": 1.4055151242174344,
+        "frame_valid": true,
+        "bit_errors": 0,
+        "data_tones": [
+          {
+            "center_hz": -7500000,
+            "evm_percent": 1.8349357275557987,
+            "index": -20,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.78629044500156
+          },
+          {
+            "center_hz": -7125000,
+            "evm_percent": 1.359122039899939,
+            "index": -19,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.743628501181504
+          },
+          {
+            "center_hz": -6750000,
+            "evm_percent": 0.8470619672421451,
+            "index": -18,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.759956145510714
+          },
+          {
+            "center_hz": -6000000,
+            "evm_percent": 1.5064326564607637,
+            "index": -16,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.78571285480786
+          },
+          {
+            "center_hz": -5625000,
+            "evm_percent": 1.4261310298669636,
+            "index": -15,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.81420939350337
+          },
+          {
+            "center_hz": -5250000,
+            "evm_percent": 1.3462197009981085,
+            "index": -14,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.775972330411925
+          },
+          {
+            "center_hz": -4875000,
+            "evm_percent": 1.5399158968608166,
+            "index": -13,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.81546712384726
+          },
+          {
+            "center_hz": -4500000,
+            "evm_percent": 1.5126603786907071,
+            "index": -12,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.810286815487004
+          },
+          {
+            "center_hz": -4125000,
+            "evm_percent": 1.4594946215627185,
+            "index": -11,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.845422497269325
+          },
+          {
+            "center_hz": -3750000,
+            "evm_percent": 1.493100753026619,
+            "index": -10,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.786858726996414
+          },
+          {
+            "center_hz": -3375000,
+            "evm_percent": 1.7488739929503203,
+            "index": -9,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.83924717210752
+          },
+          {
+            "center_hz": -3000000,
+            "evm_percent": 1.323714184542892,
+            "index": -8,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.78484432619834
+          },
+          {
+            "center_hz": -2250000,
+            "evm_percent": 1.6341841385747302,
+            "index": -6,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.79503264992566
+          },
+          {
+            "center_hz": -1875000,
+            "evm_percent": 1.3266011955253654,
+            "index": -5,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.82750778022254
+          },
+          {
+            "center_hz": -1500000,
+            "evm_percent": 1.2588398926732036,
+            "index": -4,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.81006007483863
+          },
+          {
+            "center_hz": -1125000,
+            "evm_percent": 2.128212461526162,
+            "index": -3,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.81109189096999
+          },
+          {
+            "center_hz": -750000,
+            "evm_percent": 1.5384724330063742,
+            "index": -2,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.76897429701504
+          },
+          {
+            "center_hz": -375000,
+            "evm_percent": 1.534201198681407,
+            "index": -1,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.82704649161573
+          },
+          {
+            "center_hz": 375000,
+            "evm_percent": 1.3322208472358645,
+            "index": 1,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.77602388248816
+          },
+          {
+            "center_hz": 750000,
+            "evm_percent": 1.2911741200938383,
+            "index": 2,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.79861843570413
+          },
+          {
+            "center_hz": 1125000,
+            "evm_percent": 1.1971601288604057,
+            "index": 3,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.77258823061754
+          },
+          {
+            "center_hz": 1500000,
+            "evm_percent": 1.311961313603815,
+            "index": 4,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.81899747403383
+          },
+          {
+            "center_hz": 1875000,
+            "evm_percent": 1.0052401697915079,
+            "index": 5,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.78177833888962
+          },
+          {
+            "center_hz": 2250000,
+            "evm_percent": 1.7144057874287375,
+            "index": 6,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.7581157878537
+          },
+          {
+            "center_hz": 3000000,
+            "evm_percent": 1.1695425657316074,
+            "index": 8,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.78494345562699
+          },
+          {
+            "center_hz": 3375000,
+            "evm_percent": 1.7049850212605584,
+            "index": 9,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.81911998253594
+          },
+          {
+            "center_hz": 3750000,
+            "evm_percent": 1.6502238942802907,
+            "index": 10,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.81966932517969
+          },
+          {
+            "center_hz": 4125000,
+            "evm_percent": 1.3082999344590889,
+            "index": 11,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.82403244795664
+          },
+          {
+            "center_hz": 4500000,
+            "evm_percent": 1.2835719103913754,
+            "index": 12,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.77137125103654
+          },
+          {
+            "center_hz": 4875000,
+            "evm_percent": 1.231796996848023,
+            "index": 13,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.78396250777779
+          },
+          {
+            "center_hz": 5250000,
+            "evm_percent": 1.11209535163977,
+            "index": 14,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.8081346054989
+          },
+          {
+            "center_hz": 5625000,
+            "evm_percent": 1.1220284739265067,
+            "index": 15,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.82068242039583
+          },
+          {
+            "center_hz": 6000000,
+            "evm_percent": 1.3008733784058213,
+            "index": 16,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.81735462240465
+          },
+          {
+            "center_hz": 6750000,
+            "evm_percent": 1.6326312276841277,
+            "index": 18,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.80600270502687
+          },
+          {
+            "center_hz": 7125000,
+            "evm_percent": 1.3025940600104016,
+            "index": 19,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.813681133767126
+          },
+          {
+            "center_hz": 7500000,
+            "evm_percent": 1.1687583489618703,
+            "index": 20,
+            "modulation": "64QAM",
+            "modulation_order": 64,
+            "snr_db": 36.80838788795334
+          }
+        ]
+      },
+      "previous_rejections": 1,
+      "previous_packets": 139994,
+      "previous_pre_fec": 499,
+      "previous_output_saved": false,
+      "qam256_percent": 78.14615,
+      "ber_before_fec": 0.0
+    }
+  ],
+  "totals": {
+    "packet_frames": 854705,
+    "wire_bits": 12444504800,
+    "wire_errors": 0,
+    "hamming_syndromes": 0,
+    "packet_errors": 0,
+    "encoded_frames": 123662,
+    "decoded_frames": 123662,
+    "presented_frames": 123662,
+    "tx_bytes": 856964593,
+    "rx_bytes": 856964593
+  }
+}
