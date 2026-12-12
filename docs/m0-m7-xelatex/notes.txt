@@ -212,6 +212,7 @@ hasVideo,usesDeviceClock,LiveStreamControls => 判断包是否携带实际画面
 >struct StreamResult => 源采集、编解码、空口、呈现、资源和音轨时序分层计数。由各层的首个差异识别问题位置。
 
 [src/stream.cpp]
+paceMuxedFile => 双轨本机录像由封装块中的视频时间戳控制发送节奏。管道限流约束预读量，避免按文件读速和播放时钟重复等待。
 >constexpr int rawStartupMs => 按目标帧率留出冷启动的短期余量，并由 64 MiB 字节门限限制大画幅积压。纯视频 30 fps 时上限为 17 帧。
 >if (request.capture && !encoderInput.prepare()) => 对原始 BGRA 和双轨采集统一使用同步读端，应用端仍异步写。待写字节为零后再通知 FFmpeg 读到文件尾。
 >if (request.capture && result.encoderOk && !captureClosed) => 编码器可能正常退出但只消耗了一个前缀。用采集侧的关闭状态识别这种提前结束，避免将前缀哈希一致解释为全程成功。
@@ -438,6 +439,7 @@ Plot::paintEvent => 在坐标系中渲染数据、网格、标注和实际曲线
 Plot::mouseMoveEvent,Plot::leaveEvent,Plot::wheelEvent,Plot::mouseDoubleClickEvent => 维护十字光标、鼠标位置聚焦缩放与复位，与采样线程独立。
 
 [include/psklab/observation.hpp]
+append => 每个复样点按先 I 后 Q 存成两项浮点数。OFDM 按符号跳过循环前缀时，输出节点的样本数会减少。
 >enum class SignalSource => 通带、文件、视频、直播及相机快照保留业务标识，避免将某业务的画误认成另一业务。
 >struct ObservedDecision => 存实际抽样坐标、参考、均衡前后复点和判决码字，导出后才可独立复算 EVM。
 >class SignalMonitor => 发布不可变快照，并用激活标志、短周期和版本号控制真实采样。
@@ -453,6 +455,7 @@ SignalMonitor::observeRun => 从课堂任意完成轮次的七个节点、实际
 L1 => 业务、节点、视图、冻结与缩放管理位于共用仪器，不参与改变仿真信号。
 
 [src/signal_panel.cpp]
+drawRecordedSignal => 复算沿用实时仪器的绘图算法，让时域、频谱和判决点采用相同的量纲和坐标。
 waveform,timeChart => 找到真实节点向量，用样点起点和采样率换成时间坐标，分别显示 I/Q。
 spectrumChart => 双边 FFT 前加 Hann 窗，并按窗相干增益换算在该幅度基准下的 dB。
 eyeChart => 沿实际抽样位置截取接收样点叠加，反映定时与判决余量。
@@ -629,3 +632,46 @@ replayPanel,importLog => 日志窗口和命令行从同一入口进入回放，�
 [scripts/verify-replay.ps1]
 Invoke-ReplayCheck => 写端和读端独立运行。两个进程采用各自的日志目录，检查控制台里没有图片数据。
 >foreach ($mode in 1, 2) => 分别测试 GPU 和省资源预览，核对首次拒收与复算的编号、采样范围、顺序和隐私边界。
+
+[src/experiment.hpp]
+L1 => 一段收发绑定一个记录器。时间索引只保留位置和长度，打开大实验包时按需读取画面、音频和样点。
+
+[src/experiment.cpp]
+json,number,fileHash => 以紧凑 JSON 保存字段。对原文件按字节求摘要，日后可判断是否找到同一份素材。
+cost,time => 队列预算同时计算图像和字节负载。时间窗口使用单调时钟，避免系统校时造成跳变。
+drain,openSource,sourceFrame,send,finish => 在记录线程中独立提取原片与编码后参考。按目标帧率对齐原片，调制前码流沿用媒体块的 PTS。两路都保留解码失败标记。
+directory,latest => 解析真实路径，限制实验目录位于 D 盘。最近一次只选择已经完成写入的实验包。
+configJson,parseConfig,verdict => 保存链路参数与随机种子，导入时检查范围。比较判决还需要核对末包标志、位错误和有效负载。
+iqBytes => 依次拼接所选节点的复数。读取时按照节点计数划分，不能假设去掉循环前缀后长度不变。
+now,wanted,push => 检查记录时间范围和排队字节数。超过容量时报告缺口，避免让写盘阻塞通信。
+Recorder::State::run => 后台线程将发送字节交给封装解析器，把媒体块首尾偏移、PTS 和覆盖末字节的分组关联。首次拒收时保存之前的环形缓存。
+>const int cameraMiB => 原始像素比预览图大。按实验容量限制原始相机缓存，优先保留能够对齐的两侧画面。
+>digest.addData(json(summary)) => 摘要覆盖每条记录和结束统计。校验可以发现损坏，无法证明文件作者身份。
+Recorder::start,Recorder::Recorder => 记录系统、软件版本、输入类型和初始参数。已结束的分段与新分段通过运行编号区分。
+Recorder::~Recorder,Recorder::path,Recorder::elapsedUs,Recorder::liveCopy,Recorder::pictures,Recorder::taps => 在源交付、发射与显示线程查询同一记录器。超出所选范围就停止额外的波形或图像复制。
+Recorder::packet => 分开累积发送和接收字节偏移。无效帧占用空口时间，但接收字节数不增加。时长用本包实际采样率换算。
+Recorder::submission,Recorder::pcm,Recorder::camera => 把编码前的采集数据与解码后音频、应用已提交图像分别标记，保留媒体时间和记录时刻。
+Recorder::metrics,Recorder::action,Recorder::finish => 统计按时间抽样，参数变化和停止操作独立登记。收尾等待后台线程写完再关闭。
+Archive::load,Archive::read,Archive::packetForFrame => 导入时核对长度、偏移、摘要和参数，再按位置取数据。用视频块 PTS 查到完成这个块的通信分组。
+
+[src/experiment_page.cpp]
+label,button,combo,stamp,atTime => 统一控件和时间单位。按时间寻找已经发生的最后一个事件，不能提前显示未来的帧。
+picture,cameraPicture => 对缩略图和摄像头字节分别核对长度与尺寸。NV12 的亮度平面可单独检查曝光和结构。
+Surface,paintEvent => 保持图像宽高比，明确标出没有画面的区间。时间轴另外标记参数生效和首次拒收等事件。
+calculate => 使用当时的发送字节、序号、末包标记与链路配置重跑真实调制解调。分别比较判决、接收字节以及已录下的选定节点样点。
+compareAll => 遍历实验中保存的分组，累计复算前后通过数和纠错前错位。整段统计无需为每包绘制信号图。
+ready,importComplete,current,trial,archive,bothImages,hideEvent => 检查导入状态和当前判决，离开页面时暂停，避免音轨继续前进。
+Page::Page => 把拖动、逐包定位、原参数重算和导出操作连到同一份只读实验记录。
+Page::importFile,Page::finishImport => 在后台建立索引，优先定位首次拒收。缺少记录时显示提醒，不能把未记录误读为零。
+Page::pause,Page::resetAudio,Page::pumpAudio => 只在一倍速下播放接收 PCM，跳转时清掉原有队列并按新的媒体时间重新定位。
+Page::step,Page::setPacket,Page::frame,Page::showTime => 逐帧用提交时刻，逐包用判决时刻。锁定同一 PTS 时查找匹配参考，按收发时刻比较时可以观察积压。
+Page::setControls,Page::alternative,Page::renderPacket => 载入实际生效的参数，在副本上调整信道。保留历史画面，给出新旧判决与纠错前错误数。
+Page::refreshPlots,Page::batch => 复用原实时仪器观察复算的样本。整段重算放在后台，支持停止。
+Page::exportData => 区分对照结果、发送与接收字节、样点、音频和时间索引。按导出类型读取，写入新文件以保护已有证据。
+pageOf,recordingControls,options,workspace,open => 记录模式、采样节点和预算在新片段开始时确定。日志和文件导入共用实验复现页。
+checkWorkspace => 在独立读进程检查导入、拖动、信号图、改参、原参数及整段复算，并保存实际页面供检查。
+
+[scripts/verify-experiment.ps1]
+Invoke-ExperimentProcess => 每次启动独立进程，设置本机记录目录与超时，核对退出码并检查标准错误流没有输出实验负载。
+Read-Experiment => 独立解析每条记录的长度、字节偏移和空口区间，逐包拼回两侧负载，核对记录数和原文件。
+>foreach ($case in $cases) => 对普通文件和主动构造的拒收分别检查。提供视频时改测两个预览模式，观察接收画面与参考轨的关系。
