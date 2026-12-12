@@ -311,8 +311,48 @@ void csvSweep()
     }
 }
 
+void adaptivePackets()
+{
+    LinkConfig cfg;
+    cfg.mode = PhysicalLink::adaptiveOfdm;
+    cfg.sampleSnrDb = 37;
+    cfg.sampleRate = 16e6;
+    std::vector<std::uint8_t> shortPacket(16);
+    for (std::size_t i = 0; i < shortPacket.size(); ++i)
+        shortPacket[i] = static_cast<std::uint8_t>(73 * i + 19);
+    const auto regression = transmit(cfg, shortPacket, 587, false);
+    require(regression.valid && regression.payload == shortPacket && !regression.finalFrame,
+            "37 dB adaptive padded packet, sequence 587");
+    std::array<std::size_t, 6> allocations{};
+    constexpr std::array<int, 6> widths{1, 2, 3, 4, 6, 8};
+    for (unsigned sequence = 0; sequence < 64; ++sequence) {
+        cfg.fec = sequence % 2 == 0;
+        const auto payload = sequence % 3 == 0 ? shortPacket :
+            std::vector<std::uint8_t>(sequence % 3 == 1 ? 0 : payloadBytes, 0);
+        const auto result = transmit(cfg, payload, sequence, true);
+        require(result.valid && result.payload == payload && result.finalFrame,
+                "adaptive whitening round trip with and without FEC");
+        const auto capacity = std::inner_product(widths.begin(), widths.end(), result.tones.begin(), std::size_t{0});
+        require(capacity && result.wireBits == (cfg.fec ? 14560U : 8320U)
+                && result.samples == 80 * (4 + (result.wireBits + capacity - 1) / capacity) + 216,
+                "account for all adaptive training, data, and feedback");
+        for (std::size_t i = 0; i < allocations.size(); ++i) allocations[i] += result.tones[i];
+    }
+    require(allocations[4] && allocations[5], "37 dB must still exercise both 64-QAM and 256-QAM");
+    cfg.fec = true;
+    cfg.echoGain = 0.6;
+    const auto selective = transmit(cfg, shortPacket, 587, false);
+    require(selective.valid && selective.payload == shortPacket
+            && std::count_if(selective.tones.begin(), selective.tones.end(), [](auto n) { return n != 0; }) > 1,
+            "per-tone adaptation in a frequency-selective channel");
+    cfg.sampleSnrDb = -24;
+    const auto bad = transmit(cfg, shortPacket, 587, false);
+    require(!bad.valid && bad.payload.empty() && bad.bitErrors, "adaptive CRC rejection remains active");
+}
+
 void packetLink()
 {
+    adaptivePackets();
     const std::vector<std::uint8_t> bytes{0, 255, 1, 19, 32, 0, 8, 251};
     LinkConfig config;
     config.sampleSnrDb = 43;

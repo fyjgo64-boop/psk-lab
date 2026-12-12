@@ -333,6 +333,23 @@ int chooseWidth(double snrDb)
     return 1;
 }
 
+// A fixed-length frame can contain mostly zero padding. Gray word zero selects
+// an outer QAM corner. Whiten after coding so normalization does not penalize
+// sparse packets. The additive PRBS resets at each frame, including without FEC.
+void scrambleOfdm(Bits& bits)
+{
+    static const auto mask = [] {
+        std::array<std::uint8_t, (headerBytes + payloadBytes + 4) * 2 * 7> pn{};
+        unsigned state = 0x4a35;
+        for (auto& bit : pn) {
+            bit = ((state >> 14) ^ (state >> 13)) & 1U;
+            state = ((state << 1) | bit) & 0x7fffU;
+        }
+        return pn;
+    }();
+    for (std::size_t i = 0; i < bits.size(); ++i) bits[i] ^= mask[i];
+}
+
 Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, double fading,
            SignalSnapshot* observation)
 {
@@ -364,14 +381,29 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         return time;
     }();
     const bool adaptive = config.mode == PhysicalLink::adaptiveOfdm;
+    // Average independent noisy training symbols for H. Estimate noise from
+    // individual idle-bin powers, never from the averaged complex samples.
+    const int repeats = adaptive ? 4 : 1;
+    Signal preamble;
+    preamble.reserve(repeats * symbolSamples);
+    for (int i = 0; i < repeats; ++i) preamble.insert(preamble.end(), training.begin(), training.end());
+    preamble = channel(std::move(preamble), config, seed ^ 0xa51d, fading);
     Signal bins(fftSize);
-    toFrequency(channel(training, config, seed ^ 0xa51d, fading), 0, bins);
-    double idlePower = 0;
-    for (std::size_t bin = 0; bin < trainingBins.size(); ++bin) {
-        if (trainingBins[bin] == Complex{}) idlePower += std::norm(bins[bin]);
-    }
-    const double noisePower = std::max(1e-12, idlePower / (fftSize - usedTones));
     Signal gains(fftSize);
+    double idlePower = 0;
+    for (int i = 0; i < repeats; ++i) {
+        toFrequency(preamble, i * symbolSamples, bins);
+        for (std::size_t bin = 0; bin < trainingBins.size(); ++bin) {
+            if (trainingBins[bin] == Complex{}) idlePower += std::norm(bins[bin]);
+            else gains[bin] += bins[bin];
+        }
+    }
+    const double noisePower = std::max(1e-12, idlePower / (repeats * (fftSize - usedTones)));
+    double pilotEnergy = 0;
+    forTones([&](int tone, int bin) {
+        gains[bin] /= static_cast<double>(repeats) * trainingBins[bin];
+        if (pilot(tone)) pilotEnergy += std::norm(gains[bin] * trainingBins[bin]);
+    });
     std::array<int, fftSize> allocation{};
     std::size_t bitsPerBlock = 0;
     Burst burst{{}, 0};
@@ -381,9 +413,13 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         observation->tones.reserve(usedTones - 4);
     }
     forTones([&](int tone, int bin) {
-        gains[bin] = bins[bin] / trainingBins[bin];
         if (!pilot(tone)) {
-            const double snr = 10 * std::log10(std::max(1e-10, std::norm(gains[bin]) / noisePower));
+            const double gainPower = std::norm(gains[bin]);
+            // First-order equalized noise: data + finite training, plus the
+            // common complex gain error from this block's four noisy pilots.
+            const double penalty = adaptive ? (1.0 + 1.0 / repeats)
+                * (1.0 + gainPower / std::max(1e-12, pilotEnergy)) : 1.0;
+            const double snr = 10 * std::log10(std::max(1e-10, gainPower / (noisePower * penalty)));
             const int width = adaptive ? chooseWidth(snr - 1) : bitsPerSymbol(config.modulation);
             allocation[bin] = width;
             bitsPerBlock += width;
@@ -393,6 +429,12 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         }
     });
 
+    Bits whitened;
+    if (adaptive) {
+        whitened = bits;
+        scrambleOfdm(whitened);
+    }
+    const auto& mapped = adaptive ? whitened : bits;
     Signal time;
     const auto blocks = (bits.size() + bitsPerBlock - 1) / bitsPerBlock;
     time.reserve(blocks * symbolSamples);
@@ -406,7 +448,7 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
                 bins[bin] = trainingBins[bin];
             } else {
                 const int width = allocation[bin];
-                bins[bin] = symbols[width][readBits(bits, index, width)];
+                bins[bin] = symbols[width][readBits(mapped, index, width)];
                 index += width;
             }
         });
@@ -429,12 +471,10 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     for (std::size_t block = 0; block < blocks; ++block) {
         toFrequency(time, block * symbolSamples, bins);
         Complex pilotCorrection{};
-        double pilotEnergy = 0;
         for (const int tone : {-17, -7, 7, 17}) {
             const int bin = toBin(tone);
             const Complex reference = gains[bin] * trainingBins[bin];
             pilotCorrection += bins[bin] * std::conj(reference);
-            pilotEnergy += std::norm(reference);
         }
         if (pilotEnergy > 1e-10 && std::abs(pilotCorrection) > 1e-10) {
             pilotCorrection /= pilotEnergy;
@@ -457,9 +497,10 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         });
     }
     burst.decoded.resize(bits.size());
+    if (adaptive) scrambleOfdm(burst.decoded);
     // The adaptive allocator uses reliable feedback, charged as 3 BPSK bits per data tone.
     const std::size_t feedback = adaptive ? (usedTones - 4) * 3 * rate : 0;
-    burst.samples = time.size() + training.size() + feedback;
+    burst.samples = time.size() + preamble.size() + feedback;
     return burst;
 }
 

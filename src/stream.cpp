@@ -1937,6 +1937,8 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
     const auto& stats = result.media;
     const double air = result.airtimeSeconds;
     const auto frameCount = [](std::uint64_t value) { return static_cast<qint64>(value); };
+    QJsonArray allocation;
+    for (const auto count : stats.tones) allocation.append(frameCount(count));
     QJsonObject json{
         {"version", QCoreApplication::applicationVersion()},
         {"input", request.liveInput ? QUrl(media.input).toDisplayString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment)
@@ -1995,6 +1997,7 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
         {"packet_errors", frameCount(stats.dropped)}, {"wire_bits", frameCount(stats.bits)}, {"wire_errors", frameCount(stats.errors)},
         {"ber_before_fec", stats.bits > 0 ? static_cast<double>(stats.errors) / stats.bits : 0},
         {"hamming_syndromes", frameCount(stats.corrections)},
+        {"tone_counts", allocation}, {"simulated_samples", frameCount(stats.samples)},
         {"simulated_air_ms", air * 1000}, {"effective_air_bps", air > 0 ? stats.recoveredBytes * 8.0 / air : 0},
         {"effective_wall_bps", result.wallMs > 0 ? stats.recoveredBytes * 8000.0 / result.wallMs : 0},
         {"host_working_set_peak_bytes", static_cast<qint64>(result.peakWorkingSetBytes)},
