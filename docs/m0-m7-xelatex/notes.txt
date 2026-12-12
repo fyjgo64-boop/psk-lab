@@ -18,7 +18,8 @@ applyLinkOptions => 校验 PSK 阶数并切换单载波、固定或自适应物�
 listCameras => 把本机可用设备和摄像格式写出，给实机测试提供可核对的名称、幅面和帧率。
 fileExperiment => 将命令参数转为 MediaRequest，再走同一个离线传输与校验函数。
 liveExperiment => 组装连续业务请求、实时源或摄像头、预览、监测和复现参数，实际数据进入 streamVideo。
-main => 初始化 Qt 并分派测试和实验命令。交互模式进入 Window，专用用例可直接调用同一业务路径。
+main => 安装本地日志后启动界面或命令行实验。异常和非零退出码保留可读诊断。
+runLab => 初始化 Qt 并分派测试和实验命令。交互模式进入 Window，专用用例可直接调用同一业务路径。
 
 [include/psklab/dsp.hpp]
 >using Complex => 样点是双精度 I/Q，实通带样点仍用同一容器保存，虚部可为零。Bits 则按判决位粒度保存。
@@ -141,6 +142,7 @@ workingSet => 查询当前及峰值工作集，用于批量 DSP 基准或媒体�
 processCpuMicroseconds => 以本机进程计时换算 CPU 时间，给墙钟吞吐以外的负载口径。
 
 [include/psklab/link.hpp]
+>enum class FrameFailure => 只报告第一个失败的接收判据。帧头、序号、CRC 和长度错误分开追踪。
 >constexpr std::size_t payloadBytes => 每通信帧固定 1024 字节有效负载上限。短尾部用显式长度恢复，开销仍由原帧种类决定。
 >struct LinkConfig => 实际复基带采样率、采样 SNR、FEC、回波和种子与物理模式独立配置。
 >struct Delivery => 有效负载、CRC 判定、纠错前错位、模拟样点、子载波分配及计算用时分别供业务层读取。
@@ -176,7 +178,8 @@ L1 => MediaRequest 把信源方式与链路条件分开，MediaResult 把传输�
 checkOutputPaths => 先比较规范路径，再检查已存在文件的物理身份。开始写入前就能拒绝收发同名、硬链接别名以及统计文件和媒体互相覆盖。
 fileSignalSource => 按源文件业务类型提供仪器标签，让真实通信帧可按文件、图片、音频或视频回查。
 ffmpeg => 在工作目录启动可取消的媒体过程，从实际日志读编解码帧数、状态和耗时。
-transferFile => 输入校验后原样读取或先用 NVENC 生成 MP4。每个 1024 字节块交给同一链路，只有完整性通过后提交接收文件。
+transferFile => 汇总离线传输结果，取消和成功不作为传输故障记录。
+runTransfer => 输入校验后原样读取或先用 NVENC 生成 MP4。每个 1024 字节块交给同一链路，只有完整性通过后提交接收文件。
 >QSaveFile output => 借临时输出隔离不完整文件，发送与恢复字节分别累计 SHA-256。
 >if (frame.valid && frame.finalFrame => 交付数据来自实判决后的有效负载。序号和 CRC 由物理层帧解析完成，此处校验末帧并写入。
 writeMediaReport => 记录恢复字节、CRC、错位、耗时与近似空口量，媒体转码验证独立于通信完整性。
@@ -498,6 +501,7 @@ NativeVideoDecoder::writeTrace,NativeVideoDecoder::report => 提供原始解码�
 L1 => 界面检查用真实程序入口复现同一用户动作。文件、视频和信号仪器分别有可执行的回归。
 
 [src/signal_ui_check.cpp]
+checkRuntimeLog => 通过窗口触发弱信道拒帧，再验证 37 dB 长回波造成的 CRC 错误在链路切换后仍按入队参数复算。
 waitFor,control => 在事件循环内等待实际状态并定位控件，测试走生产路径。
 checkComparisonEnd => 验证原片与恢复片长短差异时的时间轴行为，原片能按自己的长度到结尾。
 checkLiveControls,checkAutoBitrate => 实际收发运行中切换物理层与编码设置，检查分段、参数生效位置和自动码率升降。
@@ -576,3 +580,25 @@ L1 => 安装目标和随包文件在本机交付阶段明确，用户可按 D �
 L19 => 验证从干净工作树开始，构建与 Git 提交必须指向相同版本。
 >Join-Path $labRoot 'build.ps1' => 当前提交按实际构建条件重新验证 CTest，成功才进入可正常推送的引用。
 >git push --atomic => 按普通引用更新推送，之后查询远端提交与可选标签进行核对。
+
+[src/diagnostics.hpp]
+L1 => 单个文件或连续流片段用一个运行编号。跨线程传递请求时沿用相同编号。
+
+[src/diagnostics.cpp]
+journal => 单次启动共用一个日志实例。互斥锁保证来自多个工作线程的记录不会在文件中相互穿插。
+brief => 截取简短的第一行。检测到路径、网络地址或凭据标记时隐藏细节，避免把直播签名带入诊断。
+print => 有终端时按控制台字符编码输出，重定向时写 UTF-8 字节，无控制台时使用 Windows 调试输出。
+record => 每条记录以递增序号关联打印内容和 JSONL 文件，写入后立即刷新。界面只留最近一百条。
+qtMessage => 截取 Qt 告警及严重错误。限制普通告警条数，避免驱动逐帧重复报告。递归保护防止日志写失败再次进入相同的锁。
+linkFields,context => 记录采样信噪比、种子、回波、后端和编码设置。用来源类型描述业务，不把原始输入交给日志。
+decision => 提取两次接收可以直接比较的统计，排除运行时间等随调度波动的量。
+initialize => 每次启动按 UTC 时间和随机标识生成独立文件名，首次遇到事件时才创建文件。
+failure,simulationFailure => 附加通带与 BER 实验参数，便于核对滤波器、同步、信道和采样率。
+fileFinished,streamStartFailed,streamFinished => 文件校验、设备初始化、连续收发与实时性故障分别记录。用采集、解码和呈现计数定位中断环节。
+packetRejected => 取提交时的链路参数、序号和末帧标记，首次拒收只在内存中重复一次发送与接收计算。复算不会发布信号快照。
+>if (rejected != 1) return; => 长时间弱信道会产生大量拒帧。后续抽样只写原判决，避免对每个错误都加倍计算。
+logButton => 定时读取最近事件。文件无法写入时仍然保留内存记录，界面提示缺失条数。
+
+[scripts/test-runtime-log.ps1]
+Invoke-LogCheck => 独立进程验证同一事件出现在标准错误和日志中，检查错误路径、敏感字段和异常退出码。
+>if ($report.written => 检查弱信道的接收文件没有提交，十个拒帧仅复算第一个，日志抽样不能改变测量报告的总数。

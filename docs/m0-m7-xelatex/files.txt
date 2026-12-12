@@ -80,3 +80,6 @@ M7|scripts/verify-hardware.ps1|真实设备、双轨和显示补验|编排可见
 M7|scripts/verify-m7.ps1|安装、冷启动与显示时序|从已构建或已安装版本启动复验，检查首跑和复跑及真实帧呈现。
 M7|scripts/install.ps1|D 盘交付安装入口|把发布文件复制到指定本机目标并保留所需的运行依赖。
 M7|scripts/publish-iteration.ps1|验证并推送成功迭代|对清洁 checkout 的确定提交执行基础构建和 CTest，然后正常推送并核对远端引用。
+M7|src/diagnostics.hpp|运行诊断入口|区分通带、文件、连续流和单个通信帧事件，统一提供本机日志面板与记录接口。
+M7|src/diagnostics.cpp|错误记录与首个拒收分组复算|日志按事件同步刷新。首次拒收沿用该包实际发送参数，复算只做判决对照。
+M7|scripts/test-runtime-log.ps1|运行日志回归|对照标准错误、JSONL、测量报告和界面，验证异常时保留原有接收判定。
