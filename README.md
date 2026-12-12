@@ -4,6 +4,8 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 
 复习时可在 [M0–M7 程序设计与通信原理讲义](docs/PSK_Lab_M0-M7_程序设计与通信原理.pdf) 沿真实源码读采样、FIR、同步、FFT、均衡和音视频重采样，再用图中的运行数据复算。 [完整参考本与注释附录](docs/PSK_Lab_M0-M7_带注释源码与通信原理.pdf) · [代码导航](docs/M0-M7代码讲解.md) · [TeX 工程](docs/m0-m7-xelatex/README.md)
 
+[课程设计报告 · 综合复测版](docs/PSK_Lab_课程设计报告_综合复测版.docx) · [十项核验、整片对照和摄像头实测](docs/实验报告.md#综合复测与勘误) · [测量数据](docs/data/course-retest/results.json)
+
 ## 使用
 
 | 页面 | 操作 |
@@ -71,7 +73,7 @@ ctest --test-dir build/release --output-on-failure
 
 验证脚本使用 PowerShell 7。`-Sustained` 运行 720p60 五分钟和 4K120 两分钟，并逐项校验 MKV 的编码、尺寸、包数与落盘 SHA-256。`-Offscreen` 使用 Qt 离屏绘制，结果 JSON 的 `qt_platform` 标明环境。原生预览应在可见的 Windows 桌面运行。`-Camera` 先导出 Qt 能见到的设备与格式，再测指定设备。实测数据、验收条件与未通过项见 [节点验收与实验记录](docs/实验报告.md)。理论、波形与扩展现象见 [课程设计报告（含预览复测）](docs/PSK_Lab_课程设计报告_预览复测版.docx)。
 
-`-CameraPresets` 对指定设备顺序测试五个档位，每档默认 310 秒。使用固定 QPSK-OFDM 和 GPU 接收预览，记录实际采集尺寸、接收文件尺寸、预览尺寸、帧数及链路完整性。验收后保留测量报告与 FFprobe 结果，清理该轮生成的接收视频。可用 `-CameraName` 指定 USB 摄像头在 Qt 枚举中的设备名。
+`-CameraPresets` 对指定设备顺序测试五个档位，每档默认 310 秒。使用固定 QPSK-OFDM 和 GPU 接收预览，记录实际采集尺寸、接收文件尺寸、预览尺寸、帧数及链路完整性。验收后保留测量报告与 FFprobe 结果，清理该轮生成的接收视频。可用 `-CameraName` 指定 USB 摄像头在 Qt 枚举中的设备名。补测时可加 `-CameraPreset 360p30` 并指定新输出目录。实际协商的收发链路通过时记录 PipelinePassed，原预设的尺寸和实测速率也符合时才记 TargetMet。降档记作 fallback，脚本返回未通过。五分钟长测同时要求墙钟时长和媒体时长均不少于 300 秒。
 
 1.2.1 为高于 60 fps 的纯视频文件采用 1 倍输入节拍和较小的 NVENC 码率缓冲，并通过有界的 Windows 编码器输出管道应对短时通信积压。压缩发送队列的保护阈值为 512 KiB。JSON 中 `compressed_queue_peak_bytes` 记录该队列峰值，`compressed_in_flight_peak_bytes` 还包含已提交给通信线程的帧。 [4K120 回归记录](docs/实验报告.md#121-纯视频-4k120-回归)
 

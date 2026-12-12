@@ -39,7 +39,7 @@ fft => 检查 2 的幂，CPU 用位逆序和蝶形迭代，CUDA 调单独实现�
 convolve => 以有限输入和实 taps 求完整复数线性卷积，区间裁剪等价于越界样点补零。
 alignedFir => 先卷积再裁掉线性相位延时。奇数阶子半点时使用相邻值的平均作线性插值。
 interpolate => 区间内按分数索引做线性插值，边缘等效与零延伸连接供采样定时和信道偏移使用。
-spectrum => 根据实数或复数输入组织单边／双边频轴，补零只加密频点，按观测长度和视图约定做幅值换算。
+spectrum => BPSK 的单边谱先取时域 I 样点再做 FFT，正频率内部点的幅度乘二，直流与 Nyquist 点只计一次。复信号保留 I、Q 并排成双边谱。补零只加密频率取样。
 measureFilter => 在通带、阻带与过渡区提取纹波、抑制和边缘指标，可用于两种 FIR 方法的同口径比较。
 mix => 上变频取包络旋转后的实部，下变频生成两路相干样点并乘 2 恢复基带尺度。
 addNoise => 使用固定种子、全局索引与给定标准差，在实通带加一路或在复基带各加一路。
@@ -100,7 +100,7 @@ courseWaveforms => 核对独立白噪声与实际叠加关系，并确保判决�
 spectrumModels => 对补零频点、周期线距和随机 PSD 能量作独立判定，再触发 Nyquist 循环附近的退化样本。
 csvCourseWaveforms => 把真实节点、滤波器及判决位置按行导出，用于独立图形文档与核验。
 cudaParity => 取跨 CUDA 瓦片边界的长位流，对照七节点最大差、FFT 和完全相同的接收位。
-csvSweep => 固定试验参数扫描四个采样率，导出每点比特、错误和上限。
+csvSweep => 固定试验参数扫描四个采样率，导出每点比特数、错误、上限及指导书窗函数设计目标。与界面 BER 表一样可按 course_window_target 复查设计条件。
 packetLink => 正例跑通三种业务物理层，弱信道正交验证能拒绝 CRC 失败的帧。
 linkObservations => 验证快照记录的是活动信号、判决、调制阶数及频率数据，冻结不采新的快照。
 csvCompare => 同一负载和信道参数下累计虚拟空口样点，按有效数据和统一名义带宽计算吞吐和效率。
@@ -169,6 +169,7 @@ transmit => 业务入口把帧与特定序号交给信道仿真，实际判决�
 L1 => MediaRequest 把信源方式与链路条件分开，MediaResult 把传输正确性、封装和解码指标分列。
 
 [src/media.cpp]
+checkOutputPaths => 先比较规范路径，再检查已存在文件的物理身份。开始写入前就能拒绝收发同名、硬链接别名以及统计文件和媒体互相覆盖。
 fileSignalSource => 按源文件业务类型提供仪器标签，让真实通信帧可按文件、图片、音频或视频回查。
 ffmpeg => 在工作目录启动可取消的媒体过程，从实际日志读编解码帧数、状态和耗时。
 transferFile => 输入校验后原样读取或先用 NVENC 生成 MP4。每个 1024 字节块交给同一链路，只有完整性通过后提交接收文件。
@@ -197,12 +198,18 @@ wmain => Windows PDF API 打开恢复文件并渲染目标页，返回页数和�
 Apartment,~Apartment => 建立与回收 WinRT 线程环境，为系统 PDF 对象的调用提供正确线程作用域。
 
 [src/stream.hpp]
+captureBytes => 图像和紧密排列的 NV12 按实际占用计入同一个有界队列，出队和覆盖时扣减对应字节。
 hasVideo,usesDeviceClock,LiveStreamControls => 判断包是否携带实际画面，区分设备时间与已知文件时基。共享控制对象把新的链路配置用于后续通信帧。
 >struct AudioCaptureInputStats => 麦克风设备读入、帧边界、缓冲区和丢失分别计量，可以与接收侧 PCM 统计对照。
->struct TimedCaptureFrame => 同一结构承载 QImage、全尺寸 GPU 画面或 PCM，PTS 与媒体时间同步。
+>struct TimedCaptureFrame => 同一结构承载 QImage、NV12 数据、全尺寸 GPU 画面或 PCM，PTS 与媒体时间同步。
 >struct StreamResult => 源采集、编解码、空口、呈现、资源和音轨时序分层计数。由各层的首个差异识别问题位置。
 
 [src/stream.cpp]
+>constexpr int rawStartupMs => 按目标帧率留出冷启动的短期余量，并由 64 MiB 字节门限限制大画幅积压。纯视频 30 fps 时上限为 17 帧。
+>if (request.capture && !encoderInput.prepare()) => 对原始 BGRA 和双轨采集统一使用同步读端，应用端仍异步写。待写字节为零后再通知 FFmpeg 读到文件尾。
+>if (request.capture && result.encoderOk && !captureClosed) => 编码器可能正常退出但只消耗了一个前缀。用采集侧的关闭状态识别这种提前结束，避免将前缀哈希一致解释为全程成功。
+CaptureFrames::submitNv12 => 交给队列一份紧密排列的 Y 和 UV 数据。尺寸保存为实际画幅，色度行不重复计入图像高度。
+CaptureFrames::enqueueVideo => 两种像素路径共享到达时间、输入尺寸、目标节拍、64 MiB 队列和覆盖统计。
 EncoderOutput,~EncoderOutput,enableBackpressure,closeParentWriter,backpressured,available => 读取编码器输出并管理 Windows 有界管道。积压时施加背压，父端关闭接管后的写句柄以便识别流结束。
 read => 编码器读取接口给出压缩字节，进程日志读取接口则消费诊断和时序文本。数据与日志独立计量。
 ProcessInput,~ProcessInput,prepare,closeParentReader,bytesToWrite,write,pump,close,writtenBytes,errorCode,fail,closeWriter => 建立和清理子进程输入，限制待写缓存，通过主动泵送维持读写进展。按写入计数及错误判断传输停滞。
@@ -220,7 +227,7 @@ TimestampStats::observe,TimestampStats::json => 分别累计首尾、间隔、�
 CaptureFrames::CaptureFrames,CaptureFrames::startDevices,CaptureFrames::arrivalUs => 初始化有界采集状态，开始设备时间基准，用单调到达时间给画面和 PCM 建旁证。
 CaptureFrames::deviceState,CaptureFrames::beginDeviceDrain => 按设备准备、有效时窗或排空状态协调停止，确保尾部视频和 PCM 可按统一窗口比较。
 CaptureFrames::videoTime,CaptureFrames::observeDeviceVideoRate => 使用实际设备 PTS、到达时间和映射时基，统计持续帧率及跳变，区分短突发与持续超档。
-CaptureFrames::submit => 入队前记录原始尺寸及真实时序，按目标节拍限制画面，检测缓存覆盖与起止窗口。
+CaptureFrames::submit => 普通输入保存 QImage 与画幅，像素格式转换在编码端完成。
 CaptureFrames::submitAudio => 按 PCM 完整采样帧维持音频时间轴，处理预热、首尾裁剪和有界队列。
 CaptureFrames::take => 按当前业务启用情况从视频和音频队列提出可交付帧，保留各自 PTS。
 CaptureFrames::fail,CaptureFrames::recordAudioInput,CaptureFrames::failAudio => 上报设备采集和具体音频错误，设备读入计量独立于接收播放。
@@ -261,6 +268,8 @@ AudioCaptureInput::overrun,AudioCaptureInput::sourceError,AudioCaptureInput::fin
 L1 => Qt 对象负责两类设备的生命周期。真正进入仿真的是按时间戳交付的画面和采样帧。
 
 [src/camera_capture.cpp]
+packNv12 => NV12 的 Y 行和交织 UV 行可能带填充。逐面检查可读长度，按各自步长逐行复制有效宽度，避免把行尾填充当成下一行像素。高帧率、尺寸相符的纯视频才走该路径。
+>devicePump_.start(); => 两种采集都需要在封存时停设备。先停源能避免播放队列排空期间还在持续转换无用画面。
 formatRank,limitCameraEncoding => 首先匹配设备空间尺寸，再匹配可达帧率。以协商后的实际格式约束编码尺寸和 fps。
 checkCameraFormatChoice => 以设备帧率低于目标和不同尺寸的构造用例验证选择与限档。
 CameraMicrophone,start,stop,finish,drain => 麦克风在设备线程按选定 PCM 格式启动，读取保留设备计时，通过收尾排空保存有效时段。
@@ -283,7 +292,7 @@ error,failed,elapsedUs => 给调度器提供明确播放失败状态和统一的
 >class AvPlayback => 音频预缓冲、设备消费与真实 PTS 用同一组状态解释软件同步指标。
 
 [src/av_playback.cpp]
-playbackPrefillMs => 按档位和时钟模式选择起播前最小 PCM 储备，减少短时消费欠载。
+playbackPrefillMs => UDP 探测结束时，第一批 PCM 可能比按节拍送来的画面提前半秒。60 fps 及以下先存 750 ms，高帧率先存 600 ms，给有界画面队列留下余量。
 PlaybackStarvation::empty,PlaybackStarvation::refilled => 用欠载起止事件统计次数和最长时段。
 AvPlayback::AvPlayback,AvPlayback::~AvPlayback => 建立与释放软件或真实音频输出时钟、窗口和可选时序记录。
 AvPlayback::prepareOutput,AvPlayback::start => 配置 PCM 输出和音频设备；达到可用储量后确定实际播放原点。
@@ -307,7 +316,7 @@ StreamDisplay::previewError,StreamDisplay::snapshot,StreamDisplay::writeNativeTr
 StreamDisplay::displayPending,StreamDisplay::reset,StreamDisplay::traceTailReady,StreamDisplay::nextPreviewPollMs => 根据节拍取帧，清理上一段计数，完成以尾部顺序和实际队列状态为准。
 StreamDisplay::writePaintTrace,StreamDisplay::framesPerSecond,StreamDisplay::recordPlayback,StreamDisplay::recordPresented,StreamDisplay::paintEvent => 从真实 Qt 绘制或 GPU 提交记录用时、计数和顺序，并把预览队列丢弃与接收解码分别汇总。
 LivePage::LivePage,LivePage::~LivePage => 把程序的真业务输入、档位、仪器与参数控制接成同一页。UI 生命周期与后台工作、预览和设备绑定。
-LivePage::updateComparisonButton,LivePage::comparisonRecovery,LivePage::openComparison => 对照原片和可用的恢复片，按源偏移定位时间轴，不用预览缓存代替接收文件。
+LivePage::updateComparisonButton,LivePage::receivedSegments,LivePage::openComparison => 原片的绝对路径用于筛选本次成功写出的文件段。每段保留源起点、时长和实际解码帧数，供拖动和测量共用。
 LivePage::refreshCameras,LivePage::refreshMicrophones => 枚举本机实际设备并更新可选采集源。
 LivePage::suggestedOutput,LivePage::running,LivePage::signalSource => 提供当前接收目标、后台状态及真实业务的快照类型。
 LivePage::requestStop,LivePage::closePreviews => 使收发有序停止并清理预览，当前段仍有机会排空与核验。
@@ -318,20 +327,24 @@ LivePage::poll,LivePage::finish,LivePage::endSession => 拉取实际预览与统
 LivePage::startQuality,LivePage::runReport,LivePage::exportReport,LivePage::showStats => 对原片／恢复片独立测色和画质，按实际分段存储帧、字节、校验与预览等指标。
 
 [src/video_compare.hpp]
+activeSegmentPath => 供回归测试核对拖动后实际选中的接收段，避免进度条移动但右侧仍是旧片段。
 L1 => 提供共享原片时轴的对照接口，并保存接收片起点以及临时索引请求状态。
 
 [src/video_compare.cpp]
+VideoCompare::setSegments => 用接收各段的源时间建立有序表，清理上一轮播放器和索引状态。
+VideoCompare::loadSegment => 跨段时切换接收文件。等待播放器报告媒体已载入再跳到段内时刻，防止异步加载把定位复位到首帧。
 clockText,makePane => 为两侧媒体使用一致时间轴与展示控件。
 VideoCompare::VideoCompare,VideoCompare::~VideoCompare,VideoCompare::hideEvent => 绑定两路播放器、进度和媒体设备，关闭或隐藏时结束相应预览和索引工作。
 VideoCompare::setOriginal,VideoCompare::clearIndex,VideoCompare::setRecovered => 加载真实原片和恢复媒体，清理临时索引，必要时准备可拖动的重封装副本。
-VideoCompare::updatePosition,VideoCompare::seek,VideoCompare::alignRecovered => 用原片位置减接收段偏移，定位接收片有效范围。原片可按自身长度继续到结尾。
+VideoCompare::updatePosition,VideoCompare::seek,VideoCompare::alignRecovered => 按原片当前位置查找起点不晚于它的最后一段，检查时长，再减去起点得到段内位置。在接收范围外暂停接收侧并提示起止边界，原片仍可播到结尾。
 
 [src/video_quality.hpp]
 L1 => 画质比较按原片时间起点、恢复轨尺寸、帧率与重叠的比较段定义。
 
 [src/video_quality.cpp]
+measureSegments => 按源偏移逐段测量并核对帧数。将 PSNR 还原为归一化均方误差后按总像素数合并，SSIM 按帧数合并，保留每段结果。
 run => 用可取消外部进程核对媒体元数据与测量日志，避免让终止后的结果冒充有效测量。
-measureQuality => 读取接收轨元数据，将原片时间、大小、帧率及像素格式对齐后在共同时段计算 PSNR 和 SSIM。
+measureQuality => 先把两路路径转为绝对路径。原片按接收档位重采样，两路 PTS 扣除各自起点、换成同一帧周期的时间基，避免一毫秒量化差把静止帧与下一幅运动画面配对。
 writeQualityReport => 分别保存输出帧数、PSNR、SSIM 及失败原因，使比较结果可追溯。
 
 [scripts/manual_voice.cpp]
@@ -533,7 +546,7 @@ check_snapshot,check_ui,check_evm_view,main => 核对仪器采样次数、FFT、
 
 [scripts/verify-lab.ps1]
 Invoke-LabApp,New-VideoSource,Invoke-StreamCase => 统一可复现的源片、启动参数和输出目录，真实执行文件、摄像与定档视频。
-Measure-Quality,Record-StreamResult => 独立 FFprobe、文件和画质测量后保存各层结果，码率和探测格式必须有相应证据。
+Measure-Quality,Record-StreamResult => 逐段核对帧数、独立探测结果与摘要。摄像头还要同时满足实际经过时间和媒体时长，设备回退需区分链路通过和目标达标。
 
 [scripts/hardware-media.ps1]
 Get-AudioInventory,Get-CameraInventory,Test-AvFixture,Select-Endpoint => 枚举目标主机可用设备并检查软件预验证，在实体测量前明确实际源和输出端点。

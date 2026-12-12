@@ -1,0 +1,19 @@
+test 16 seq 587 protected words 2080
+snr 37 mode 2 samples 4376 valid 0 errors 9 syndromes 8 tones256 36
+  bit 2623 cw 543 pos 2
+  bit 2839 cw 759 pos 2
+  bit 2847 cw 767 pos 2
+  bit 3911 cw 1831 pos 2
+  bit 4927 cw 767 pos 3
+  bit 7327 cw 1087 pos 4
+  bit 11263 cw 863 pos 6
+  bit 13983 cw 1503 pos 7
+  bit 14023 cw 1543 pos 7
+snr 37 mode 1 samples 16320 valid 1 errors 0 syndromes 0 tones256 0
+snr 40 mode 2 samples 4376 valid 1 errors 0 syndromes 0 tones256 36
+snr 40 mode 1 samples 16320 valid 1 errors 0 syndromes 0 tones256 0
+test 1024 seq 587 protected words 2080
+snr 37 mode 2 samples 4376 valid 1 errors 0 syndromes 0 tones256 36
+snr 37 mode 1 samples 16320 valid 1 errors 0 syndromes 0 tones256 0
+snr 40 mode 2 samples 4376 valid 1 errors 0 syndromes 0 tones256 36
+snr 40 mode 1 samples 16320 valid 1 errors 0 syndromes 0 tones256 0
