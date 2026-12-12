@@ -137,6 +137,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     request.headlessAudio = flag("headless-audio");
     request.avTiming = flag("av-timing");
     request.metricsOnly = flag("metrics-only");
+    if (flag("replay-frames") && (!flag("preview") || request.metricsOnly)) return 2;
     const auto instrumentFile = optionValue(options, QStringLiteral("instrument"));
     const auto paintTrace = optionValue(options, QStringLiteral("display-trace"));
     const auto nativeTrace = optionValue(options, QStringLiteral("native-trace"));
@@ -299,6 +300,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         instrument->show();
     }
     auto playback = std::make_shared<PlaybackBuffer>(request.audio);
+    display.attachHistory(request, flag("replay-frames"));
     std::unique_ptr<AvPlayback> av;
     if (request.audio) av = std::make_unique<AvPlayback>(request);
     QFutureWatcher<StreamResult> watcher;
@@ -506,6 +508,12 @@ static int runLab(QApplication& app)
     }
     Window window;
     window.show();
+    if (arguments.value(1) == QStringLiteral("--replay-log") && arguments.size() == 3)
+        diagnostics::openReplay(window, arguments.at(2));
+    if (arguments.value(1) == QStringLiteral("--replay-capture-check") && arguments.size() == 5)
+        return checkReplayCapture(window, arguments.at(2), arguments.at(3), arguments.at(4).toInt());
+    if (arguments.value(1) == QStringLiteral("--replay-ui-check") && arguments.size() == 4)
+        return checkReplayImport(window, arguments.at(2), arguments.at(3));
     if (arguments.value(1) == QStringLiteral("--runtime-log-ui")) return checkRuntimeLog(window);
     if (arguments.value(1) == QStringLiteral("--instrument-ui")) return checkSignalPanel(window, arguments.value(2));
     if (arguments.value(1) == QStringLiteral("--spectrum-study-ui")) return checkSpectrumStudy(window, arguments.value(2));

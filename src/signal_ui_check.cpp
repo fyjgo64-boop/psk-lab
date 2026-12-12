@@ -1,5 +1,6 @@
 #include "signal_ui_check.hpp"
 #include "diagnostics.hpp"
+#include "replay.hpp"
 #include "live_page.hpp"
 #include "window.hpp"
 #include "signal_panel.hpp"
@@ -7,6 +8,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEvent>
@@ -382,6 +384,66 @@ int checkSpectrumStudy(Window& window, const QString& directory)
     return 0;
 }
 
+// Use the real live controls and a deliberate mid-stream channel change. A failed
+// transmission is expected, but the independent reader must recover the display.
+int checkReplayCapture(Window& window, const QString& video, const QString& output, int mode)
+{
+    if (!QFileInfo(video).isFile() || output.isEmpty() || QFileInfo::exists(output)
+        || (mode != 1 && mode != 2) || !waitFor([&] { return window.hasRun(); })) return 2;
+    window.selectPage(3);
+    auto* page = static_cast<LivePage*>(control<QWidget>(window, "livePage"));
+    auto* display = static_cast<StreamDisplay*>(control<QWidget>(*page, "liveReceivedDisplay"));
+    auto* snr = control<QDoubleSpinBox>(*page, "liveSnr");
+    control<QLineEdit>(*page, "liveInput")->setText(QFileInfo(video).absoluteFilePath());
+    control<QLineEdit>(*page, "liveOutput")->setText(output);
+    control<QCheckBox>(*page, "liveAutoBitrate")->setChecked(false);
+    control<QCheckBox>(*page, "liveAudio")->setChecked(false);
+    control<QComboBox>(*page, "livePreset")->setCurrentIndex(1);
+    control<QComboBox>(*page, "livePreviewMode")->setCurrentIndex(mode);
+    control<QSpinBox>(*page, "liveSeconds")->setValue(7);
+    if (!control<QCheckBox>(*page, "recordReplayFrames")->isChecked()) return 3;
+    snr->setValue(37);
+    control<QPushButton>(*page, "liveStart")->click();
+    const bool ready = waitFor([&] { return display->presentedFrames() >= 180 || !page->running(); }, 20000)
+        && page->running();
+    if (ready) snr->setValue(-8);
+    if (!ready || !waitFor([&] { return !page->running(); }, 30000)) {
+        if (page->running()) page->requestStop();
+        waitFor([&] { return !page->running(); }, 22000);
+        return 4;
+    }
+    return !QFileInfo::exists(output) && QFileInfo::exists(diagnostics::currentLogPath()) ? 0 : 5;
+}
+
+int checkReplayImport(Window& window, const QString& path, const QString& screenshot)
+{
+    if (screenshot.isEmpty() || QFileInfo::exists(screenshot) || !waitFor([&] { return window.hasRun(); })
+        || !diagnostics::openReplay(window, path)) return 2;
+    auto* play = control<QPushButton>(window, "replayPlay");
+    auto* seek = control<QSlider>(window, "replaySeek");
+    auto* position = control<QLabel>(window, "replayPosition");
+    auto* picture = control<QWidget>(window, "replayPicture");
+    if (!play->isEnabled() || seek->maximum() < 2 || !picture->isVisible()
+        || !control<QComboBox>(window, "replayEvents")->currentText().contains("link.reject")) return 3;
+    const auto last = position->text();
+    const auto end = picture->grab().toImage();
+    play->click();
+    if (seek->value() != 0 || last == position->text() || picture->grab().toImage() == end) return 4;
+    if (!waitFor([&] { return seek->value() > 0; }, 4000)) return 5;
+    play->click();
+    seek->setValue(seek->maximum());
+    if (last != position->text()) return 6;
+    auto* events = control<QComboBox>(window, "replayEvents");
+    const int initial = events->currentIndex();
+    control<QPushButton>(window, "replayOutcome")->click();
+    if (!events->currentText().contains("stream") || !play->isEnabled()) return 8;
+    events->setCurrentIndex(initial);
+    QApplication::processEvents();
+    QFile file(screenshot);
+    return file.open(QIODevice::WriteOnly | QIODevice::NewOnly)
+        && control<QDialog>(window, "runtimeLogDialog")->grab().save(&file, "PNG") ? 0 : 7;
+}
+
 int checkRuntimeLog(Window& window)
 {
     if (!waitFor([&] { return window.hasRun(); })) return 2;
@@ -405,6 +467,43 @@ int checkRuntimeLog(Window& window)
             && control<QPushButton>(window, "transferStart")->isEnabled(); })) return 6;
     const auto text = view->toPlainText();
     if (text.contains(QStringLiteral("PRIVATE_")) || QFileInfo::exists(output)) return 7;
+
+    auto* play = control<QPushButton>(window, "replayPlay");
+    auto* seek = control<QSlider>(window, "replaySeek");
+    auto* events = control<QComboBox>(window, "replayEvents");
+    auto* position = control<QLabel>(window, "replayPosition");
+    control<QPushButton>(window, "replayCurrentButton")->click();
+    if (!events->currentText().contains("link.reject") || play->isEnabled() || seek->isEnabled()) return 9;
+    diagnostics::ReplayHistory history(true);
+    QImage picture(64, 36, QImage::Format_RGB32);
+    picture.fill(Qt::red);
+    history.submitted(0, 0, 1, picture);
+    picture.fill(Qt::blue);
+    history.submitted(15, 250, 16, picture);
+    QJsonObject details;
+    const auto shots = history.capture(details, true);
+    if (shots.size() != 2 || !history.capture(details, false).isEmpty()) return 10;
+    QJsonObject event{{"stage", "link.reject"}, {"message", "sample"}, {"details", details},
+                      {"receiver_frames", shots}};
+    QFile fixture(work.filePath(QStringLiteral("sample.jsonl")));
+    if (!fixture.open(QIODevice::NewOnly | QIODevice::WriteOnly)) return 11;
+    fixture.write(QJsonDocument(event).toJson(QJsonDocument::Compact) + '\n');
+    fixture.write(R"({"stage":"qt","details":{},"message":"<img src='file:///never'>"}
+{"stage":"stream","details":{},"message":"broken","receiver_frames":[{"jpeg":"invalid"}]}
+{"stage":)");
+    fixture.close();
+    if (!diagnostics::openReplay(window, fixture.fileName()) || events->count() != 3
+        || !play->isEnabled() || seek->value() != 1 || !position->text().contains("#15")) return 12;
+    auto* surface = control<QWidget>(window, "replayPicture");
+    const auto center = [&] { const auto image = surface->grab().toImage(); return image.pixelColor(image.rect().center()); };
+    if (center().blue() < 240) return 13;
+    seek->setValue(0);
+    if (!position->text().contains("#0") || center().red() < 240) return 14;
+    events->setCurrentIndex(1);
+    if (!position->text().isEmpty() || play->isEnabled() || seek->isEnabled() || center().red() > 240) return 15;
+    events->setCurrentIndex(2);
+    if (play->isEnabled() || center().red() > 240) return 16;
+    if (diagnostics::openReplay(window, input.fileName()) || events->count() != 0) return 17;
 
     // Force a real CRC failure beyond the cyclic prefix. Change the live controls before logging it.
     StreamRequest request;

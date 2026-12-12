@@ -247,7 +247,7 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
         } else {
             ++result.dropped;
             diagnostics::packetRejected(request, nullptr, request.link, 0, static_cast<quint32>(result.frames - 1),
-                                        last, bytes, frame, result.dropped);
+                                        last, bytes, frame, result.dropped, input.pos(), result.sourceBytes);
         }
         const int percent = result.sourceBytes > 0
             ? static_cast<int>(100.0 * input.pos() / result.sourceBytes) : 100;

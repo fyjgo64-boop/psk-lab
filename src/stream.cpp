@@ -1,5 +1,6 @@
 #include "stream.hpp"
 #include "diagnostics.hpp"
+#include "replay.hpp"
 #include "av_container.hpp"
 #include "bilibili_live.hpp"
 #include "native_preview.hpp"
@@ -1665,6 +1666,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 }
             } else {
                 ++report.dropped;
+                if (request.replay) request.replay->observe(result);
                 diagnostics::packetRejected(media, &request, waiting.link, waiting.linkRevision, waiting.sequence,
                                             waiting.last, waiting.payload, frame, report.dropped);
             }
@@ -1783,6 +1785,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         if (preview && now >= nextPreviewNs) {
             nextPreviewNs = now + 33000000;
             result.wallMs = ms(now);
+            if (request.replay) request.replay->observe(result);
             preview({}, result);
         }
 

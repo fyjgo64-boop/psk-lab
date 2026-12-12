@@ -227,7 +227,7 @@ struct NativePreview::Impl {
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11RenderTargetView> rtv;
-    ComPtr<ID3D11Texture2D> target, capture;
+    ComPtr<ID3D11Texture2D> target, capture, replayCopy;
     std::vector<FrameTrace> rows;
     std::vector<DXGI_FRAME_STATISTICS> presentStats;
     std::deque<GpuTiming> timings;
@@ -313,6 +313,7 @@ struct NativePreview::Impl {
         if (size == targetSize && rtv) return true;
         context->OMSetRenderTargets(0, nullptr, nullptr);
         target.Reset();
+        replayCopy.Reset();
         rtv.Reset();
         if (swap) {
             check(swap->ResizeBuffers(0, size.width(), size.height(), DXGI_FORMAT_UNKNOWN,
@@ -383,15 +384,38 @@ struct NativePreview::Impl {
         }
     }
 
-    void queueSnapshot(qint64 index, int marker)
+    HRESULT copyTarget(ComPtr<ID3D11Texture2D>& copy)
     {
         D3D11_TEXTURE2D_DESC desc{};
         target->GetDesc(&desc);
         desc.Usage = D3D11_USAGE_STAGING;
         desc.BindFlags = desc.MiscFlags = 0;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        check(device->CreateTexture2D(&desc, nullptr, &capture), "CreateTexture2D (snapshot)");
-        context->CopyResource(capture.Get(), target.Get());
+        if (!copy) {
+            const auto hr = device->CreateTexture2D(&desc, nullptr, &copy);
+            if (FAILED(hr)) return hr;
+        }
+        context->CopyResource(copy.Get(), target.Get());
+        return S_OK;
+    }
+
+    QImage readTarget(ID3D11Texture2D* copy)
+    {
+        if (!copy) return {};
+        D3D11_TEXTURE2D_DESC desc{};
+        copy->GetDesc(&desc);
+        D3D11_MAPPED_SUBRESOURCE data{};
+        if (FAILED(context->Map(copy, 0, D3D11_MAP_READ, 0, &data))) return {};
+        auto image = QImage(static_cast<const uchar*>(data.pData), desc.Width, desc.Height, data.RowPitch,
+                            QImage::Format_RGB32).copy();
+        context->Unmap(copy, 0);
+        return image;
+    }
+
+    void queueSnapshot(qint64 index, int marker)
+    {
+        capture.Reset();
+        check(copyTarget(capture), "CreateTexture2D (snapshot)");
         capturedIndex = index;
         capturedMarker = marker;
     }
@@ -407,7 +431,7 @@ struct NativePreview::Impl {
         return {};
     }
 
-    bool draw(const GpuVideoFrame& frame, qint64 index, qint64 pts)
+    bool draw(const GpuVideoFrame& frame, qint64 index, qint64 pts, QImage* sample)
     {
         if (!visible()) {
             ++skippedHidden;
@@ -455,6 +479,8 @@ struct NativePreview::Impl {
         context->OMSetRenderTargets(0, nullptr, nullptr);
         row.drawQueued = qpc();
         if (index == captureIndex) queueSnapshot(index, frame.marker);
+        // Copy before flip-discard. Never reuse or overwrite the acceptance snapshot.
+        const bool copied = sample && SUCCEEDED(copyTarget(replayCopy));
         if (swap) {
             row.presentBegin = qpc();
             row.presentResult = swap->Present(1, 0);
@@ -474,6 +500,7 @@ struct NativePreview::Impl {
         } else {
             context->Flush();
         }
+        if (copied && (!swap || row.presentResult == S_OK)) *sample = readTarget(replayCopy.Get());
         ++submitted;
         if (trace) rows.push_back(row);
         return true;
@@ -531,12 +558,12 @@ QString NativePreview::error() const { return impl_->error; }
 QSize NativePreview::frameSize(const GpuVideoFrame& frame) { return frame.size; }
 int NativePreview::markerLightness(const GpuVideoFrame& frame) { return frame.flash; }
 
-bool NativePreview::submit(const GpuVideoFrame& frame, qint64 index, qint64 ptsMs)
+bool NativePreview::submit(const GpuVideoFrame& frame, qint64 index, qint64 ptsMs, QImage* sample)
 {
     if (!ready()) return false;
     const std::lock_guard<std::mutex> lock(impl_->graphicsAccess);
     try {
-        return impl_->draw(frame, index, ptsMs);
+        return impl_->draw(frame, index, ptsMs, sample);
     } catch (const QString& reason) {
         impl_->error = reason;
         return false;
@@ -563,14 +590,7 @@ QJsonObject NativePreview::report()
 QImage NativePreview::snapshot()
 {
     const std::lock_guard<std::mutex> lock(impl_->graphicsAccess);
-    if (!impl_->capture) return {};
-    D3D11_TEXTURE2D_DESC desc{};
-    impl_->capture->GetDesc(&desc);
-    D3D11_MAPPED_SUBRESOURCE data{};
-    if (FAILED(impl_->context->Map(impl_->capture.Get(), 0, D3D11_MAP_READ, 0, &data))) return {};
-    auto image = QImage(static_cast<const uchar*>(data.pData), desc.Width, desc.Height, data.RowPitch, QImage::Format_RGB32).copy();
-    impl_->context->Unmap(impl_->capture.Get(), 0);
-    return image;
+    return impl_->readTarget(impl_->capture.Get());
 }
 
 bool NativePreview::writeTrace(const QString& filename)
@@ -986,7 +1006,7 @@ bool NativePreview::canSubmit() { return true; }
 bool NativePreview::startPolling(QObject*, std::function<void()>) { return false; }
 void NativePreview::stopPolling() {}
 QString NativePreview::error() const { return QStringLiteral("全分辨率预览需要 Windows D3D11 与 NVIDIA NVDEC。"); }
-bool NativePreview::submit(const GpuVideoFrame&, qint64, qint64) { return false; }
+bool NativePreview::submit(const GpuVideoFrame&, qint64, qint64, QImage*) { return false; }
 QJsonObject NativePreview::report() { return {}; }
 QImage NativePreview::snapshot() { return {}; }
 bool NativePreview::writeTrace(const QString&) { return false; }

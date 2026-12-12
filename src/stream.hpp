@@ -13,6 +13,7 @@
 #include <mutex>
 
 class NativePreview;
+namespace diagnostics { class ReplayHistory; }
 struct GpuVideoFrame;
 
 struct TimestampStats {
@@ -215,6 +216,7 @@ struct StreamRequest {
     QString cameraPixelFormat;
     std::shared_ptr<CaptureFrames> capture;
     std::shared_ptr<LiveStreamControls> controls;
+    std::shared_ptr<diagnostics::ReplayHistory> replay;
     qint64 mediaStartUs = 0;
 
     bool usesHttpLiveInput() const;

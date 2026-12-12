@@ -1,4 +1,5 @@
 #include "diagnostics.hpp"
+#include "replay.hpp"
 #include "stream.hpp"
 
 #include <QCoreApplication>
@@ -7,6 +8,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QLabel>
@@ -15,6 +17,7 @@
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QTimer>
+#include <QTabWidget>
 #include <QUuid>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -81,7 +84,8 @@ void print(const QByteArray& line)
 
 thread_local bool writing = false;
 
-void record(const char* level, const char* stage, const QString& message, QJsonObject details = {})
+void record(const char* level, const char* stage, const QString& message, QJsonObject details = {},
+            const QJsonArray& pictures = {})
 {
     const QScopedValueRollback guardWriting(writing, true);
     auto& j = journal();
@@ -92,7 +96,10 @@ void record(const char* level, const char* stage, const QString& message, QJsonO
     QJsonObject event{{"version", PSKLAB_VERSION}, {"utc", time.toString(Qt::ISODateWithMs)},
                       {"event", id}, {"level", level}, {"stage", stage}, {"message", text},
                       {"details", details}};
-    const auto line = QJsonDocument(event).toJson(QJsonDocument::Compact) + '\n';
+    // Embedded receiver images belong only to the local log. Never print their data to the console.
+    const auto console = QJsonDocument(event).toJson(QJsonDocument::Compact) + '\n';
+    if (!pictures.isEmpty()) event.insert("receiver_frames", pictures);
+    const auto line = pictures.isEmpty() ? console : QJsonDocument(event).toJson(QJsonDocument::Compact) + '\n';
     // Each event is visible to a reader immediately, even if a later operation stalls.
     QFile file(j.path);
     const auto dir = QFileInfo(file).absolutePath();
@@ -105,7 +112,7 @@ void record(const char* level, const char* stage, const QString& message, QJsonO
     } else if (id == 1) {
         print("[PSK Lab] " + j.path.toUtf8() + '\n');
     }
-    print(line);
+    print(console);
     j.recent.prepend(QStringLiteral("%1  %2  %3  %4\n%5").arg(time.toLocalTime().toString(QStringLiteral("HH:mm:ss.zzz")),
         QString::fromLatin1(level), QString::fromLatin1(stage), text,
         QString::fromUtf8(QJsonDocument(details).toJson(QJsonDocument::Indented))));
@@ -196,6 +203,8 @@ void initialize()
     j.previous = qInstallMessageHandler(qtMessage);
 }
 
+QString currentLogPath() { return journal().path; }
+
 void failure(const char* stage, const QString& message, QJsonObject details)
 {
     record("error", stage, message, std::move(details));
@@ -236,12 +245,14 @@ void streamFinished(const StreamRequest& request, const StreamResult& result)
     if (!failed && timely && result.previewFallback.isEmpty()) return;
     const auto& media = result.media;
     auto data = context(request.media, &request);
+    const auto pictures = request.replay ? request.replay->capture(data, true) : QJsonArray{};
     data.insert("frames", static_cast<qint64>(media.frames));
     data.insert("rejected", static_cast<qint64>(media.dropped));
     data.insert("encoded", media.encodedFrames);
     data.insert("decoded", media.decodedFrames);
     data.insert("presented", static_cast<qint64>(result.presentedFrames));
     data.insert("preview_drops", static_cast<qint64>(result.previewDroppedFrames));
+    data.insert("presentation_gap_max_ms", result.presentationGapMaxMs);
     data.insert("capture_overwrites", static_cast<qint64>(result.capture.overwritten));
     data.insert("queue_peak_bytes", static_cast<qint64>(result.compressedQueuePeakBytes));
     data.insert("audio_underruns", result.audio.underruns);
@@ -259,19 +270,25 @@ void streamFinished(const StreamRequest& request, const StreamResult& result)
     if (failed) {
         const auto why = !result.capture.error.isEmpty() ? result.capture.error : !result.audio.error.isEmpty()
             ? result.audio.error : !result.previewError.isEmpty() ? result.previewError : media.message;
-        failure("stream", why, data);
+        record("error", "stream", why, data, pictures);
     } else {
-        record("warning", "stream", timely ? QStringLiteral("预览已降级") : QStringLiteral("未满足实时播放判据"), data);
+        record("warning", "stream", timely ? QStringLiteral("预览已降级") : QStringLiteral("未满足实时播放判据"), data, pictures);
     }
 }
 
 void packetRejected(const MediaRequest& media, const StreamRequest* stream, const psk::LinkConfig& link,
                     quint64 revision, quint32 sequence, bool last, const QByteArray& bytes,
-                    const psk::Delivery& delivery, quint64 rejected)
+                    const psk::Delivery& delivery, quint64 rejected, qint64 filePosition, qint64 totalBytes)
 {
     // A poor channel can reject thousands of packets per second. Sample powers of two after the first.
     if ((rejected & (rejected - 1)) != 0) return;
     auto details = context(media, stream);
+    QJsonArray pictures;
+    if (stream && stream->replay) pictures = stream->replay->capture(details, rejected == 1);
+    if (!stream && filePosition >= 0) {
+        details.insert("file_position", filePosition);
+        details.insert("total_bytes", totalBytes);
+    }
     details.insert("link", linkFields(link));
     details.insert("revision", static_cast<qint64>(revision));
     details.insert("sequence", static_cast<qint64>(sequence));
@@ -280,8 +297,8 @@ void packetRejected(const MediaRequest& media, const StreamRequest* stream, cons
     details.insert("rejected", static_cast<qint64>(rejected));
     const auto original = decision(delivery, last);
     details.insert("observed", original);
-    failure("link.reject", QStringLiteral("通信帧 %1 未通过校验（%2），纠错前误码 %3 位，累计拒帧 %4")
-        .arg(sequence).arg(original.value("reason").toString()).arg(delivery.bitErrors).arg(rejected), details);
+    record("error", "link.reject", QStringLiteral("通信帧 %1 未通过校验（%2），纠错前误码 %3 位，累计拒帧 %4")
+        .arg(sequence).arg(original.value("reason").toString()).arg(delivery.bitErrors).arg(rejected), details, pictures);
     if (rejected != 1) return;
 
     // A single diagnostic pass, without instrument publication, output, or updating any transport counter.
@@ -300,13 +317,25 @@ void packetRejected(const MediaRequest& media, const StreamRequest* stream, cons
     }
 }
 
+bool openReplay(QWidget& window, const QString& path)
+{
+    auto* button = window.findChild<QPushButton*>("runtimeLogButton");
+    auto* tabs = window.findChild<QTabWidget*>("runtimeLogTabs");
+    auto* replay = window.findChild<QWidget*>("diagnosticReplay");
+    if (!button || !tabs || !replay) return false;
+    button->click();
+    tabs->setCurrentWidget(replay);
+    return importLog(replay, path);
+}
+
 QPushButton* logButton(QWidget* parent)
 {
     auto* button = new QPushButton(QStringLiteral("运行日志"), parent);
     button->setObjectName(QStringLiteral("runtimeLogButton"));
     auto* dialog = new QDialog(parent);
+    dialog->setObjectName(QStringLiteral("runtimeLogDialog"));
     dialog->setWindowTitle(QStringLiteral("运行日志 · 本机诊断"));
-    dialog->resize(790, 510);
+    dialog->resize(1020, 690);
     auto* layout = new QVBoxLayout(dialog);
     auto* view = new QPlainTextEdit;
     view->setObjectName(QStringLiteral("runtimeLogView"));
@@ -317,13 +346,39 @@ QPushButton* logButton(QWidget* parent)
     label->setWordWrap(true);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     auto* folder = new QPushButton(QStringLiteral("打开日志目录"));
+    auto* tabs = new QTabWidget;
+    tabs->setObjectName(QStringLiteral("runtimeLogTabs"));
+    tabs->addTab(view, QStringLiteral("实时记录"));
+    auto* replay = replayPanel(tabs);
+    tabs->addTab(replay, QStringLiteral("故障回放"));
+    auto* open = new QPushButton(QStringLiteral("导入日志回放…"));
+    open->setObjectName(QStringLiteral("importLogButton"));
+    open->setProperty("primary", true);
+    auto* current = new QPushButton(QStringLiteral("回放本次日志"));
+    current->setObjectName(QStringLiteral("replayCurrentButton"));
+    auto* tools = new QHBoxLayout;
+    tools->addWidget(open);
+    tools->addWidget(current);
+    tools->addStretch();
+    tools->addWidget(folder);
+    layout->addLayout(tools);
     layout->addWidget(label);
-    layout->addWidget(view, 1);
-    layout->addWidget(folder, 0, Qt::AlignRight);
+    layout->addWidget(tabs, 1);
     const auto path = journal().path;
     label->setText(path.isEmpty() ? QStringLiteral("日志目录必须位于 D 盘，当前仅在内存中显示。")
         : QStringLiteral("显示最近 100 条记录。完整日志在首次异常时创建。\n%1").arg(QDir::toNativeSeparators(path)));
     folder->setEnabled(!path.isEmpty());
+    QObject::connect(tabs, &QTabWidget::currentChanged, label, [label](int index) { label->setVisible(index == 0); });
+    const auto load = [tabs, replay](const QString& file) {
+        tabs->setCurrentWidget(replay);
+        importLog(replay, file);
+    };
+    QObject::connect(current, &QPushButton::clicked, dialog, [load, path] { load(path); });
+    QObject::connect(open, &QPushButton::clicked, dialog, [load, path, dialog] {
+        const auto file = QFileDialog::getOpenFileName(dialog, QStringLiteral("导入 PSK Lab 运行日志"),
+            QFileInfo(path).absolutePath(), QStringLiteral("运行日志 (*.jsonl)"), nullptr, QFileDialog::DontUseNativeDialog);
+        if (!file.isEmpty()) load(file);
+    });
     QObject::connect(folder, &QPushButton::clicked, dialog, [path] {
         const auto directory = QFileInfo(path).absolutePath();
         if (!QDir().mkpath(directory) || !QDesktopServices::openUrl(QUrl::fromLocalFile(directory)))

@@ -29,14 +29,27 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 1. 根据文件或连续收发测量 JSON 的 `run_id` 查找日志中的 `details.run_id`。连续收发切段后各段分别编号。时间为 UTC，`sequence` 从 0 开始，表示通信分组序号，与视频帧号分开计数。
 2. 查看 `link.reject` 的 `observed.reason`。依次区分帧头、序号、CRC32、有效长度和结束标志。检查 `link` 内的当帧采样 SNR、回波、采样率、FEC、种子和后端，结合 `revision` 判断中途调参的影响。子载波计数依次对应 BPSK、QPSK、8PSK、16QAM、64QAM、256QAM。
 3. 每次传输或每段首次拒帧时，程序在内存中用原分组和当帧参数调用一次 `psk::transmit`。查看紧接着的 `link.replay`。当 `matched=true` 时，两次接收判定、拒收原因、误码数、非零综合征数、位数、样点数和调制分配计数一致。复算不重发、不写接收文件、不更新仪器或交付计数。为控制开销，后续在累计拒帧 2、4、8、16……时抽样，结束记录保留总数。
-4. 采集、编解码、播放、画质和仿真错误只记录诊断。实时性告警与校验失败分别标注。Qt 普通警告每次启动最多记录 100 条。日志不保存原始分组、录音、画面或输入 URL，不自动上传。退出后不能从这份日志还原媒体，进程被强制终止时也可能缺少结束记录。
+4. 实时性告警与校验失败分别标注。Qt 普通警告每次启动最多记录 100 条。日志不保存原始分组、录音或输入 URL，不自动上传。强制结束进程可能缺少结束记录。
+
+### 导入日志看接收端现场
+
+在 **运行日志 → 导入日志回放…** 选择一份 `.jsonl`，也可以点 **回放本次日志**。程序优先定位带画面的首次拒帧，停在最接近该事件的采样。点击 **播放采样** 或拖动滑块看接收进度、帧号和相对时间。点击 **片段结果** 可以查看同一段结束时的累计拒帧、预览丢帧和最长提交间隔。命令行入口为 `PSKLab.exe --replay-log "D:\实验\现场.jsonl"`。
+
+连续收发页的 **异常时将接收画面存入日志** 对本机录像默认开启，切换到摄像头或直播时默认关闭。命令行 `--live` 需要同时指定 `preview replay-frames`。开启后从接收预览约每 250 ms 取一张，内存只保留最近 12 张。首次拒帧以及片段异常或告警结束时，把至多 960×540 的 JPEG 嵌入本地日志。画面可能含隐私，分享前请检查。终端和实时文本面板不输出图片数据。
+
+回放使用接收应用已提交的画面采样，无法代表显示器每次刷新，也无法还原被拒收分组中未解码的内容。滑块覆盖所选事件的采样时段。接收进度优先使用媒体时间戳，省资源模式关闭音频时按视频帧号和目标帧率估算。帧间隔过长时回放单次等待最多 60 秒。旧日志、未开启采样、首帧前故障以及普通文件传输只显示已有记录。导入不会打开日志中的媒体路径、访问网络或重新发送。单次最多读取末尾 48 MiB 和最近 2000 条事件。
+
+用至少 7 秒且有动态画面的本机录像执行 `./scripts/verify-replay.ps1 -AppDir build/visual-log -Source 'D:\实验\录像.mp4' -OutputDir .local/replay-check`。脚本在 GPU 和省资源预览中分别等到提交 180 帧，再把采样 SNR 从 37 dB 调至 −8 dB 主动制造拒帧。第二个进程只读日志，验证定位、画面变化、拖动和片段结果，截图保留在新建的实验目录。另可为 `verify-preview.ps1` 加上 `-ReplayFrames` 检查采样开启时的正常预览。
 
 在 PowerShell 中可实时读取最新的一份日志。将示例目录改成实际使用的构建目录。
 
 ~~~powershell
 $latest = Get-ChildItem '.\build\runlog\results\diagnostics\*.jsonl' |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($latest) { Get-Content -LiteralPath $latest.FullName -Tail 10 -Wait -Encoding utf8 }
+if ($latest) {
+    Get-Content -LiteralPath $latest.FullName -Wait -Encoding utf8 |
+        ForEach-Object { $_ | ConvertFrom-Json | Select-Object utc, level, stage, message, details }
+}
 ~~~
 
 ### 全局信号分析

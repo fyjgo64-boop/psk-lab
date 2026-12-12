@@ -8,6 +8,7 @@ param(
     [ValidateSet('hevc', 'av1')][string]$Codec = 'hevc',
     [ValidateRange(2, 540)][int]$Seconds = 120,
     [switch]$Instrument,
+    [switch]$ReplayFrames,
     [switch]$Economy,
     [switch]$Desktop,
     [switch]$DeviceAudio,
@@ -56,6 +57,7 @@ if (-not $DeviceAudio) { $options += 'headless-audio' }
 if ($Economy) { $options += 'preview-economy' }
 else { $options += @('preview-native','preview-markers',"native-trace=$trace") }
 if ($Instrument) { $options += "instrument=$signal" }
+if ($ReplayFrames) { $options += 'replay-frames' }
 
 function Start-EvidenceProcess([string]$Exe, [string[]]$Arguments, [bool]$Visible) {
     $info = [Diagnostics.ProcessStartInfo]::new($Exe)

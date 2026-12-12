@@ -5,6 +5,8 @@ class Window;
 
 int checkSignalPanel(Window& window, const QString& directory);
 int checkRuntimeLog(Window& window);
+int checkReplayCapture(Window& window, const QString& video, const QString& output, int mode);
+int checkReplayImport(Window& window, const QString& path, const QString& screenshot);
 int checkSpectrumStudy(Window& window, const QString& directory);
 int checkLiveControls(Window& window, const QString& directory, const QString& video);
 int checkAutoBitrate(Window& window, const QString& directory, const QString& video, int durationSeconds);

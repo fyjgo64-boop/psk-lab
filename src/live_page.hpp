@@ -89,6 +89,7 @@ public:
     explicit StreamDisplay(QWidget* parent = nullptr);
     void display(QImage image);
     bool submit(TimedCaptureFrame frame);
+    void attachHistory(StreamRequest& request, bool pictures);
     bool canSubmit();
     bool startNativeClock(std::function<void()> poll);
     void stopNativeClock();
@@ -128,6 +129,8 @@ private:
     qint64 captureIndex_ = -1;
     QWidget* nativeSurface_ = nullptr;
     std::shared_ptr<NativePreview> native_;
+    std::shared_ptr<diagnostics::ReplayHistory> history_;
+    int inferredFps_ = 0;
     QString nativeFallback_;
     QElapsedTimer presentation_;
     std::uint64_t presented_ = 0;
@@ -233,6 +236,7 @@ private:
     QCheckBox* fec_ = nullptr;
     QCheckBox* hwInput_ = nullptr;
     QCheckBox* audio_ = nullptr;
+    QCheckBox* recordPictures_ = nullptr;
     QLineEdit* input_ = nullptr;
     QLineEdit* output_ = nullptr;
     StreamDisplay* image_ = nullptr;
