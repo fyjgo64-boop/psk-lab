@@ -1,4 +1,5 @@
 #include "signal_ui_check.hpp"
+#include "diagnostics.hpp"
 #include "live_page.hpp"
 #include "window.hpp"
 #include "signal_panel.hpp"
@@ -17,6 +18,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSlider>
@@ -378,6 +380,56 @@ int checkSpectrumStudy(Window& window, const QString& directory)
     if (!plot->accessibleDescription().contains(QStringLiteral("25.0000 Hz"))
         || !explanation->text().contains(QStringLiteral("Q 分量")) || !save(QStringLiteral("changed-rate"))) return 8;
     return 0;
+}
+
+int checkRuntimeLog(Window& window)
+{
+    if (!waitFor([&] { return window.hasRun(); })) return 2;
+    QTemporaryDir work;
+    if (!work.isValid()) return 3;
+    QFile input(work.filePath(QStringLiteral("private-input.bin")));
+    if (!input.open(QIODevice::NewOnly | QIODevice::WriteOnly) || input.write("PRIVATE_PAYLOAD") != 15) return 4;
+    input.close();
+    window.selectPage(2);
+    auto* button = control<QPushButton>(window, "runtimeLogButton");
+    auto* view = control<QPlainTextEdit>(window, "runtimeLogView");
+    if (!button || !view || !button->isVisible()) return 5;
+    button->click();
+    qWarning("Test signed URL https://example.invalid/?token=PRIVATE_TOKEN");
+    control<QLineEdit>(window, "transferInput")->setText(input.fileName());
+    const auto output = work.filePath(QStringLiteral("rejected.bin"));
+    control<QLineEdit>(window, "transferOutput")->setText(output);
+    control<QDoubleSpinBox>(window, "transferSnr")->setValue(-8);
+    control<QPushButton>(window, "transferStart")->click();
+    if (!waitFor([&] { return view->isVisible() && view->toPlainText().contains(QStringLiteral("link.replay"))
+            && control<QPushButton>(window, "transferStart")->isEnabled(); })) return 6;
+    const auto text = view->toPlainText();
+    if (text.contains(QStringLiteral("PRIVATE_")) || QFileInfo::exists(output)) return 7;
+
+    // Force a real CRC failure beyond the cyclic prefix. Change the live controls before logging it.
+    StreamRequest request;
+    request.media.codec = VideoCodec::hevc;
+    auto& initial = request.media.link;
+    initial.mode = psk::PhysicalLink::adaptiveOfdm;
+    initial.sampleSnrDb = 37;
+    initial.sampleRate = 16e6;
+    initial.echoSamples = 24;
+    request.controls = std::make_shared<LiveStreamControls>(initial);
+    auto reflected = initial;
+    reflected.echoGain = 0.6;
+    request.controls->setLink(reflected);
+    const auto sent = request.controls->link();
+    request.controls->setLink(initial);
+    std::vector<std::uint8_t> bytes(16);
+    for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<std::uint8_t>(73 * i + 19);
+    for (quint32 seq = 0; seq < 64; ++seq) {
+        const auto packet = psk::transmit(sent.config, bytes, seq, false);
+        if (packet.failure != psk::FrameFailure::crc) continue;
+        diagnostics::packetRejected(request.media, &request, sent.config, sent.revision, seq, false,
+            QByteArray(reinterpret_cast<const char*>(bytes.data()), bytes.size()), packet, 1);
+        return 0;
+    }
+    return 8;
 }
 
 int checkSignalPanel(Window& window, const QString& directory)

@@ -1,4 +1,5 @@
 #include "live_page.hpp"
+#include "diagnostics.hpp"
 #include "av_container.hpp"
 #include "av_playback.hpp"
 #include "bilibili_live.hpp"
@@ -671,6 +672,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     connect(exportButton_, &QPushButton::clicked, this, &LivePage::exportReport);
     connect(&qualityWatcher_, &QFutureWatcher<VideoQuality>::finished, this, [this] {
         quality_ = qualityWatcher_.result();
+        if (!quality_.error.isEmpty()) diagnostics::failure("quality", quality_.error, {{"run_id", request_.media.runId}});
         qualityButton_->setEnabled(true);
         stopButton_->setEnabled(false);
         showStats(result_);
@@ -903,11 +905,13 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
 
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (source_->currentIndex() == 1) {
+        request.cameraInput = true;
         const auto devices = QMediaDevices::videoInputs();
         const auto id = cameraDevice_->currentData().toByteArray();
         const auto device = std::find_if(devices.cbegin(), devices.cend(), [&](const auto& item) { return item.id() == id; });
         if (device == devices.cend()) {
             error = QStringLiteral("所选摄像头不可用。");
+            diagnostics::streamStartFailed(request, error);
             return false;
         }
         QAudioDevice microphone;
@@ -916,6 +920,7 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
                 if (candidate.id() == settings.microphone) { microphone = candidate; break; }
             if (microphone.isNull()) {
                 error = QStringLiteral("请选择可用的麦克风，或取消音轨传输。");
+                diagnostics::streamStartFailed(request, error);
                 return false;
             }
         }
@@ -938,6 +943,7 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
         StreamResult failure;
         image_->recordPlayback(failure, 0);
         error = failure.previewFallback;
+        diagnostics::streamStartFailed(request, error);
         return false;
     }
 
@@ -946,6 +952,7 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
         // The audio endpoint can take time to open, especially after a track switch.
         if (!avPlayback_->prepareOutput()) {
             error = avPlayback_->error();
+            diagnostics::streamStartFailed(request, error);
             avPlayback_.reset();
 #ifdef PSKLAB_QT_MULTIMEDIA
             camera_.reset();
@@ -1098,6 +1105,7 @@ void LivePage::finish(StreamResult result)
         camera_.reset();
     }
 #endif
+    diagnostics::streamFinished(request_, result);
     result_ = std::move(result);
     segments_.append(streamReport(request_, result_));
     if (result_.media.written) nextMediaUs_ = request_.mediaStartUs + result_.mediaDurationUs;

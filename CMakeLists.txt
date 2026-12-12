@@ -39,7 +39,7 @@ if(PSKLAB_GUI)
     find_package(Qt6 6.12 QUIET COMPONENTS GraphsWidgets)
     find_package(Qt6 6.12 QUIET COMPONENTS MultimediaWidgets)
     add_executable(PSKLab WIN32
-        src/main.cpp src/window.cpp src/plot.cpp src/media.cpp src/experiments.cpp src/transfer_page.cpp
+        src/main.cpp src/window.cpp src/plot.cpp src/media.cpp src/experiments.cpp src/transfer_page.cpp src/diagnostics.cpp
         src/stream.cpp src/bilibili_live.cpp src/live_page.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
         src/native_preview.cpp
         src/signal_panel.cpp src/signal_report.cpp src/signal_ui_check.cpp
@@ -97,6 +97,9 @@ if(BUILD_TESTING)
         add_test(NAME desktop_marker_formats COMMAND psklab_display_probe self-test)
         find_program(PSKLAB_PWSH NAMES pwsh)
         if(PSKLAB_PWSH)
+            add_test(NAME runtime_diagnostics COMMAND "${PSKLAB_PWSH}" -NoProfile -File "${CMAKE_SOURCE_DIR}/scripts/test-runtime-log.ps1"
+                -App "$<TARGET_FILE:PSKLab>")
+            set_tests_properties(runtime_diagnostics PROPERTIES TIMEOUT 60)
             add_test(NAME desktop_evidence COMMAND "${PSKLAB_PWSH}" -NoProfile -File "${CMAKE_SOURCE_DIR}/scripts/test-display-evidence.ps1")
         endif()
         install(TARGETS psklab_display_probe RUNTIME DESTINATION .)

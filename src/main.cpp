@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "diagnostics.hpp"
 #include "live_page.hpp"
 #include "av_container.hpp"
 #include "av_playback.hpp"
@@ -209,6 +210,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     if (!instrumentFile.isEmpty()) request.media.instrument = std::make_shared<psk::SignalMonitor>();
 
     const auto save = [&](const StreamResult& result) {
+        diagnostics::streamFinished(request, result);
         if (!writeStreamReport(request.media.output + QStringLiteral(".json"), request, result)) return 3;
         return result.recovered && result.decoderOk && result.audio.error.isEmpty() && result.previewError.isEmpty() ? 0 : 1;
     };
@@ -457,11 +459,8 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
 
 } // namespace
 
-int main(int argc, char** argv)
+static int runLab(QApplication& app)
 {
-    qputenv("CUDA_CACHE_DISABLE", "1");
-    qputenv("QSG_RHI_SHADER_DISK_CACHE", "0");
-    QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("PSK Lab"));
     app.setApplicationVersion(QStringLiteral(PSKLAB_VERSION));
     app.setStyle(QStringLiteral("Fusion"));
@@ -502,10 +501,12 @@ int main(int argc, char** argv)
     if (arguments.value(1) == QStringLiteral("--quality") && arguments.size() == 5) {
         if (!checkOutputPaths({arguments.at(2), arguments.at(3)}, {arguments.at(4)})) return 2;
         const auto result = measureQuality(arguments.at(2), arguments.at(3), QFileInfo(arguments.at(4)).absolutePath());
+        if (!result.error.isEmpty()) diagnostics::failure("quality", result.error);
         return writeQualityReport(arguments.at(4), result) && result.error.isEmpty() ? 0 : 1;
     }
     Window window;
     window.show();
+    if (arguments.value(1) == QStringLiteral("--runtime-log-ui")) return checkRuntimeLog(window);
     if (arguments.value(1) == QStringLiteral("--instrument-ui")) return checkSignalPanel(window, arguments.value(2));
     if (arguments.value(1) == QStringLiteral("--spectrum-study-ui")) return checkSpectrumStudy(window, arguments.value(2));
     if (arguments.value(1) == QStringLiteral("--live-controls-ui") && arguments.size() == 4)
@@ -573,4 +574,21 @@ int main(int argc, char** argv)
         return app.exec();
     }
     return app.exec();
+}
+
+int main(int argc, char** argv)
+{
+    qputenv("CUDA_CACHE_DISABLE", "1");
+    qputenv("QSG_RHI_SHADER_DISK_CACHE", "0");
+    QApplication app(argc, argv);
+    diagnostics::initialize();
+    try {
+        const int status = runLab(app);
+        if (status) diagnostics::failure("application.exit", QStringLiteral("程序返回非零状态"),
+            {{"exit_code", status}});
+        return status;
+    } catch (const std::exception& e) {
+        diagnostics::failure("application.exception", QString::fromUtf8(e.what()));
+        return 1;
+    }
 }

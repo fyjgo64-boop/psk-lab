@@ -1,4 +1,5 @@
 #include "stream.hpp"
+#include "diagnostics.hpp"
 #include "av_container.hpp"
 #include "bilibili_live.hpp"
 #include "native_preview.hpp"
@@ -404,9 +405,10 @@ struct Pending {
     QFuture<PacketResult> future;
     qint64 startedNs;
     bool last;
-    double sampleRate;
+    psk::LinkConfig link;
     std::uint64_t linkRevision;
-    qsizetype payloadSize;
+    quint32 sequence;
+    QByteArray payload; // Shared with the worker. Keep until the original verdict, even across UI changes.
 };
 
 struct VideoRateMeter {
@@ -1357,7 +1359,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 packet.error = QString::fromUtf8(error.what());
             }
             return packet;
-        }), started, end, selected.config.sampleRate, selected.revision, bytes.size()});
+        }), started, end, selected.config, selected.revision, index, bytes});
     };
 
     const auto submitBytes = [&](qsizetype size, bool end, qint64 now) {
@@ -1621,7 +1623,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                     report.message = delivered->error;
                     break;
                 }
-                const auto onAir = static_cast<qint64>(delivered->frame.samples * 1e9 / waiting.sampleRate);
+                const auto onAir = static_cast<qint64>(delivered->frame.samples * 1e9 / waiting.link.sampleRate);
                 readyNs = std::max(nextAirNs, waiting.startedNs) + onAir;
                 nextAirNs = readyNs;
             }
@@ -1632,7 +1634,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             report.errors += frame.bitErrors;
             report.corrections += frame.correctedWords;
             report.samples += frame.samples;
-            const double airtime = frame.samples / waiting.sampleRate;
+            const double airtime = frame.samples / waiting.link.sampleRate;
             result.airtimeSeconds += airtime;
             report.linkMs += frame.milliseconds;
             report.gpuBytes = std::max(report.gpuBytes, frame.gpuBytes);
@@ -1644,7 +1646,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             ++delayCount;
             const bool valid = frame.valid && frame.finalFrame == waiting.last;
             if (autoBitrate) rateMeter.observe(waiting.linkRevision, now, valid ? frame.payload.size() : 0,
-                airtime, waiting.payloadSize == packetSize);
+                airtime, waiting.payload.size() == packetSize);
             if (valid) {
                 const auto length = static_cast<qsizetype>(frame.payload.size());
                 if (length) {
@@ -1663,6 +1665,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 }
             } else {
                 ++report.dropped;
+                diagnostics::packetRejected(media, &request, waiting.link, waiting.linkRevision, waiting.sequence,
+                                            waiting.last, waiting.payload, frame, report.dropped);
             }
             delivered.reset();
             pending.pop_front();
@@ -1940,7 +1944,7 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
     QJsonArray allocation;
     for (const auto count : stats.tones) allocation.append(frameCount(count));
     QJsonObject json{
-        {"version", QCoreApplication::applicationVersion()},
+        {"version", QCoreApplication::applicationVersion()}, {"run_id", media.runId},
         {"input", request.liveInput ? QUrl(media.input).toDisplayString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment)
                                     : media.input},
         {"output", request.metricsOnly ? QJsonValue() : QJsonValue(media.output)}, {"status", stats.message},

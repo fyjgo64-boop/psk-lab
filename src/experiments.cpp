@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "diagnostics.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -142,6 +143,7 @@ void Window::startSweep()
             result.points = psk::sweep(config, rates, levels, count);
         } catch (const std::exception& error) {
             result.error = QString::fromUtf8(error.what());
+            diagnostics::simulationFailure("ber", result.error, result.config, static_cast<int>(count), rates.size() > 1);
         }
         return result;
     }));

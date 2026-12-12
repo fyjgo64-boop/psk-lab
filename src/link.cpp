@@ -140,12 +140,21 @@ void parseFrame(Delivery& delivery, const Bits& decoded, std::uint32_t expectedS
     }
     constexpr auto protectedBytes = headerBytes + payloadBytes;
     if (frame.size() != protectedBytes + 4 || frame[0] != 'P' || frame[1] != 'S'
-        || frame[2] != 'K' || frame[3] != '1' || readWord(frame, 4) != expectedSequence
-        || frame[10] > 1 || frame[11] != 0 || readWord(frame, protectedBytes) != crc32(frame, protectedBytes)) {
+        || frame[2] != 'K' || frame[3] != '1' || frame[10] > 1 || frame[11] != 0) {
+        delivery.failure = FrameFailure::header;
+        return;
+    }
+    if (readWord(frame, 4) != expectedSequence) {
+        delivery.failure = FrameFailure::sequence;
+        return;
+    }
+    if (readWord(frame, protectedBytes) != crc32(frame, protectedBytes)) {
+        delivery.failure = FrameFailure::crc;
         return;
     }
     const auto length = static_cast<std::size_t>(frame[8]) + (static_cast<std::size_t>(frame[9]) << 8);
     if (length > payloadBytes) {
+        delivery.failure = FrameFailure::length;
         return;
     }
     delivery.finalFrame = frame[10] != 0;

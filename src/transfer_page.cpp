@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "diagnostics.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -128,6 +129,7 @@ QWidget* Window::buildMedia()
     codec_ = new QComboBox;
     codec_->addItems({QStringLiteral("原文件"), QStringLiteral("HEVC / NVENC"), QStringLiteral("AV1 / NVENC")});
     packetSnr_ = measurement(-30, 60, 23, 1, QStringLiteral(" dB"));
+    packetSnr_->setObjectName(QStringLiteral("transferSnr"));
     packetEcho_ = measurement(0, 0.95, 0, 0.05);
     fec_ = new QCheckBox(QStringLiteral("Hamming 纠错"));
     fec_->setChecked(true);
@@ -299,6 +301,7 @@ void Window::loadReceivedMedia(bool showVideo)
         previews_->addWidget(screen);
         player_->setVideoOutput(screen);
         connect(player_, &QMediaPlayer::errorOccurred, this, [this](auto, const QString& error) {
+            diagnostics::failure("file.playback", error, {{"run_id", mediaRequest_.runId}});
             previews_->setCurrentWidget(preview_);
             mediaPlaybackControls_->hide();
             play_->hide();
@@ -541,8 +544,14 @@ void Window::captureVideo()
     connect(&recorder, &QMediaRecorder::durationChanged, &dialog, [&](qint64 milliseconds) {
         status->setText(QStringLiteral("%1 s").arg(milliseconds / 1000.0, 0, 'f', 1));
     });
-    connect(&recorder, &QMediaRecorder::errorOccurred, &dialog, [&](auto, const QString& reason) { status->setText(reason); });
-    connect(&camera, &QCamera::errorOccurred, &dialog, [&](auto, const QString& reason) { status->setText(reason); });
+    connect(&recorder, &QMediaRecorder::errorOccurred, &dialog, [&](auto, const QString& reason) {
+        diagnostics::failure("recorder", reason);
+        status->setText(reason);
+    });
+    connect(&camera, &QCamera::errorOccurred, &dialog, [&](auto, const QString& reason) {
+        diagnostics::failure("camera", reason);
+        status->setText(reason);
+    });
     camera.start();
     const int result = dialog.exec();
     const QString actual = recorder.actualLocation().toLocalFile();

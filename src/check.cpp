@@ -347,7 +347,8 @@ void adaptivePackets()
             "per-tone adaptation in a frequency-selective channel");
     cfg.sampleSnrDb = -24;
     const auto bad = transmit(cfg, shortPacket, 587, false);
-    require(!bad.valid && bad.payload.empty() && bad.bitErrors, "adaptive CRC rejection remains active");
+    require(!bad.valid && bad.payload.empty() && bad.bitErrors && bad.failure != FrameFailure::none,
+            "adaptive rejection remains active and reports its cause");
 }
 
 void packetLink()

@@ -1,4 +1,5 @@
 #include "media.hpp"
+#include "diagnostics.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -130,8 +131,8 @@ CodecRun ffmpeg(const QStringList& arguments, const QString& directory, const Tr
 
 } // namespace
 
-MediaResult transferFile(const MediaRequest& request, const TransferProgress& progress,
-                         const TransferCancelled& cancelled)
+static MediaResult runTransfer(const MediaRequest& request, const TransferProgress& progress,
+                               const TransferCancelled& cancelled)
 {
     MediaResult result;
     result.output = request.output;
@@ -245,6 +246,8 @@ MediaResult transferFile(const MediaRequest& request, const TransferProgress& pr
             result.recoveredBytes += length;
         } else {
             ++result.dropped;
+            diagnostics::packetRejected(request, nullptr, request.link, 0, static_cast<quint32>(result.frames - 1),
+                                        last, bytes, frame, result.dropped);
         }
         const int percent = result.sourceBytes > 0
             ? static_cast<int>(100.0 * input.pos() / result.sourceBytes) : 100;
@@ -287,6 +290,14 @@ MediaResult transferFile(const MediaRequest& request, const TransferProgress& pr
     return result;
 }
 
+MediaResult transferFile(const MediaRequest& request, const TransferProgress& progress,
+                         const TransferCancelled& cancelled)
+{
+    auto result = runTransfer(request, progress, cancelled);
+    diagnostics::fileFinished(request, result);
+    return result;
+}
+
 bool writeMediaReport(const QString& filename, const MediaRequest& request, const MediaResult& result)
 {
     if (!checkOutputPaths({request.input, request.output}, {filename})) return false;
@@ -297,7 +308,7 @@ bool writeMediaReport(const QString& filename, const MediaRequest& request, cons
     QJsonArray allocation;
     for (const auto count : result.tones) allocation.append(static_cast<qint64>(count));
     const QJsonObject metrics{
-        {"version", QCoreApplication::applicationVersion()},
+        {"version", QCoreApplication::applicationVersion()}, {"run_id", request.runId},
         {"input", request.input}, {"output", result.output}, {"written", result.written}, {"message", result.message},
         {"cancelled", result.cancelled},
         {"sha256", QString::fromLatin1(result.sha256)}, {"payload_bytes", result.sourceBytes}, {"recovered_bytes", result.recoveredBytes},

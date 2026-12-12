@@ -22,9 +22,12 @@ struct LinkConfig {
     Backend backend = Backend::cpu;
 };
 
+enum class FrameFailure { none, header, sequence, crc, length };
+
 struct Delivery {
     std::vector<std::uint8_t> payload;
     bool valid = false;
+    FrameFailure failure = FrameFailure::none;
     bool finalFrame = false;
     std::size_t wireBits = 0;
     std::size_t bitErrors = 0;

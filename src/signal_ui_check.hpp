@@ -4,6 +4,7 @@ class QString;
 class Window;
 
 int checkSignalPanel(Window& window, const QString& directory);
+int checkRuntimeLog(Window& window);
 int checkSpectrumStudy(Window& window, const QString& directory);
 int checkLiveControls(Window& window, const QString& directory, const QString& video);
 int checkAutoBitrate(Window& window, const QString& directory, const QString& video, int durationSeconds);

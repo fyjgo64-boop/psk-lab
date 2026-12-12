@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "diagnostics.hpp"
 #include "live_page.hpp"
 #include "signal_panel.hpp"
 
@@ -239,6 +240,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     bottomLine->setContentsMargins(19, 5, 19, 5);
     status_ = label(QStringLiteral("就绪"), "muted");
     bottomLine->addWidget(status_, 1);
+    bottomLine->addWidget(diagnostics::logButton(this));
     bottomLine->addWidget(label(QStringLiteral("Qt %1   /   本机仿真").arg(QString::fromLatin1(qVersion())), "muted"));
     outer->addWidget(bottom);
 
@@ -632,6 +634,7 @@ void Window::startRun()
             result.spectrumStudy = psk::studyPassbandSpectra(result.run);
         } catch (const std::exception& error) {
             result.error = QString::fromUtf8(error.what());
+            diagnostics::simulationFailure("simulation", result.error, config);
         }
         return result;
     }));

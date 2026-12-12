@@ -5,6 +5,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QStringList>
+#include <QUuid>
 
 #include <functional>
 
@@ -22,6 +23,7 @@ struct MediaRequest {
     double videoSeconds = 0;
     psk::LinkConfig link;
     std::shared_ptr<psk::SignalMonitor> instrument;
+    QString runId = QUuid::createUuid().toString(QUuid::Id128);
 };
 
 struct MediaResult {

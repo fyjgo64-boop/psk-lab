@@ -1,4 +1,5 @@
 #include "video_compare.hpp"
+#include "diagnostics.hpp"
 
 #include <QAudioOutput>
 #include <QDir>
@@ -107,9 +108,11 @@ VideoCompare::VideoCompare(QString scratchRoot, QWidget* parent)
         QTimer::singleShot(0, this, [this] { alignRecovered(original_->position(), true); });
     });
     connect(original_, &QMediaPlayer::errorOccurred, this, [this](auto, const QString& message) {
+        diagnostics::failure("comparison.source", message);
         originalStatus_->setText(QStringLiteral("原片无法播放：%1").arg(message));
     });
     connect(recovered_, &QMediaPlayer::errorOccurred, this, [this](auto, const QString& message) {
+        diagnostics::failure("comparison.received", message);
         recoveredStatus_->setText(QStringLiteral("接收片无法播放：%1").arg(message));
     });
     connect(indexer_, &QProcess::finished, this, [this](int status, QProcess::ExitStatus exit) {
