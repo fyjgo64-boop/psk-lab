@@ -656,6 +656,13 @@ void Recorder::metrics(const StreamResult& r)
         {"gpu_mib",double(r.media.gpuBytes)/MiB},{"peak_queue",number(r.compressedQueuePeakBytes)}},{},{}});
 }
 
+void Recorder::resources(const QJsonObject& sample)
+{
+    // Use the existing stats envelope so previous readers can still open the experiment.
+    s->push({{{"k","stats"},{"us",sample.value("us")},{"resources",sample},
+        {"decoded",sample.value("decoded")},{"gpu_mib",sample.value("gpu_mib")}},{},{}});
+}
+
 void Recorder::action(const QString& name, QJsonObject details)
 {
     details.insert("k","event");
@@ -677,6 +684,10 @@ void Recorder::finish(const MediaResult& media, const StreamResult* result)
             s->summary.insert("preview_drops",number(result->previewDroppedFrames));
             s->summary.insert("max_gap_ms",result->presentationGapMaxMs);
             s->summary.insert("realtime_failures",result->realtimeFailures);
+            if (!result->resourceReport.isEmpty()) {
+                s->summary.insert("resource_windows",result->resourceReport.value("count"));
+                s->summary.insert("stall_count",result->resourceReport.value("stall_count"));
+            }
         }
         for (auto& ring:s->recent) {
             while (!ring.empty()) {
@@ -817,7 +828,7 @@ std::shared_ptr<Archive> Archive::read(const QString& path)
             obj.insert("sha256",QString::fromLatin1(checksum));
             a->summary = obj;
             const auto byTime = [](const Row& l,const Row& b){return l.us<b.us;};
-            for (auto* v : {&a->frames,&a->sender,&a->original,&a->events,&a->stats,&a->audio})
+            for (auto* v : {&a->frames,&a->sender,&a->original,&a->events,&a->stats,&a->resources,&a->audio})
                 std::stable_sort(v->begin(),v->end(),byTime);
             if (a->header.value("source")=="live" && !a->source.isEmpty() && a->original.isEmpty()
                 && !decodeLive(*a)) {
@@ -855,7 +866,10 @@ std::shared_ptr<Archive> Archive::read(const QString& path)
         }
         else if (k=="camera" || k=="live") a->source.push_back(r);
         else if (k=="event") { if (a->events.size()>10000) return a; a->events.push_back(r); }
-        else if (k=="stats") a->stats.push_back(r);
+        else if (k=="stats") {
+            if (obj.value("resources").isObject()) a->resources.push_back(r);
+            else a->stats.push_back(r);
+        }
         else return a;
         digest.addData(lengths);
         digest.addData(meta);

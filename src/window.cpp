@@ -928,6 +928,13 @@ QString labStyle()
 {
     return QStringLiteral(R"QSS(
         QWidget { color: #e5eefc; font-size: 13px; }
+        QTabWidget#liveStatusTabs::pane, QTabWidget#m8DetailsTabs::pane { background: #112134; border: 1px solid #263c55; }
+        QTabWidget#liveStatusTabs QTabBar::tab, QTabWidget#m8DetailsTabs QTabBar::tab {
+            background: #102033; color: #a9c1dd; padding: 6px 14px; border-bottom: 2px solid #263c55;
+        }
+        QTabWidget#liveStatusTabs QTabBar::tab:selected, QTabWidget#m8DetailsTabs QTabBar::tab:selected {
+            color: #60e1d1; background: #172e45; border-bottom: 2px solid #4bdcca;
+        }
         QMainWindow, QWidget#shell, QWidget#dialog, QDialog, QScrollArea, QScrollArea > QWidget > QWidget { background: #0b1625; }
         QFrame#top { background: #101f31; border-bottom: 1px solid #25394f; }
         QFrame#bottom { background: #101f31; border-top: 1px solid #25394f; }

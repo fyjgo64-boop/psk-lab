@@ -192,6 +192,35 @@ int checkAvTiming()
     }
     qInfo("Camera cadence: 242 ordered pictures including the last millisecond; sustained 60 fps reported without slot drops");
 
+    {
+        StreamRequest file;
+        file.audio = file.headlessAudio = true;
+        file.media.videoFps = 30;
+        StreamDisplay surface;
+        surface.reset();
+        PlaybackBuffer queue(true);
+        AvPlayback sink(file);
+        QImage picture(16,16,QImage::Format_RGB32);
+        picture.fill(Qt::black);
+        queue.update({picture,{},0,0},{});
+        queue.update({{},QByteArray(480 * playbackSampleRate / 1000 * playbackFrameBytes,'x'),0},{});
+        sink.poll(queue,surface,false);
+        StreamAudioResult before, after;
+        sink.record(before);
+        if (before.playedSamples || before.startupReserveSamples || !queue.queueState().hasVideo) return 1;
+        for (int i=1;i<12;++i) queue.update({picture,{},qRound(i*1000.0/30),i},{});
+        sink.poll(queue,surface,false);
+        sink.record(after);
+        if (after.startupVideoMs<400 || !after.playedSamples) return 1;
+        PlaybackBuffer shortQueue(true);
+        shortQueue.update({picture,{},0,0},{});
+        shortQueue.update({{},QByteArray(960*playbackFrameBytes,'x'),0},{});
+        AvPlayback shortClip(file);
+        shortClip.poll(shortQueue,surface,true);
+        shortClip.record(after);
+        if (after.playedSamples!=960) return 1;
+    }
+
     PlaybackStarvation starvation;
     starvation.refilled(1000);
     starvation.empty(200000);

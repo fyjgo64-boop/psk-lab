@@ -1,4 +1,5 @@
 #include "experiment.hpp"
+#include "resource_trace.hpp"
 #include "services.hpp"
 #include "diagnostics.hpp"
 #include "av_container.hpp"
@@ -32,6 +33,8 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QTimer>
+#include <QTabWidget>
+#include <QTabBar>
 #include <QStyle>
 #include <QThread>
 #include <QEventLoop>
@@ -230,7 +233,7 @@ public:
     explicit Page(QWidget* parent);
     ~Page() override { *stop_ = true; }
     bool importFile(const QString& path, const QString& expectedRun = {});
-    int verifySync(const QString& report);
+    int verifySync(const QString& report,const QString& sourceFile);
     void showTime(qint64 us, int pinned = -1);
     void setPacket(int index);
     bool ready() const { return archive_ && !archive_->packets.isEmpty(); }
@@ -305,6 +308,10 @@ private:
     QLabel* status_ = label({},"m8Status");
     QLabel* clock_ = label({},"m8Clock");
     QLabel* detail_ = label({},"m8Details");
+    QTabWidget* detailTabs_ = new QTabWidget;
+    resources::Panel* resources_ = new resources::Panel(false);
+    int resourceIndex_ = -2;
+    QJsonArray resourceHistory_;
     QLabel* counts_ = label({},"m8Counts");
     QLabel* iq_ = label({},"m8IQ");
     QWidget* body_ = new QWidget;
@@ -345,10 +352,15 @@ Page::Page(QWidget* parent) : QWidget(parent)
     auto* middle = new QHBoxLayout;
     middle->addWidget(left_,1);
     middle->addWidget(right_,1);
-    detail_->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Ignored);
+    detail_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     detail_->setAlignment(Qt::AlignTop|Qt::AlignLeft);
-    detail_->setStyleSheet("min-width:232px; max-width:232px; background:#112134; border:1px solid #263c55; border-radius:8px; padding:8px;");
-    middle->addWidget(detail_);
+    detail_->setStyleSheet("background:#112134; border:1px solid #263c55; border-radius:8px; padding:8px;");
+    detailTabs_->setObjectName("m8DetailsTabs");
+    detailTabs_->setMinimumWidth(264);
+    detailTabs_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
+    detailTabs_->addTab(detail_,QStringLiteral("分组详情"));
+    detailTabs_->addTab(resources_,QStringLiteral("系统资源"));
+    middle->addWidget(detailTabs_,1);
     content->addLayout(middle,5);
     content->addWidget(clock_);
     content->addWidget(slider_);
@@ -426,7 +438,13 @@ Page::Page(QWidget* parent) : QWidget(parent)
     });
     connect(events_,&QComboBox::activated,this,[this](int i){
         pause();
-        if (i>=0 && ready()) showTime(events_->itemData(i).toLongLong());
+        if (i<0 || !ready()) return;
+        const auto us=events_->itemData(i).toLongLong();
+        showTime(us);
+        if (!resourceHistory_.isEmpty()) {
+            const auto sample=resourceHistory_.last().toObject();
+            if (sample.value("us").toInteger()==us && sample.contains("incident")) detailTabs_->setCurrentIndex(1);
+        }
     });
     connect(back,&QPushButton::clicked,this,[this]{step(false,-1);});
     connect(next,&QPushButton::clicked,this,[this]{step(false,1);});
@@ -511,6 +529,10 @@ bool Page::importFile(const QString& path,const QString& expectedRun)
     current_=-1;
     cursor_=0;
     archive_.reset();
+    resources_->render({});
+    resourceHistory_={};
+    detailTabs_->setCurrentIndex(0);
+    detailTabs_->setTabVisible(1,false);
     sound_->setChecked(false);
     override_.reset();
     batchResult_={};
@@ -543,6 +565,10 @@ void Page::finishImport()
         return;
     }
     archive_=a;
+    resourceIndex_=-2;
+    detailTabs_->setCurrentIndex(0);
+    detailTabs_->setTabVisible(1,!a->resources.isEmpty());
+    detailTabs_->tabBar()->setVisible(!a->resources.isEmpty());
     const auto h=a->header, end=a->summary;
     const bool shortLive=end.value("realtime_failures").toArray().contains("live_duration");
     const bool partial = shortLive || end.value("live_source_damaged").toBool()
@@ -757,6 +783,16 @@ void Page::showTime(qint64 us,int pinned)
     const auto event=atTime(a.events,cursor_);
     events_->setCurrentIndex(event);
     const auto stats=atTime(a.stats,cursor_);
+    const auto currentResource=atTime(a.resources,cursor_);
+    if (currentResource!=resourceIndex_) {
+        const bool next=currentResource==resourceIndex_+1 && resourceIndex_>=0;
+        if (!next) resourceHistory_={};
+        if (resourceHistory_.size()>=60) resourceHistory_.removeFirst();
+        for (int j=next?currentResource:std::max(0,currentResource-59);j<=currentResource;++j)
+            resourceHistory_.append(a.load(a.resources[j],false).fields.value("resources"));
+        resources_->render(resourceHistory_);
+        resourceIndex_=currentResource;
+    }
     const auto metrics=stats>=0?a.load(a.stats[stats],false).fields:QJsonObject{};
     QString text=QStringLiteral("实验时间  %1 / %2").arg(stamp(cursor_),stamp(a.summary.value("us").toInteger()));
     if (rx>=0) {
@@ -976,7 +1012,7 @@ void Page::exportData()
         for (const auto& r : a.source) write(a.load(r).bytes);
     } else {
         description(a.header);
-        for (const auto* rows : {&a.packets,&a.blocks,&a.frames,&a.audio,&a.events,&a.stats,&a.source}) {
+        for (const auto* rows : {&a.packets,&a.blocks,&a.frames,&a.audio,&a.events,&a.stats,&a.resources,&a.source}) {
             for (const auto& r : *rows) {
                 auto meta=a.load(r,false).fields;
                 meta.insert("length",r.bytes);
@@ -1043,18 +1079,34 @@ bool open(QWidget& window,const QString& path,const QString& expectedRun)
 
 // Hardware acceptance uses the normal journal button, seek bar and player. Mute
 // only this sink: real device progress is needed, audible microphone feedback isn't.
-int Page::verifySync(const QString& report)
+int Page::verifySync(const QString& report,const QString& sourceFile)
 {
 #ifdef PSKLAB_QT_MULTIMEDIA
     const auto& a=*archive_;
     if (a.frames.size()<2 || a.decodedAudio.isEmpty() || expectedRun_.isEmpty()) return 21;
     verifyAudio_=true;
     const bool camera=a.header.value("source")=="camera" || a.header.value("source")=="fixture";
+    const bool fileSource=a.header.value("source")=="video";
+    // Local recordings keep a digest and timestamped references. Only read the
+    // explicit local file passed by the caller, never a path from an archive.
+    bool sourceMatched=false;
+    if (fileSource) {
+        QFile input(sourceFile);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        sourceMatched=!sourceFile.isEmpty() && QFileInfo(input).isFile()
+            && input.size()==a.header.value("source_size").toInteger(-1)
+            && input.open(QIODevice::ReadOnly) && hash.addData(&input)
+            && hash.result().toHex()==a.summary.value("source_sha256").toString().toLatin1();
+    }
+    if (!a.resources.isEmpty()) detailTabs_->setCurrentIndex(1);
+    int resourceChecks=0;
     bool pass=!a.summary.value("limited").toBool() && !a.summary.value("lost").toInt()
         && !a.summary.value("live_source_damaged").toBool()
         && !a.summary.value("realtime_failures").toArray().contains("live_duration")
         && !a.summary.value("reference_failed").toBool() && !a.summary.value("original_failed").toBool()
-        && a.summary.value("mapping").toBool() && !a.source.isEmpty() && !a.iq.isEmpty();
+        && a.summary.value("mapping").toBool() && (fileSource?sourceMatched:!a.source.isEmpty()) && !a.iq.isEmpty();
+    if (a.summary.contains("resource_windows"))
+        pass &= a.summary.value("resource_windows").toInt()==a.resources.size();
     int checkedIq=0;
     for (const auto& p:a.packets) {
         if (!a.iq.contains(p.id)) continue;
@@ -1073,7 +1125,7 @@ int Page::verifySync(const QString& report)
             ++rawPairs;
             maxSourceDelta=std::max(maxSourceDelta,std::abs(a.original[raw].pts-r.pts));
         }
-        if (r.bytes && sender.contains(r.pts) && (!camera || original.contains(r.pts))) ++paired;
+        if (r.bytes && sender.contains(r.pts) && (!(camera || fileSource) || original.contains(r.pts))) ++paired;
         if (a.packetForFrame(r.pts)>=0) ++mapped;
     }
     pass &= paired==a.frames.size() && mapped==paired && rawPairs==paired;
@@ -1100,6 +1152,12 @@ int Page::verifySync(const QString& report)
             const int rx=atTime(a.frames,cursor_);
             if (rx<0 || current_<0 || !bothImages() || !trial_.matches ||
                 a.packetForFrame(a.frames[rx].pts)!=a.packets[current_].id) ++mismatches;
+            const auto current=atTime(a.resources,cursor_);
+            if (current>=0) {
+                ++resourceChecks;
+                if (resourceHistory_.isEmpty() ||
+                    resourceHistory_.last().toObject().value("us").toInteger(-1)!=a.resources[current].us) ++mismatches;
+            }
             if (rx>=0 && sink_ && audioPositionUs_>=0 && sink_->state()==QtAudio::ActiveState) {
                 deltas.append(std::abs(audioPositionUs_-a.frames[rx].pts*1000));
                 processed=std::max(processed,sink_->processedUSecs());
@@ -1114,11 +1172,14 @@ int Page::verifySync(const QString& report)
         pass &= deltas.size()>=15 && processed>=1000000 && p95>=0 && p95<=80000 && maximum<=150000
             && !mismatches && starts_-before==1;
     }
+    if (!a.resources.isEmpty()) pass &= resourceChecks>0;
     QJsonObject result{{"pass",pass},{"frames",int(a.frames.size())},{"paired",paired},{"mapped",mapped},
+        {"resource_windows",int(a.resources.size())},{"resource_checks",resourceChecks},
         {"iq",int(a.iq.size())},{"iq_checked",checkedIq},{"segments",segments},{"run_id",expectedRun_},
         {"source_frames",int(a.original.size())},{"source_paired",rawPairs},{"max_source_delta_ms",maxSourceDelta},
         {"source_damaged",a.summary.value("live_source_damaged").toBool()},
         {"sink","qt-default-muted"},{"archive",QFileInfo(a.path).fileName()}};
+    if (fileSource) result.insert("source_sha256_match",sourceMatched);
     QFile out(report);
     const auto bytes=QJsonDocument(result).toJson();
     if (!QFileInfo(out).absoluteDir().canonicalPath().startsWith("D:/",Qt::CaseInsensitive)
@@ -1126,11 +1187,12 @@ int Page::verifySync(const QString& report)
     return pass?0:24;
 #else
     Q_UNUSED(report);
+    Q_UNUSED(sourceFile);
     return 25;
 #endif
 }
 
-int checkSync(QWidget& window,const QString& log,const QString& report)
+int checkSync(QWidget& window,const QString& log,const QString& report,const QString& sourceFile)
 {
     auto& main=static_cast<Window&>(window);
     const auto wait=[](auto ready,int ms) {
@@ -1148,7 +1210,7 @@ int checkSync(QWidget& window,const QString& log,const QString& report)
     button->click();
     auto* page=pageOf(main);
     if (!page || !wait([&]{return page->importComplete();},120000) || !page->ready()) return 19;
-    return page->verifySync(report);
+    return page->verifySync(report,sourceFile);
 }
 
 int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot)
@@ -1168,6 +1230,21 @@ int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot
     if (!open(main,path) || !wait([&]{return page->importComplete();},15000) || !page->ready()) return 3;
     const auto& a=page->archive();
     if (page->current()<0 || !page->trial().matches) return 4;
+    auto* tabs=page->findChild<QTabWidget*>("m8DetailsTabs");
+    if (!tabs || tabs->isTabVisible(1)==a.resources.isEmpty()) return 14;
+    if (!a.resources.isEmpty()) {
+        auto* position=page->findChild<QSlider*>("m8Seek");
+        auto* detail=page->findChild<QLabel*>("m8ResourceStatus");
+        if (!detail || !position || (a.summary.contains("resource_windows") && a.summary.value("resource_windows").toInt()!=a.resources.size()
+            && !a.summary.value("limited").toBool() && !a.summary.value("lost").toInt())) return 15;
+        const int old=page->current();
+        tabs->setCurrentIndex(1);
+        position->setValue(position->maximum());
+        if (!detail->text().startsWith(QString::number(a.resources.last().us/1e6,'f',1)+" s")) return 16;
+        position->setValue(0);
+        if (a.resources.first().us>0 && !detail->text().contains(QStringLiteral("尚无"))) return 17;
+        page->setPacket(old);
+    }
     const int initial=page->current();
     if (a.header.value("source")!="file" && (!page->bothImages() || a.videoBlocks.isEmpty())) return 5;
     if (page->trial().hasIq && !page->trial().equalIq) return 6;

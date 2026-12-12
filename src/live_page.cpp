@@ -32,6 +32,7 @@
 #include <QTableWidget>
 #include <QTextStream>
 #include <QTimer>
+#include <QTabWidget>
 #include <QtConcurrentRun>
 
 #ifdef PSKLAB_QT_MULTIMEDIA
@@ -219,6 +220,7 @@ void StreamDisplay::display(QImage image)
 void StreamDisplay::attachHistory(StreamRequest& request, bool pictures)
 {
     experiment_ = request.media.experiment;
+    intervals_.begin(request.media.videoFps);
     inferredFps_ = !native_ && !request.audio ? request.media.videoFps : 0;
     history_ = request.replay = std::make_shared<diagnostics::ReplayHistory>(pictures && !request.metricsOnly);
 }
@@ -385,11 +387,22 @@ void StreamDisplay::recordPlayback(StreamResult& result, std::uint64_t queueDrop
         {"application_painted_frames", static_cast<qint64>(presented_)}};
 }
 
+resources::Intervals StreamDisplay::takeIntervals()
+{
+    auto result = intervals_;
+    if (result.endedNs) result.endedNs = presentation_.nsecsElapsed() - result.endedNs;
+    intervals_.maxNs = intervals_.endedNs = intervals_.gaps = 0;
+    return result;
+}
+
 void StreamDisplay::recordPresented()
 {
     const auto now = presentation_.nsecsElapsed();
     if (presented_++ == 0) firstPresentationNs_ = now;
-    else longestPresentationGapNs_ = std::max(longestPresentationGapNs_, now - lastPresentationNs_);
+    else {
+        intervals_.observe(now,lastPresentationNs_);
+        longestPresentationGapNs_ = std::max(longestPresentationGapNs_, now - lastPresentationNs_);
+    }
     lastPresentationNs_ = now;
 }
 
@@ -635,7 +648,12 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     metrics_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     metrics_->setAlternatingRowColors(true);
     metrics_->setMinimumWidth(285);
-    result->addWidget(metrics_, 2);
+    auto* tabs = new QTabWidget;
+    tabs->setObjectName("liveStatusTabs");
+    tabs->addTab(metrics_,QStringLiteral("链路测量"));
+    resources_ = new resources::Panel(true);
+    tabs->addTab(resources_,QStringLiteral("系统资源"));
+    result->addWidget(tabs, 2);
     column->addLayout(result, 1);
     playbackTimer_ = new QTimer(this);
     playbackTimer_->setTimerType(Qt::PreciseTimer);
@@ -925,6 +943,7 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
 {
     StreamRequest request;
     request.media.instrument = instrument_;
+    request.resourceTracking = true;
     request.media.input = input_->text().trimmed();
     request.media.output = segmentOutput();
     request.media.videoHeight = settings.preset.x();
@@ -1015,6 +1034,8 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
     if ((!request.cameraInput && !request.liveInput && !request.capture) || recordPrivate_->isChecked())
         m8::Recorder::start(request.media,m8::options(window()),&request);
     image_->attachHistory(request, recordPictures_->isChecked());
+    trace_ = std::make_unique<resources::Trace>();
+    resources_->render({});
     request_ = request;
     instrument_->clear(streamSignalSource(request_));
     uiRefresh_.start();
@@ -1126,12 +1147,16 @@ void LivePage::poll()
             state_->setText(message);
         }
     }
-    if (uiRefresh_.elapsed() >= 200) {
+    if (trace_->poll(request_,*playback_,*image_,avPlayback_.get(),resources_->pingEnabled()))
+        resources_->render(trace_->samples());
+    // Reduce only the statistics redraw rate, preserving audio and video deadlines.
+    const bool reduce = resources_->reduceRefresh() && trace_->slowUi();
+    if (uiRefresh_.elapsed() >= (reduce ? 1000 : 200)) {
         const auto stats = playback_->stats();
         if (stats.bitrateChange.nextKbps && !stop_) {
             state_->setText(QStringLiteral("正在将视频码率自动调至 %1 kbit/s 并续传…").arg(stats.bitrateChange.nextKbps));
         }
-        showStats(stats);
+        if (metrics_->isVisible()) showStats(stats);
         uiRefresh_.restart();
     }
     if (!image_->previewError().isEmpty()) stop_ = true;
@@ -1145,6 +1170,9 @@ void LivePage::finish(StreamResult result)
     applyTimer_->stop();
     image_->stopNativeClock();
     image_->recordPlayback(result, playback_->dropped());
+    trace_->poll(request_,*playback_,*image_,avPlayback_.get(),resources_->pingEnabled(),&result);
+    resources_->render(trace_->samples());
+    trace_.reset();
     if (avPlayback_) {
         avPlayback_->record(result.audio);
         avPlayback_.reset();

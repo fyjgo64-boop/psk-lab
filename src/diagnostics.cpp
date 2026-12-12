@@ -257,14 +257,23 @@ void streamFinished(const StreamRequest& request, const StreamResult& result)
     const bool failed = !result.recovered || !result.audio.error.isEmpty()
         || !result.previewError.isEmpty() || !result.capture.error.isEmpty();
     const bool timely = result.previewEnabled ? result.playbackKeptUp(request.media.videoFps) : result.keptUp;
+    auto data = context(request.media, &request);
+    const auto& resources = result.resourceReport;
+    if (!resources.isEmpty()) {
+        // Bound light logs even for a session lasting hours. Full history is in M8.
+        auto summary = resources;
+        summary.remove("recent");
+        data.insert("system_resources",summary);
+    }
     if (!failed && timely && result.previewFallback.isEmpty()) {
         // A clean run must also be reachable from its JSONL, without logging any media.
-        if (request.media.experiment)
-            record("info","stream",QStringLiteral("收发完成，可打开关联的 M8 实验。"),context(request.media,&request));
+        if (resources.value("incident_windows").toInt()>0)
+            record("warning","stream",QStringLiteral("收发完成，系统资源诊断记录了异常时段。"),data);
+        else if (request.media.experiment)
+            record("info","stream",QStringLiteral("收发完成，可打开关联的 M8 实验。"),data);
         return;
     }
     const auto& media = result.media;
-    auto data = context(request.media, &request);
     const auto pictures = request.replay ? request.replay->capture(data, true) : QJsonArray{};
     data.insert("frames", static_cast<qint64>(media.frames));
     data.insert("rejected", static_cast<qint64>(media.dropped));

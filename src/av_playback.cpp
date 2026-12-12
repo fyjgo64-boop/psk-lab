@@ -49,6 +49,7 @@ void PlaybackStarvation::refilled(qint64 atUs)
 
 AvPlayback::AvPlayback(const StreamRequest& request)
     : headless_(request.headlessAudio), deviceClockCapture_(request.capture && request.capture->usesDeviceClock()),
+      filePlayback_(!request.liveInput && !request.capture),
       prefillMs_(playbackPrefillMs(request, deviceClockCapture_)),
       framePeriodMs_((1000 + std::max(1, request.media.videoFps) - 1) / std::max(1, request.media.videoFps)),
       // Keep enough of the recovered HTTP prefill in the sink itself. A busy
@@ -228,13 +229,15 @@ bool AvPlayback::poll(PlaybackBuffer& buffer, StreamDisplay& display, bool endOf
         const auto audioSpan = deviceClockCapture_ ? queued.audioSampleFrames / framesPerMs
             : queued.hasAudio ? queued.audioEndMs - queued.firstAudioMs : 0;
         const auto videoSpan = queued.hasVideo ? queued.lastVideoMs - queued.firstVideoMs + framePeriodMs_ : 0;
-        // Start the presentation clock with recovered PCM in reserve, even if video arrived first.
+        // A file mux can deliver ~380 ms of Opus before its first video frame.
+        // Require both tracks to cover the reserve. EOF still drains short clips.
         if (!endOfStream && (!queued.hasVideo || audioSpan < prefillMs_
-            || (deviceClockCapture_ && videoSpan < prefillMs_))) return false;
+            || ((deviceClockCapture_ || filePlayback_) && videoSpan < prefillMs_))) return false;
         const auto origin = !queued.hasAudio ? queued.firstVideoMs : !queued.hasVideo ? queued.firstAudioMs
             : std::min(queued.firstVideoMs, queued.firstAudioMs);
         if (!start(origin)) return true;
         startupReserveSamples_ = queued.audioSampleFrames;
+        startupVideoMs_ = videoSpan;
     }
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (sink_ && sink_->error() != QtAudio::NoError) {
@@ -296,6 +299,7 @@ void AvPlayback::record(StreamAudioResult& result) const
     result.processedSamples = processedFrames();
     result.sinkBufferFrames = sinkBufferFrames_;
     result.startupReserveSamples = startupReserveSamples_;
+    result.startupVideoMs = startupVideoMs_;
     result.queuePeakSamples = queuePeakSamples_;
     result.firstQueueOverflowPtsMs = firstQueueOverflowPtsMs_;
     result.minimumRefillReserveSamples = std::max<qint64>(0, minimumRefillReserveSamples_);

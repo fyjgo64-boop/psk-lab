@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stream.hpp"
+#include "resource_trace.hpp"
 #include "video_quality.hpp"
 
 #include <QElapsedTimer>
@@ -109,6 +110,7 @@ public:
     QSize previewFrameSize() const { return previewFrameSize_; }
     double framesPerSecond() const;
     void recordPlayback(StreamResult& result, std::uint64_t queueDrops) const;
+    resources::Intervals takeIntervals();
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -139,6 +141,7 @@ private:
     qint64 firstPresentationNs_ = 0;
     qint64 lastPresentationNs_ = 0;
     qint64 longestPresentationGapNs_ = 0;
+    resources::Intervals intervals_;
     bool changed_ = false;
 };
 
@@ -245,6 +248,8 @@ private:
     QLineEdit* output_ = nullptr;
     StreamDisplay* image_ = nullptr;
     QTableWidget* metrics_ = nullptr;
+    resources::Panel* resources_ = nullptr;
+    std::unique_ptr<resources::Trace> trace_;
     QLabel* state_ = nullptr;
     QPushButton* start_ = nullptr;
     QPushButton* stopButton_ = nullptr;

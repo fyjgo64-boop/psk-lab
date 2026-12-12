@@ -883,6 +883,9 @@ void CaptureFrames::enqueueVideo(TimedCaptureFrame frame, QSize size, qint64 dev
 {
     std::lock_guard<std::mutex> guard(mutex_);
     if (closed_ || !stats_.error.isEmpty() || (synchronizeDevices_ && !devicesStarted_)) return;
+    const auto callbackUs = arrivalUs >= 0 ? arrivalUs : session_.nsecsElapsed() / 1000;
+    if (previousCallbackUs_ >= 0) callbackGapUs_ = std::max(callbackGapUs_, callbackUs - previousCallbackUs_);
+    previousCallbackUs_ = callbackUs;
     qint64 ptsMs = session_.elapsed();
     if (synchronizeDevices_) {
         if (videoBoundarySeen_) return;
@@ -1100,6 +1103,12 @@ void CaptureFrames::close()
     warmupPcm_.clear();
     queuedBytes_ = 0;
     queuedAudioSamples_ = 0;
+}
+
+qint64 CaptureFrames::takeCallbackGapUs()
+{
+    std::lock_guard<std::mutex> guard(mutex_);
+    return std::exchange(callbackGapUs_, qint64(-1));
 }
 
 CaptureStats CaptureFrames::stats() const
@@ -1561,6 +1570,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             break;
         }
         const auto queuedCompressedBytes = available + compressed.size();
+        result.compressedQueueBytes = queuedCompressedBytes;
         if (autoBitrate && stopNs == 0 && encoder.state() != QProcess::NotRunning && !captureClosed) {
             const auto buffered = queuedCompressedBytes + static_cast<qint64>(pending.size()) * packetSize;
             if (buffered >= fileReadLimit) {
@@ -1851,21 +1861,23 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 + (decoder.processId() ? psk::workingSet(decoder.processId()).current : 0);
             result.peakWorkingSetBytes = std::max(result.peakWorkingSetBytes, ram);
             result.gpuDesktopPeakBytes = std::max(result.gpuDesktopPeakBytes, gpuMemory.used());
-            if (native && now - previewResourceNs >= 1000000000) {
+            if ((native || request.resourceTracking) && ((request.resourceTracking && !previewResourceNs)
+                || now - previewResourceNs >= 1000000000)) {
                 const std::array cpu{psk::processCpuMicroseconds(),
                     encoder.processId() ? psk::processCpuMicroseconds(encoder.processId()) : std::uint64_t{0},
                     decoder.processId() ? psk::processCpuMicroseconds(decoder.processId()) : std::uint64_t{0}};
-                if (previewResourceNs > 0) {
+                if (previewResourceNs > 0 || request.resourceTracking) {
                     auto sample = gpuMemory.utilization();
                     sample.insert(QStringLiteral("wall_ms"), ms(now));
                     sample.insert(QStringLiteral("host_working_set_bytes"), static_cast<qint64>(ram));
                     sample.insert(QStringLiteral("device_vram_bytes"), static_cast<qint64>(gpuMemory.used()));
                     constexpr const char* cpuKeys[]{"app_cpu_one_core_percent", "encoder_cpu_one_core_percent", "audio_decode_cpu_one_core_percent"};
                     for (size_t i = 0; i < cpu.size(); ++i) {
-                        if (cpu[i] && priorCpu[i] && cpu[i] >= priorCpu[i])
+                        if (previewResourceNs && cpu[i] && priorCpu[i] && cpu[i] >= priorCpu[i])
                             sample.insert(QString::fromLatin1(cpuKeys[i]), (cpu[i] - priorCpu[i]) * 100000.0 / (now - previewResourceNs));
                     }
-                    result.previewResources.append(sample);
+                    if (request.resourceTracking) result.latestLoad = sample;
+                    if (native && previewResourceNs) result.previewResources.append(sample);
                 }
                 priorCpu = cpu;
                 previewResourceNs = now;
@@ -2129,6 +2141,7 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
         {"radio",m8::radioJson(media.link.radio)},
         {"backend", media.link.backend == psk::Backend::cuda ? "CUDA" : "CPU"}
     };
+    if (!result.resourceReport.isEmpty()) json.insert("system_resources",result.resourceReport);
     if (request.autoBitrateLimitKbps > 0) json.insert(QStringLiteral("auto_video_bitrate_limit_kbps"), request.autoBitrateLimitKbps);
     const auto& change = result.bitrateChange;
     if (change.nextKbps > 0) {
@@ -2214,7 +2227,8 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
             {"played_sample_frames", audio.playedSamples}, {"silence_sample_frames", audio.silenceSamples},
             {"dropped_sample_frames", audio.droppedSamples}, {"underruns", audio.underruns},
             {"sink_processed_sample_frames", audio.processedSamples}, {"sink_buffer_frames", audio.sinkBufferFrames},
-            {"startup_pcm_reserve_frames", audio.startupReserveSamples}, {"minimum_refill_reserve_frames", audio.minimumRefillReserveSamples},
+            {"startup_pcm_reserve_frames", audio.startupReserveSamples}, {"startup_video_ms",audio.startupVideoMs},
+            {"minimum_refill_reserve_frames", audio.minimumRefillReserveSamples},
             {"pcm_queue_peak_frames", audio.queuePeakSamples}, {"first_pcm_queue_overflow_pts_ms", audio.firstQueueOverflowPtsMs},
             {"max_refill_interval_ms", audio.maxRefillIntervalMs}, {"max_underrun_ms", audio.maxUnderrunMs},
             {"decoded_pcm_sha256", QString::fromLatin1(audio.decodedSha256)},

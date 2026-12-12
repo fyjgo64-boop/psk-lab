@@ -45,6 +45,7 @@ private:
 
     const bool headless_;
     const bool deviceClockCapture_;
+    const bool filePlayback_;
     const int prefillMs_;
     const int framePeriodMs_;
     qint64 sinkBufferFrames_;
@@ -60,6 +61,7 @@ private:
     qint64 headlessAnchorFrames_ = 0;
     PlaybackStarvation starvation_;
     qint64 startupReserveSamples_ = 0;
+    qint64 startupVideoMs_ = 0;
     qint64 queuePeakSamples_ = 0;
     qint64 queueDroppedSamples_ = 0;
     qint64 firstQueueOverflowPtsMs_ = -1;

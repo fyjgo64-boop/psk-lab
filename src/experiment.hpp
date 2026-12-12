@@ -26,7 +26,7 @@ Options options(QWidget* parent);
 QWidget* workspace(QWidget* parent);
 bool open(QWidget& window, const QString& path, const QString& expectedRun = {});
 int checkWorkspace(QWidget& window, const QString& path, const QString& screenshot);
-int checkSync(QWidget& window, const QString& log, const QString& report);
+int checkSync(QWidget& window, const QString& log, const QString& report, const QString& sourceFile = {});
 
 QJsonObject radioJson(const psk::Radio& radio);
 QJsonObject configJson(const psk::LinkConfig& link);
@@ -49,6 +49,7 @@ public:
     void camera(qint64 ptsMs, QByteArrayView pixels, QSize size, bool nv12);
     void action(const QString& name, QJsonObject details = {});
     void metrics(const StreamResult& stats);
+    void resources(const QJsonObject& sample);
     bool pictures() const;
     QString liveCopy() const;
     qint64 liveCopyLimit() const;
@@ -73,7 +74,7 @@ struct Record {
 struct Archive {
     QString path, error;
     QJsonObject header, summary;
-    QVector<Row> packets, frames, sender, original, blocks, audio, decodedAudio, events, stats, source;
+    QVector<Row> packets, frames, sender, original, blocks, audio, decodedAudio, events, stats, resources, source;
     QHash<int, Row> iq;
     QHash<qint64, int> videoBlocks;
     QVector<QByteArray> liveImages;

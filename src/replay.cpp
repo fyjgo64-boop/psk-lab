@@ -1,4 +1,5 @@
 #include "replay.hpp"
+#include "resource_trace.hpp"
 #include "experiment.hpp"
 #include "window.hpp"
 #include "stream.hpp"
@@ -383,6 +384,13 @@ private:
             lines << QStringLiteral("最长提交间隔  %1 ms").arg(details.value("presentation_gap_max_ms").toDouble(), 0, 'f', 1);
         if (details.contains("audio_dropped_samples") && details.value("audio").toBool())
             lines << QStringLiteral("音频欠载 / 丢弃  %1 / %2").arg(value(details,"audio_underruns"), value(details,"audio_dropped_samples"));
+        const auto resourceSummary=details.value("system_resources").toObject();
+        if (resourceSummary.value("worst_gap").isObject()) {
+            lines << resources::describe(resourceSummary.value("worst_gap").toObject());
+            const auto incident=resourceSummary.value("last_incident").toObject();
+            if (!incident.isEmpty()) lines << QStringLiteral("最近异常  %1 s  ·  %2")
+                .arg(incident.value("us").toDouble()/1e6,0,'f',2).arg(incident.value("incident").toString().left(100));
+        }
         if (details.contains("file_position")) lines << QStringLiteral("文件进度  %1 / %2 B").arg(value(details,"file_position"), value(details,"total_bytes"));
         metrics_->setText(lines.join(u'\n'));
         const auto stage = row.value("stage").toString();

@@ -134,6 +134,7 @@ public:
     bool sealed() const;
     void close();
     CaptureStats stats() const;
+    qint64 takeCallbackGapUs();
 
 private:
     void enqueueVideo(TimedCaptureFrame frame, QSize size, qint64 deviceUs, qint64 arrivalUs);
@@ -150,6 +151,8 @@ private:
     qsizetype queuedBytes_ = 0;
     qint64 queuedAudioSamples_ = 0;
     CaptureStats stats_;
+    qint64 previousCallbackUs_ = -1;
+    qint64 callbackGapUs_ = -1;
     QElapsedTimer clock_;
     QElapsedTimer session_;
     qint64 audioFirstMs_ = -1;
@@ -201,6 +204,7 @@ struct StreamRequest {
     bool headlessAudio = false;
     bool avTiming = false;
     bool metricsOnly = false;
+    bool resourceTracking = false;
     bool previewMarkers = false;
     std::shared_ptr<NativePreview> nativePreview;
     QString previewDecodeTrace;
@@ -237,6 +241,7 @@ struct StreamAudioResult {
     qint64 processedSamples = 0;
     qint64 sinkBufferFrames = 0;
     qint64 startupReserveSamples = 0;
+    qint64 startupVideoMs = 0;
     qint64 queuePeakSamples = 0;
     qint64 firstQueueOverflowPtsMs = -1;
     qint64 minimumRefillReserveSamples = 0;
@@ -295,6 +300,9 @@ struct StreamResult {
     QString previewError;
     QString previewFallback;
     QJsonArray previewResources;
+    QJsonObject latestLoad;
+    QJsonObject resourceReport;
+    qint64 compressedQueueBytes = 0;
     std::uint64_t submittedPackets = 0;
     QByteArray txSha256;
     QByteArray rxSha256;

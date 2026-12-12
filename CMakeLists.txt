@@ -42,13 +42,13 @@ if(PSKLAB_GUI)
         src/main.cpp src/window.cpp src/plot.cpp src/media.cpp src/experiments.cpp src/transfer_page.cpp src/diagnostics.cpp src/replay.cpp
         src/stream.cpp src/bilibili_live.cpp src/live_page.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
         src/native_preview.cpp src/experiment.cpp src/experiment_page.cpp src/radio_controls.cpp
-        src/services.cpp src/services_page.cpp
+        src/services.cpp src/services_page.cpp src/system_probe.cpp src/resource_trace.cpp src/resource_panel.cpp src/resource_check.cpp
         src/signal_panel.cpp src/signal_report.cpp src/signal_ui_check.cpp
     )
     target_link_libraries(PSKLab PRIVATE psk_core Qt6::Widgets Qt6::Concurrent Qt6::Network)
     if(WIN32)
         target_sources(PSKLab PRIVATE src/pdf_preview.cpp)
-        target_link_libraries(PSKLab PRIVATE d3d11 dxgi d3dcompiler)
+        target_link_libraries(PSKLab PRIVATE d3d11 dxgi d3dcompiler pdh iphlpapi ws2_32)
         add_executable(psklab_pdf_render src/pdf_render.cpp)
         target_link_libraries(psklab_pdf_render PRIVATE windowsapp)
         install(TARGETS psklab_pdf_render RUNTIME DESTINATION .)
@@ -86,6 +86,8 @@ if(BUILD_TESTING)
         add_test(NAME av_capture_timing COMMAND PSKLab --test-av-timing)
         add_test(NAME wireless_services COMMAND PSKLab --test-services)
         add_test(NAME wireless_services_ui COMMAND PSKLab --test-services-ui)
+        add_test(NAME resource_monitor_ui COMMAND PSKLab --test-resources-ui)
+        set_tests_properties(resource_monitor_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
         set_tests_properties(wireless_services wireless_services_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45)
         set_tests_properties(av_capture_timing PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         if(TARGET Qt6::MultimediaWidgets)

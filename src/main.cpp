@@ -156,6 +156,8 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     request.avTiming = flag("av-timing");
     request.metricsOnly = flag("metrics-only");
     const bool experimentRequested = flag("experiment") || flag("experiment-full") || flag("experiment-sync");
+    if (!flag("preview") && (flag("resources") || flag("probe-gateway"))) return 2;
+    request.resourceTracking = flag("preview") && (flag("resources") || flag("probe-gateway") || experimentRequested);
     if (experimentRequested && (request.metricsOnly ||
         ((cameraInput || request.liveInput) && !flag("record-private")))) return 2;
     if (flag("replay-frames") && (!flag("preview") || request.metricsOnly)) return 2;
@@ -329,6 +331,8 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     }
     auto playback = std::make_shared<PlaybackBuffer>(request.audio);
     recordExperiment();
+    auto trace = request.resourceTracking ? std::make_unique<resources::Trace>() : nullptr;
+    const bool probeGateway = flag("probe-gateway");
     display.attachHistory(request, flag("replay-frames"));
     std::unique_ptr<AvPlayback> av;
     if (request.audio) av = std::make_unique<AvPlayback>(request);
@@ -437,6 +441,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
             drained = playback->empty() && display.traceTailReady();
         }
         if (!display.previewError().isEmpty()) stop = true;
+        if (trace && !(finished && drained)) trace->poll(request,*playback,display,av.get(),probeGateway);
         if (finished && drained) {
             timer.stop();
             display.stopNativeClock();
@@ -450,6 +455,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
             if (camera || fixtureMicrophone) result.capture = request.capture->stats();
 #endif
             display.recordPlayback(result, playback->dropped());
+            if (trace) trace->poll(request,*playback,display,av.get(),probeGateway,&result);
             if (av) av->record(result.audio);
             const bool snapshotOk = result.presentedFrames == 0 || cameraInput || request.metricsOnly
                 || display.snapshot().save(request.media.output + QStringLiteral(".png"));
@@ -538,6 +544,7 @@ static int runLab(QApplication& app)
     }
     Window window;
     window.show();
+    if (arguments.value(1) == "--test-resources-ui") return resources::check(window,arguments.value(2));
     if (arguments.value(1) == "--test-services-ui") return mux::checkUi(window,arguments.value(2));
     if (arguments.value(1) == "--experiment-capture-check" && arguments.size() == 5) {
         window.findChild<QComboBox*>("m8Recording")->setCurrentIndex(1);
@@ -545,8 +552,8 @@ static int runLab(QApplication& app)
     }
     if (arguments.value(1) == "--experiment-ui-check" && arguments.size() == 4)
         return m8::checkWorkspace(window,arguments.at(2),arguments.at(3));
-    if (arguments.value(1) == "--experiment-sync-check" && arguments.size() == 4)
-        return m8::checkSync(window,arguments.at(2),arguments.at(3));
+    if (arguments.value(1) == "--experiment-sync-check" && (arguments.size() == 4 || arguments.size() == 5))
+        return m8::checkSync(window,arguments.at(2),arguments.at(3),arguments.value(4));
     if (arguments.value(1) == "--experiment" && arguments.size() == 3) {
         window.selectPage(4);
         m8::open(window,arguments.at(2));
