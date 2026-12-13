@@ -14,6 +14,8 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 
 [37 dB 自适应 OFDM 复测](docs/实验报告.md#37-db-自适应-ofdm-整片复测) · [五档数据与复现步骤](docs/data/ofdm37/README.md)
 
+[通用性交付审查与复现实验](docs/data/delivery-audit/README.md) · 对照固定回波点数与固定物理时延，检查清晰度联动、调制门限、设备降档和直播恢复条件。
+
 ## 使用
 
 | 页面 | 操作 |
