@@ -20,7 +20,8 @@ from PIL import Image
 FPS = 30
 RATE = 22050
 SPF = RATE // FPS
-book = json.loads((HERE / 'lesson.json').read_text(encoding='utf8'))
+series = '--business' in sys.argv[2:]
+book = json.loads(((WORK if series else HERE) / 'lesson.json').read_text(encoding='utf8'))
 (WORK / 'formulas').mkdir(exist_ok=True)
 
 # Skia can silently draw empty boxes for absent glyphs. Validate the UI
@@ -31,6 +32,9 @@ def check_ui_glyphs():
         return
     from fontTools.ttLib import TTFont
     ui = (HERE / 'scene.cjs').read_text(encoding='utf8')
+    if series:
+        ui += (HERE / 'business' / 'scenes.cjs').read_text(encoding='utf8')
+        ui += json.dumps(book, ensure_ascii=False)
     for ch in book:
         ui += ch['title']+ch['legend']+ch['part']+ch['call']+ch['xlabel']
         for beat in ch['steps']:
@@ -49,6 +53,8 @@ mpl.rcParams.update({'mathtext.fontset':'stix','font.size':28,'savefig.transpare
 parts = []
 total = 0
 ffmeta = [';FFMETADATA1', 'title=从一次点击到第 15 位判决 · 程序怎样收回 3199', 'artist=PSK Lab']
+if series:
+    ffmeta[1] = 'title=' + book[0]['film']
 files = {'s':'simulation.cpp', 'd':'dsp.cpp', 'n':'noise.hpp', 'w':'window.cpp'}
 src = {f:(HERE.parents[1]/'src'/f).read_text(encoding='utf8').splitlines() for f in files.values()}
 
@@ -70,7 +76,7 @@ for ch in book:
         math_to_image('$'+beat['math']+'$',str(out),dpi=240,format='png',color='#f4f9ff')
         with Image.open(out) as im:
             assert im.convert('RGBA').getpixel((0,0))[3]==0, file
-        beat.update(start=total-ch['start'], captions=[], **locate(beat['ref']))
+        beat.update(start=total-ch['start'], captions=[], **(beat['location'] if series else locate(beat['ref'])))
         for idx, phrase in enumerate(beat['text']):
             with wave.open(str(WORK / 'voice' / f'{file}-{idx}.wav'),'rb') as f:
                 assert f.getparams()[:3]==(1,2,RATE)
@@ -92,6 +98,10 @@ with wave.open(str(WORK / 'voice.wav'),'wb') as f:
     f.writeframes(np.concatenate(parts).astype('<i2').tobytes())
 (WORK / 'chapters.txt').write_text('\n'.join(ffmeta)+'\n',encoding='utf8')
 (WORK / 'timing.json').write_text(json.dumps(book,ensure_ascii=False),encoding='utf8')
+
+if series:
+    print(f'{len(book)} chapters, {total} frames, {total/FPS:.2f} seconds')
+    sys.exit(0)
 
 rows=list(csv.DictReader((WORK / 'actual.csv').open(encoding='utf-8-sig')))
 def seq(k,kind='time',field='i'):

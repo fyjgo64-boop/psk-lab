@@ -19,7 +19,7 @@ async function episode(index){
     }
     let max=make==='test'?90:reel.frames;
     const dest=make==='test'?out+'.test.mp4':out+'.mp4';
-    const ff=spawn('ffmpeg',['-y','-hide_banner','-loglevel','error','-threads','1','-f','rawvideo','-pix_fmt','rgba','-s','1920x1080','-r','30','-i','pipe:0','-an','-vf','scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p','-c:v','libx264','-threads','3','-preset','veryfast','-crf','15','-tune','animation','-g','90','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709',dest],{stdio:['pipe','inherit','inherit'],windowsHide:true});
+    const ff=spawn('ffmpeg',['-y','-hide_banner','-loglevel','error','-threads','1','-f','rawvideo','-pix_fmt','rgba','-s','1920x1080','-r','30','-i','pipe:0','-an','-vf','scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p','-c:v','libx264','-threads','3','-preset','veryfast','-crf',reel.way?'20':'15','-tune','animation','-g',reel.way?'180':'90','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709',dest],{stdio:['pipe','inherit','inherit'],windowsHide:true});
     const end=once(ff,'close'),t=Date.now();
     for(let f=0;f<max;f++){
         let frame=draw(f).data();

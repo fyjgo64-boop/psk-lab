@@ -106,7 +106,7 @@ function shell(){
   logo.forEach((v,j)=>stroke([[L+3+j*7,57-v*.5],[L+3+j*7,57+v*.5]],teal,3.8));
   text('PSK LAB',L+67,56,27,snow,700,'left','std');
   stroke([[277,43],[277,70]],alpha(line,.43),1.45);
-  const way=['运行','取位','系数','展开 s','低通 b','调制 c','信道 d','接收 e–g','判决','观测','实验','复盘'];
+  const way=record.way||['运行','取位','系数','展开 s','低通 b','调制 c','信道 d','接收 e–g','判决','观测','实验','复盘'];
   for(let j=0;j<way.length;j++){
     const x=325+j*94,now=j===record.stage,col=now?teal:(j<record.stage?'#c2d2df':'#829cb1');
     if(now)box(x-45,35,90,43,alpha(teal,.12),7,alpha(teal,.58));
@@ -310,7 +310,10 @@ exports.setup=async function(work,chapters,data,index,check=false){
     caption=phrases[substep];progress=(frame-caption.start)/(caption.frames-1);
     ctx.save();shell();
     const scene={overview:hook,start,encode,branches,design,coef,repeat,index:alignment,window:windowScene,tx:accum,delay,mod,shift,spectra,energy,noise:gaussian,bp,mix:iqMixer,rx,pair:adjacent,decision,threshold,eye,sample,orders,phase,summary,inspect:over,finish}[record.id];
-    scene();
+    if(record.way) require('./business/scenes.cjs')({record,source,play,t,part,local,step,progress,substep,
+      ctx,box,text,stroke,poly,dot,light,tag,arrow,cardData,camera,grid,ribbon,lanes,prism,
+      teal,blue,gold,lilac,rose,green,snow,muted,line,hold,clamp,ramp,mix,ease,span,norm,fmt,signed,xy,alpha});
+    else scene();
     const shade=1-min(ease(frame,0,11),ease(record.frames-frame,0,11));
     if(shade>0)box(0,0,W,H,alpha('#061020',shade));
     ctx.restore();

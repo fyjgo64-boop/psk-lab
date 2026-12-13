@@ -14,5 +14,5 @@ async function worker(){
     if(code)throw Error('Chapter '+i+' failed: '+code);
   }
 }
-fs.writeFileSync(path.join(root,'list.txt'),book.map(ch=>"file '"+ch.id+".mp4'\n").join(''));
+fs.writeFileSync(path.join(root,'list.txt'),book.map(ch=>"file '"+ch.id+".mp4'\n"+(ch.way?"duration "+(ch.frames/30).toFixed(9)+"\n":"")).join(''));
 Promise.all(Array.from({length:jobs},worker)).catch(e=>{ids.length=0;console.error(e);process.exitCode=1});

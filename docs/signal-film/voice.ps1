@@ -1,6 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$WorkDir, [int]$Rate=2)
+param([Parameter(Mandatory)][string]$WorkDir, [int]$Rate=2, [string]$LessonPath=(Join-Path $PSScriptRoot 'lesson.json'))
 $ErrorActionPreference = 'Stop'
 $target = [IO.Path]::GetFullPath($WorkDir)
 if ($target -notlike 'D:\*') { throw 'Keep the generated audio on D:.' }
@@ -12,7 +12,7 @@ $voice = $speaker.GetVoices() | Where-Object { $_.GetDescription() -match 'Huihu
 if (-not $voice) {throw 'Install the Mandarin SAPI desktop voice or supply the PCM files.'}
 $speaker.Voice = $voice
 $speaker.Rate = $Rate
-$chapters = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $PSScriptRoot 'lesson.json') | ConvertFrom-Json
+$chapters = Get-Content -Raw -Encoding utf8 -LiteralPath $LessonPath | ConvertFrom-Json
 foreach ($chapter in $chapters) {
     $index=0
     foreach ($step in $chapter.steps) {

@@ -17,6 +17,11 @@ try {
     # Rebuild a common frame clock. Concatenating the per-file rounded durations
     # directly would introduce a small timestamp error at every splice.
     $common = @('-nostdin','-hide_banner','-loglevel','warning','-y','-f','concat','-safe','0','-i','list.txt')
+    $bytes = ($book | ForEach-Object { (Get-Item -LiteralPath "$($_.id).mp4").Length } | Measure-Object -Sum).Sum
+    if ($book[0].way -and $bytes -lt 87000000) {
+        & ffmpeg @common -i voice.wav -f ffmetadata -i chapters.txt -map 0:v:0 -c:v copy -map 1:a:0 -map_metadata 2 -map_chapters 2 -metadata:s:a:0 language=zho -c:a aac -ar 48000 -b:a 80k -movflags +faststart $movie
+        if ($LASTEXITCODE) { throw 'Mux failed.' }
+    } else {
     $codec = @('-map','0:v:0','-vf','setpts=N/(30*TB)','-r','30','-fps_mode','cfr',
         '-c:v','libx264','-pix_fmt','yuv420p','-threads','12','-preset','faster','-tune','animation',
         '-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709',
@@ -27,6 +32,7 @@ try {
     Write-Output 'Encoding H.264, AAC and chapters'
     & ffmpeg @common -i voice.wav -f ffmetadata -i chapters.txt @codec -pass 2 -map 1:a:0 -map_metadata 2 -map_chapters 2 -metadata:s:a:0 language=zho -c:a aac -ar 48000 -b:a 80k -movflags +faststart -progress pass2.log $movie
     if ($LASTEXITCODE) { throw 'Second pass failed.' }
+    }
     $meta = & ffprobe -v error -show_format -show_streams -show_chapters -of json $movie | ConvertFrom-Json
     $video = $meta.streams | Where-Object codec_type -eq 'video'
     $audio = $meta.streams | Where-Object codec_type -eq 'audio'
