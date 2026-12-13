@@ -13,13 +13,13 @@ const smooth=x=>clamp(x)**2*(3-2*clamp(x));
 const ease=(t,a=0,b=1)=>smooth(ramp(t,a,b));
 const span=(n,fn)=>Array.from({length:n},(_,i)=>fn(i));
 const norm=v=>max(1e-8,...v.map(abs));
-const fmt=(x,n=3)=>x.toFixed(n).replace('-','−');
-const signed=(x,n=3)=>(x>=0?'+':'')+fmt(x,n);
+const fmt=(x,n=3)=>(abs(x)<.5*10**(-n)?0:x).toFixed(n).replace('-','−');
+const signed=(x,n=3)=>(x>=.5*10**(-n)?'+':'')+fmt(x,n);
 const xy=(p,x=0,y=0)=>[p[0]+x,p[1]+y];
 const alpha=(c,v)=>c+round(clamp(v)*255).toString(16).padStart(2,'0');
 const canvas=createCanvas(W,H), ctx=canvas.getContext('2d',{alpha:false});
 const bg=createCanvas(W,H), brush=bg.getContext('2d');
-let book,record,maths,step,t,part,local,play,manual,source;
+let book,record,maths,step,t,part,local,play,manual,source,caption,substep,progress;
 function box(x,y,w,h,c,r=0,border=''){
   ctx.beginPath();if(r)ctx.roundRect(x,y,w,h,r);else ctx.rect(x,y,w,h);
   if(c){ctx.fillStyle=c;ctx.fill()}
@@ -101,49 +101,56 @@ function background(){
 function shell(){
   ctx.drawImage(bg,0,0);
   ctx.lineJoin='round';ctx.lineCap='round';
-  const i=book.indexOf(record), pc=(record.start+play)/(book.at(-1).start+book.at(-1).frames);
+  const i=book.indexOf(record);
   const logo=[8,19,31,17,9,24,14];
   logo.forEach((v,j)=>stroke([[L+3+j*7,57-v*.5],[L+3+j*7,57+v*.5]],teal,3.8));
   text('PSK LAB',L+67,56,27,snow,700,'left','std');
   stroke([[277,43],[277,70]],alpha(line,.43),1.45);
-  text('数字通信计算机仿真',304,57,23,muted);
-  const group=record.part;
-  text(group,1641,56,23,teal,700,'right');stroke([[1673,42],[1673,70]],alpha(line,.47),1.3);
+  const way=['运行','取位','系数','展开 s','低通 b','调制 c','信道 d','接收 e–g','判决','观测','实验','复盘'];
+  for(let j=0;j<way.length;j++){
+    const x=325+j*94,now=j===record.stage,col=now?teal:(j<record.stage?'#c2d2df':'#829cb1');
+    if(now)box(x-45,35,90,43,alpha(teal,.12),7,alpha(teal,.58));
+    text(way[j],x,57,now?21:20.5,col,now?700:400,'center','ui',87);
+  }
+  stroke([[1410,44],[1410,69]],alpha(line,.48),1.2);
+  text(record.part,1649,56,22.5,teal,700,'right','ui',217);
+  stroke([[1673,42],[1673,70]],alpha(line,.47),1.3);
   text(('0'+(i+1)).slice(-2)+'  /  '+book.length,1842,58,25,snow,600,'right','num');
   const gap=6,w=(W-2*L+gap)/book.length;
   for(let j=0;j<book.length;j++){
     box(L+j*w,94,w-gap,3.8,j<i?'#45978f':'#24394e',1);
     if(j===i)box(L+j*w,94,max(2,(w-gap)*t),3.8,teal,1);
   }
-  text(record.title,L,166,52,snow,700,'left','ui',1640);
-  text(record.legend,L+2,233,25,muted,400,'left','ui',1110);
-  stroke([[1237,222],[1237,904]],'#2a445e',1.3);
-  text('输入与计算',1290,233,26,snow,700);
-  text('FORMULA  /  '+String(step+1).padStart(2,'0'),1842,232,19,muted,400,'right','num');
+  text(record.title,L,164,50,snow,700,'left','ui',1710);
+  text(record.legend,L+2,233,24,muted,400,'left','ui',1113);
+  stroke([[1237,221],[1237,904]],'#2a445e',1.3);
+  text('执行位置',1277,234,21.5,muted,500);
+  text(record.call,1844,234,25,snow,700,'right','num',444);
   for(let j=0;j<3;j++){
     const beat=record.steps[j],col=[blue,lilac,teal][j];
-    const y=285+203*j, started=play-beat.start;
-    const shine=j===step?.60+.4*ease(started,0,12):0;
-    const amount=started>=0?1:.39;
+    const y=267+213*j, started=play-beat.start;
+    const shine=j===step?.56+.44*ease(started,0,12):0;
     if(shine) {
-      let grad=ctx.createLinearGradient(1274,y,1870,y);
-      grad.addColorStop(0,alpha(col,.107*shine));grad.addColorStop(1,alpha(col,0));
-      box(1273,y-5,592,171,grad,5);
-      box(1273,y-5,4.5,171,col,3)
+      let grad=ctx.createLinearGradient(1261,y,1863,y);
+      grad.addColorStop(0,alpha(col,.127*shine));grad.addColorStop(1,alpha(col,.021));
+      box(1264,y,596,199,grad,6);
+      box(1264,y,5,199,col,3)
     }
-    ctx.globalAlpha=amount;
+    ctx.globalAlpha=j===step?1:started<0?.34:.77;
     const [noun,sub]=beat.label.split('｜');
-    text(noun,1298,y+26,24,col,700,'left','ui',204);
+    text(noun,1290,y+25,22.5,col,700,'left','ui',189);
     const nw=ctx.measureText(noun).width;
-    text(sub,1298+nw+20,y+26,22,'#c6d7e8',400,'left','ui',538-nw-17);
-    const im=maths[j],h=min(87,im.height*.402,im.height*533/im.width),w=h*im.width/im.height;
-    ctx.drawImage(im,1298,y+99-h/2,w,h);
+    text(sub,1290+nw+18,y+25,21.75,snow,400,'left','ui',553-nw-17);
+    const im=maths[j],h=min(64,im.height*.403,im.height*548/im.width),width=h*im.width/im.height;
+    ctx.drawImage(im,1290,y+82-h/2,width,h);
+    text(beat.origin,1290,y+136,18.8,col,600,'left','num',544);
+    text(beat.fragment,1290,y+171,min(20.7,995/beat.fragment.length),'#d2e1f1',400,'left','num',550);
     ctx.globalAlpha=1;
-    if(j!==2)stroke([[1290,y+182],[1842,y+182]],'#203b52',1);
+    if(j!==2)stroke([[1275,y+206],[1842,y+206]],'#203b52',1);
   }
   stroke([[L,919],[W-L,919]],'#1d344b',1.5);
-  ctx.globalAlpha=.3+.7*ease(local,0,.055);
-  subtitle(record.steps[step].text);
+  ctx.globalAlpha=.5+.5*ease(progress,0,.054);
+  subtitle(caption.phrase);
   ctx.globalAlpha=1;
 }
 // Orthographic-like pinhole camera. x and depth z span 0..1, y is world height.
@@ -225,10 +232,10 @@ function slice(v,a,b){return v.slice(a,b+1)}
 const bits='0011000110011001';
 function over(){
   const S=source;
-  const u=.006+.899*ease(t,0,.90);
-  lanes([['s   基带',S.s,teal],['b   低通',S.b,blue],['c   调制',S.c,lilac],['d   信道',S.d,gold],['e   带通',S.e,blue],['f   解调',S.f,lilac],['g   低通',S.g,teal],['r   判决',S.r,green]],{u});
-  const k=min(15,Math.floor(u*16));
-  cardData([['发送数码','3  1  9  9',snow],['扫描时间',fmt(80*u,2)+' ms',gold],['位序',String(k+1).padStart(2,'0')+' / 16',teal],['本位输入',bits[k]+'   →   '+(bits[k]==='0'?'−1':'+1'),blue]])
+  const u=step===0?.90*ease(local,.01,.84):step===1?mix(.90,580/639,ease(local,0,.25)):580/639;
+  lanes([['s   基带',S.s,teal],['b   低通',S.b,blue],['c   调制',S.c,lilac],['d   信道',S.d,gold],['e   带通',S.e,blue],['f   解调',S.f,lilac],['g   低通',S.g,teal],['r   重构',S.r,green],['w   噪声',S.w,rose]],{u});
+  const n=round(u*639);
+  cardData([['主波形与额外波形','7 + 2 = 9',snow],['下标 n = '+n,fmt(n/8,3)+' ms',gold],['重构 r[n]',signed(S.r[n],0),green],['噪声 w[n]',signed(S.w[n],6),rose]])
 }
 function prism(P,start,end,height,z0,z1,c,vis=1){
   const a=P(start,0,z1),b=P(end,0,z1),d=P(start,height,z1),e=P(end,height,z1),q=P(end,height,z0),r=P(start,height,z0);
@@ -239,7 +246,7 @@ function prism(P,start,end,height,z0,z1,c,vis=1){
 function encode(){
   const P=camera({wide:1010,depth:350,pitch:.34,yaw:.25-.37*ease(t),cy:534,cx:629});
   grid(P,16,4);
-  const idx=step===2?14:min(15,Math.floor(16*ease(part,0,2)));
+  const idx=step===2?14:step===1?min(14,12+Math.floor(3*ease(local,.02,.64))):min(12,Math.floor(13*ease(local,.0,.56)));
   for(let j=0;j<4;j++){
     const p=P((j+.5)/4,165,0);
     text('3199'[j],p[0],p[1]-9,49,j===Math.floor(idx/4)?teal:snow,700,'center','num');
@@ -247,7 +254,7 @@ function encode(){
   }
   for(let i=0;i<16;i++){
     const x=(i+.5)/16,s=(bits[i]==='0'?-1:1),c=s<0?gold:teal;
-    const wave=clamp(.3+.7*ease(part*11-i*.46+1,0,1));
+    const wave=clamp(.3+.7*ease(part*12-i*.46+1,0,1));
     prism(P,x-.023,x+.023,s*111*wave,.22,.68,c,i===idx?1:.71);
     const top=P(x,s*111*wave,.68);
     text(bits[i],top[0],top[1]-(s>0?48:24),28,c,700,'center','num');
@@ -255,7 +262,8 @@ function encode(){
     if(i===idx){light(P(x,0,.68),snow);stroke([P(x,0,.68),P(x,-134,1)],'#ffefd1',1.5,[3,4])}
   }
   text('位序，从 1 开始',1183,789,22,muted,400,'right');
-  cardData([['数码的四位权重','8    4    2    1',snow],['第 '+(idx+1)+' 位的样点下标',idx*40+'  –  '+(idx*40+39),gold],['总点数','16 × 40 = 640',teal]])
+  const n=Number('3199'[Math.floor(idx/4)]),b=3-idx%4;
+  cardData([['当前整数',String(n),snow],['右移 '+b+' 位',n+' >> '+b+'  =  '+(n>>b),blue],['取最低位',(n>>b)+' & 1  =  '+bits[idx],gold],['写入发送比特','sent['+idx+']  =  '+bits[idx],teal]])
 }
 function branches(){
   const tt=span(481,i=>.02*i/480),bit=x=>x<.010?0:1;
@@ -267,7 +275,7 @@ function branches(){
 function design(){
   const S=source,xx=span(801,i=>2*i);
   const gain=f=>clamp((300-abs(f))/200);
-  const hz=step===0?mix(0,300,ease(local)):step===1?mix(300,1000,ease(local)):mix(1000,1200,ease(local,.02,.62));
+  const hz=step===0?mix(0,300,ease(local,0,.86)):step===1?mix(300,1200,ease(local,0,.58)):mix(1200,3*8000/129,ease(local,.015,.47));
   const u=hz/1600;
   const P=lanes([['低通',xx.map(f=>S.L[f]),blue,1.08,{under:xx.map(gain)}],['带通',xx.map(f=>S.B[f]),teal,1.08,{under:xx.map(f=>gain(f-1000))}]],{ticks:[0,400,800,1200,1600],amp:152,spectral:true,u,P:camera({cy:574,cx:665,depth:520,pitch:.54})});
   for(const [a,z,fn] of [[0,.18,v=>gain(v)],[1000,.99,v=>gain(v-1000)]]){
@@ -288,7 +296,6 @@ function windowScene(){
   cardData(variants.map(([name,v,c])=>[name+(resp?'   |H|':'   w[n]'),fmt(v[k],5),c]));
 }
 
-
 exports.setup=async function(work,chapters,data,index,check=false){
   book=chapters;record=book[index];source=data;manual=check;
   background();
@@ -297,8 +304,12 @@ exports.setup=async function(work,chapters,data,index,check=false){
     play=frame;t=frame/(record.frames-1);
     step=frame>=record.steps[2].start?2:frame>=record.steps[1].start?1:0;
     local=(frame-record.steps[step].start)/(record.steps[step].frames-1);
-    part=step+local;ctx.save();shell();
-    const scene={overview:over,encode,branches,design,window:windowScene,tx,delay,mod,shift,spectra,noise,bp,mix:mixer,rx,decision,threshold,eye,sample,orders,phase,summary}[record.id];
+    part=step+local;
+    const phrases=record.steps[step].captions;
+    substep=phrases.length>1&&frame>=phrases[1].start?1:0;
+    caption=phrases[substep];progress=(frame-caption.start)/(caption.frames-1);
+    ctx.save();shell();
+    const scene={overview:hook,start,encode,branches,design,coef,repeat,index:alignment,window:windowScene,tx:accum,delay,mod,shift,spectra,energy,noise:gaussian,bp,mix:iqMixer,rx,pair:adjacent,decision,threshold,eye,sample,orders,phase,summary,inspect:over,finish}[record.id];
     scene();
     const shade=1-min(ease(frame,0,11),ease(record.frames-frame,0,11));
     if(shade>0)box(0,0,W,H,alpha('#061020',shade));
@@ -308,18 +319,6 @@ exports.setup=async function(work,chapters,data,index,check=false){
 }
 
 
-
-// The displayed output sample is aligned, so the sum reads a later sample of
-// the full convolution. Indices outside the finite input return zero.
-function tx(){
-  const taps=source.lp, data=taps.map((h,i)=>source.s[644-i]??0);
-  const terms=taps.map((h,i)=>h*data[i]);
-  const i=round(128*ease(part,.35,2.62));
-  lanes([['倒序输入',data,blue,1,{stems:true}],['系数',taps,lilac],['乘积',terms,teal,0,{stems:true}]],
-        {ticks:[0,32,64,96,128],u:i/128,amp:69});
-  const sum=terms.slice(0,i+1).reduce((a,b)=>a+b,0);
-  cardData([['输入  s['+(644-i)+']',644-i>639?'0   帧外补零':signed(data[i],0),blue],['系数  h₁['+i+']',signed(taps[i],6),lilac],['本项乘积',signed(terms[i],6),teal],['前 '+(i+1)+' 项之和',signed(sum,6),gold]]);
-}
 function delay(){
   const P=camera({cx:666,cy:546,wide:856,depth:510,pitch:.646,yaw:.14+.07*sin(t*4)});
   grid(P,8,6);
@@ -415,14 +414,6 @@ function spectra(){
   cardData([['有限序列  /  幅度','FFT 间距  7.8125 Hz',blue],['周期信号  /  幅度','谱线间距  12.5 Hz',gold],
             ['随机过程  /  功率谱密度','连续谱，无载波冲激',teal]]);
 }
-function focus(){return step===0?ease(local):step===1?1-ease(local):.5*ease(local,.02,.55)}
-function localTime(series){
-  const u=focus(),i=round(u*40),n=i+560;
-  lanes(series.map(([name,v,c])=>[name,slice(v,560,600),c]),{u:i/40,amp:69,ticks:[70,71,72,73,74,75]});
-  cardData([['样点 n',String(n),gold],...series.map(([name,v,c])=>[name,signed(v[n],6),c])]);
-}
-function noise(){localTime([['发射 c',source.c,blue],['噪声 w',source.w,lilac],['接收 d',source.d,teal]])}
-function mixer(){localTime([['带通 e',source.e,blue],['本振 × 2',span(640,n=>2*cos(pi*n/4)),lilac],['解调 f',source.f,teal]])}
 function filtered(pass){
   const S=source,f1=pass?S.Fd:S.Ff,f2=pass?S.Fe:S.Fg,R=pass?S.B:S.L;
   const i=round(320*(step===0?(pass?.4:.8)*ease(local):step===1?mix(pass?.4:.8,1,ease(local)):mix(1,pass?.4:.8,ease(local,.02,.46))));
@@ -432,7 +423,7 @@ function filtered(pass){
         {u:i/320,spectral:true,amp:108,ticks:[0,500,1000,1500,2000,2500],P:camera({cx:678,cy:561,depth:555,pitch:.62,wide:862})});
   cardData([['检测频率',fmt(i*7.8125,1)+' Hz',gold],['输入幅度',fmt(f1[512+i],5),blue],['滤波器增益',fmt(loc[i],5),lilac],['输出幅度',fmt(f2[512+i],5),teal]]);
 }
-function bp(){filtered(true)}
+function bp(){if(step===1)accum('bp');else filtered(true)}
 function rx(){filtered(false)}
 
 // Frame indices are zero-based. The two points straddling the bit centre
@@ -490,7 +481,7 @@ function threshold(){
   tag('过零点  '+fmt(root,3)+' dB',xy(center,0,-128),gold);
   slab(P,x(dB),135,c,.05,.94,135);head(P,x(dB),y*zAt(dB),.48,c,9);
   clock(P,span(7,i=>fmt(mix(a,b,i/6),zoom>.001?2:0)),record.xlabel,-131);
-  cardData([['输入  Eb / N₀',fmt(dB,2)+' dB',gold],['噪声项',signed(zAt(dB)-source.mu,6),lilac],
+  cardData([['输入  Eb / N0',fmt(dB,2)+' dB',gold],['噪声项',signed(zAt(dB)-source.mu,6),lilac],
             ['第 15 位判决量',signed(zAt(dB),6),c],['末位 BCD',zAt(dB)<0?'1001   →   9':'1011   →   ?',c]]);
 }
 function eye(){
@@ -640,4 +631,293 @@ function summary(){
     [['发送输入','3  1  9  9',blue],['接收恢复',digits.join('  '),teal],['本帧误码数',errors+' / 16',gold],['有效载荷时长','80 ms',snow]]:
     [['当前第 '+num+' 位',fmt(40*(num-1)+19.5,1)+' 点',snow],['接收同相值',signed(d[num-1],6),blue],
      ['判决结果',String(decoded[num-1]),teal],['已读中心',num+' / 16',gold]]);
+}
+
+function hook(){
+  const v=[source.s,source.b,source.c],labels=['基带 s','成形 b','发射 c'];
+  const u=step===0?.5*ease(local,.03,.86):step===1?.5+.39*sin(tau*ease(local,0,.46)):.5;
+  const index=round(u*80)+540;
+  const P=lanes(v.map((a,i)=>[labels[i],slice(a,540,620),[gold,lilac,teal][i],1.25]),
+    {ticks:[540,560,580,600,620],xname:'样点下标 n',u:(index-540)/80,amp:86});
+  if(step===2||index===580&&step===1){
+    tag('s[580] = −1',xy(P(.50,-69,.1),-30,-38),gold,'right',22);
+    tag('c[580] = +1.091667',xy(P(.50,75,.83),40,-31),teal,'left',22);
+  }
+  cardData([['当前下标',String(index),snow],['基带 s[n]',signed(v[0][index],0),gold],['发射信号 c[n]',signed(v[2][index],6),teal],['接收判决','第 15 位   ?',blue]]);
+}
+function start(){
+  const P=camera({wide:867,cx:645,cy:530,depth:451,pitch:.47,yaw:.22-.13*t});
+  grid(P,12,6);
+  const data=[['界面线程','检查输入框','3199','4 个十进制字符'],['任务参数','复制到后台','8000 Hz','BPSK  /  12 dB'],['计算线程','生成运行记录','Run','7 个波形数组']];
+  for(let j=0;j<3;j++){
+    const u=.012+.34*j,z=.09+.27*j,c=[blue,lilac,teal][j],a=.34+.66*ease(part,j-.08,j+.32);
+    const h=72+54*a;
+    ctx.globalAlpha=a;
+    prism(P,u,u+.28,h,z,z+.27,c,.58);
+    const p=P(u+.14,h,z+.113),q=P(u+.14,0,z+.27);
+    tag(data[j][0],xy(p,0,-55),c,'center',21);
+    text(data[j][2],...xy(p,0,0),30,snow,700,'center','num');
+    text(data[j][1],...xy(q,0,-47),23,snow,700,'center');
+    text(data[j][3],...xy(q,0,43),21,c,600,'center');
+    if(j<2)arrow(P(u+.30,64,z+.13),P(u+.354,64,z+.4),snow,2.9,12);
+    ctx.globalAlpha=1;
+  }
+  const x=237;
+  ['s','b','c','d','e','f','g'].forEach((v,i)=>{
+    const a=step===2?ease(local,.08+i*.056,.32+i*.056):0;
+    box(x+i*116,725,102,57,alpha(teal,.08+.11*a),7,alpha(teal,.22+.68*a));
+    text(v,x+i*116+51,752,26,a>.3?teal:muted,700,'center','num');
+  });
+  text('run.nodes',x-19,753,21,muted,600,'right','num');
+  cardData([['运行方式','CPU  /  单帧仿真',blue],['码元速率','200 Bd',lilac],['采样率','8 kHz',teal],['码元时长','5 ms',gold]]);
+}
+
+// From the signed frequencies k=-5..5 to the centre of the symmetric FIR.
+// The old array is drawn behind the active calculation so the viewer can
+// match a conjugate pair even after switching from magnitude to time.
+function coef(){
+  const P=camera({cx:640,cy:563,wide:900,depth:458,pitch:.59,yaw:.17-.29*t});
+  grid(P,12,4);
+  const amp=k=>clamp((300-abs(k)*8000/129)/200);
+  const n=step===0?round(3*ease(local,.05,.65)):3;
+  const phase=ease(part,1.03,1.45)-ease(part,2.02,2.56);
+  for(let j=-5;j<=5;j++){
+    const x=(j+6)/12,color=j===n?gold:j===-n?lilac:blue;
+    const index=j<0?129+j:j;
+    const angle=-tau*64*j/129*phase,a=amp(j);
+    const p=P(x,0,.18),q=P(x,128*a*cos(angle),.18+128*a*sin(angle)/458);
+    stroke([p,q],color,5);dot(q,6.3,color,hold,1.8);
+    if(abs(j)===n)light(q,color,8.1);
+    const label=P(x,165,.18);
+    text(index,...label,23,color,600,'center','num');
+  }
+  text('k',...P(0,165,.18),24,muted,600,'center','num');
+  if(step===1){
+    const a=P(.25,0,.18),b=P(.75,0,.18);
+    stroke([a,b],alpha(lilac,.62),1.8,[5,6]);
+    tag('共轭配对',P(.5,-37,.18),lilac,'center',21);
+  }
+  const scale=2330,delta=ease(part,2.02,2.64);
+  ctx.globalAlpha=.28+.72*delta;
+  ribbon(P,rvalues(source.lp,scale),.96,teal,3,.19);
+  head(P,.50,scale*source.lp[64],.96,teal,6.3);
+  tag('h1[64]   '+fmt(source.lp[64],6),P(.77,62,.96),teal,'center',21);
+  ctx.globalAlpha=1;
+  clock(P,[0,32,64,96,128],record.xlabel,-33);
+  const sum=span(129,k=>amp(min(k,129-k))).reduce((a,b)=>a+b,0);
+  cardData([['正频点 k = '+n,fmt(n*8000/129,3)+' Hz',gold],['目标增益',fmt(amp(n),6),blue],['镜像下标',String((129-n)%129),lilac],['中心系数',fmt(sum,5)+' / 129',teal]]);
+}
+function repeat(){
+  const P=camera({cx:657,cy:548,wide:935,depth:462,pitch:.54,yaw:.155*sin(t*5)});
+  grid(P,16,4);
+  const data=bits.slice(-4),c=step===0?ease(local,.03,.89):1;
+  const count=step===0?0:step===1?round(40*ease(local,.05,.84)):40;
+  const idx=step===2?round(mix(560,580,ease(local,0,.42))):560+max(0,count-1);
+  for(let j=0;j<4;j++){
+    const x=(j+.5)/4,sign=2*Number(data[j])-1,col=sign<0?gold:teal;
+    const p=P(x,115,.035);
+    tag('第 '+(j+13)+' 位    '+data[j],xy(p,0,-42),j===2?gold:muted,'center',22);
+    prism(P,x-.033,x+.033,sign*74*(.29+.71*c),.075,.24,col,j===2?1:.46);
+    const tm=P(x,sign*74,.24);
+    text(signed(sign,0),...xy(tm,0,sign>0?-18:21),24,col,700,'center','num');
+    if(j===2){
+      for(let k=0;k<40;k+=4){
+        const a=P((80+k+.5)/160,0,.795);
+        stroke([P(x,sign*74,.24),a],alpha(gold,k<count?.52:.09),1.4,[3,4]);
+      }
+    }
+    for(let k=0;k<40;k++){
+      const i=j*40+k,x=(i+.5)/160;
+      const h=sign*61,z=.82;
+      const active=j===2&&k<count;
+      const a=P(x,0,z),b=P(x,h,z);
+      if(j===2&&k>=count){dot(a,2,gold);continue}
+      ctx.globalAlpha=active?1:.47;
+      stroke([a,b],alpha(col,.73),2.8);dot(b,2.72,col);
+      ctx.globalAlpha=1;
+      if(i+480===idx&&count)light(b,snow,5.5);
+    }
+  }
+  clock(P,[480,520,560,600,640],record.xlabel,-86);
+  cardData([['第 15 位符号','−1 + j0',gold],['本位已展开',count+' / 40',teal],['写入范围','560 … 599',blue],
+            ['整帧样点数','16 × 40 = 640',lilac]]);
+}
+function fullShape(){
+  if(source.full)return source.full;
+  const v=span(768,()=>0);
+  for(let n=0;n<640;n++)for(let j=0;j<129;j++)v[n+j]+=source.s[n]*source.lp[j];
+  source.full=v;
+  return v;
+}
+function alignment(){
+  const P=camera({wide:957,depth:467,pitch:.576,cy:530,cx:652,yaw:.18-.30*t});
+  const full=fullShape(),x=n=>n/767;
+  grid(P,12,4);
+  const cut=ease(part,.95,1.74),m=step===0?round(767*ease(local,.08,.76)):step===1?round(mix(767,64,ease(local,.03,.60))):round(mix(64,644,ease(local,.03,.50)));
+  for(const [a,b] of [[0,64],[704,767]]){
+    const f=[P(x(a),0,0),P(x(b),0,0),P(x(b),0,1),P(x(a),0,1)];
+    poly(f,alpha(rose,.04+.19*cut),alpha(rose,.16+.60*cut),1.8);
+  }
+  ribbon(P,full.map((v,i)=>[x(i),72*v]),.15,blue,3,.14);
+  const kept=source.b.map((v,i)=>[x(i+64),72*v]);
+  ctx.globalAlpha=.18+.82*cut;
+  ribbon(P,kept,.82,teal,3.2,.21);
+  ctx.globalAlpha=1;
+  const x1=x(64),x2=x(703);
+  stroke([P(x1,0,0),P(x1,0,1)],teal,2,[6,5]);
+  stroke([P(x2,0,0),P(x2,0,1)],teal,2,[6,5]);
+  slab(P,x(m),109,gold,.15,.82,108);
+  head(P,x(m),72*full[m],.15,gold);
+  if(m>=64&&m<=703&&step>=1)head(P,x(m),72*full[m],.82,gold);
+  tag('完整结果    0 … 767',P(.26,137,.15),blue,'center',21);
+  if(step>=1)tag('保留    64 … 703',[608,760],teal,'center',21);
+  if(step===2&&m===644)tag('644 → 580',[957,759],gold,'center',21);
+  for(let n of [0,64,192,464,767]){
+    const p=P(x(n),-78,1);text(n,...xy(p,0,19),20,muted,500,'center','num');
+  }
+  text(record.xlabel,1192,798,21,muted,400,'right');
+  cardData([['输入长度','640 点',snow],['完整卷积','768 点',blue],['当前位置','y['+m+']',gold],['对齐后地址',m>=64&&m<=703?'b['+(m-64)+']':'裁掉的边缘',teal]]);
+}
+
+// Read one row at a time from the independently recomputed CPU sums.
+// Each row stores tap index, input index, sample, coefficient, product,
+// previous accumulator and new accumulator, in that order.
+function accum(which='tx'){
+  const rows=source.mac[which],band=which==='bp';
+  const k=band?round(mix(5,64,ease(local,.0,.48))):
+    step===0?5:step===1?round(mix(5,64,ease(local,.025,.55))):round(mix(64,128,ease(local,.01,.50)));
+  const row=rows[k-5];
+  const P=camera({wide:861,depth:484,cy:531,cx:714,pitch:.766,yaw:.11-.16*t});
+  grid(P,5,6);
+  const windows=[['输入 '+(band?'d':'s'),1,2,blue],[band?'带通 h2':'低通 h1',0,3,lilac],['乘积',0,4,teal]];
+  for(let j=0;j<3;j++){
+    const z=.07+.35*j,[name,index,value,c]=windows[j];
+    named(P,z+.101,name,c,58);
+    for(let i=-2;i<=2;i++){
+      const x=.5+i*.2,rec=rows[k+i-5],p=P(x,46,z+.103);
+      const hot=i===0;
+      prism(P,x-.091,x+.091,48,z,z+.185,c,rec?(hot?1:.32):.035);
+      const top=rec?(j===2?'乘积 '+rec[0]:'[ '+rec[index]+' ]'):'跳过';
+      text(top,...xy(p,0,-47),19.5,rec?(hot?gold:muted):'#70859d',600,'center','ui');
+      text(rec?signed(rec[value],j===0&&!band?0:6):'—',...p,hot?23:21,hot?snow:rec?c:'#657c95',700,'center','num');
+      if(hot){
+        const q=P(x+.102,38,z+.1);
+        light(q,gold,4);
+      }
+    }
+    if(j!==2)text(j===0?'×':'=',...P(.018,50,z+.26),32,gold,700,'right','num');
+  }
+  const a=P(.5,48,.956);
+  arrow(xy(a,0,13),[a[0],711],gold,2.6,12);
+  box(162,714,964,82,'#0b253b',11,alpha(teal,.42));
+  text('累加器',189,754,23,teal,700);
+  text(fmt(row[5],6)+'   +   ('+signed(row[4],6)+')   =   '+fmt(row[6],6),686,754,29,snow,700,'center','num',788);
+  cardData([['当前抽头  i',String(k),gold],['输入下标','644 − '+k+' = '+row[1],blue],['参与乘加',String(k-4)+' / 124',lilac],['累加结果',signed(row[6],6),teal]]);
+}
+function energy(){
+  const c=source.c,energy=source.energy,n=round(639*ease(part,.06,.93));
+  const compact=v=>v.map((val,i)=>i<=n?val:0);
+  lanes([['发射 c',c,blue,1.35],['模平方',c.map(x=>x*x),lilac,1.9],['能量和',compact(energy),teal,energy[639]]],
+    {P:camera({wide:841,cx:675,cy:540,depth:503,pitch:.64,yaw:-.075-.035*sin(t*4)}),amp:89,u:n/639,ticks:[0,213,426,639]});
+  const eb=energy[639]/16;
+  cardData([['遍历进度',(n+1)+' / 640',blue],['累计能量',fmt(energy[n],5),teal],
+            ['每比特能量',step?fmt(eb,5):'待求和完成',lilac],['噪声标准差',step===2?fmt(source.sigma,6):'待换算',gold]]);
+}
+function gaussian(){
+  if(step===2){
+    const n=round(560+20*ease(local,0,.31));
+    const data=[['发射 c',source.c,blue],['噪声 w',source.w,lilac],['接收 d',source.d,teal]];
+    lanes(data.map(([name,v,c])=>[name,slice(v,560,600),c,2.5]),{u:(n-560)/40,amp:85,ticks:[70,71,72,73,74,75]});
+    cardData([['当前样点',String(n),gold],...data.map(([name,v,c])=>[name,signed(v[n],6),c])]);
+    return;
+  }
+  const P=camera({wide:777,depth:516,cx:639,cy:529,pitch:.788,yaw:.133+.071*sin(3*part)});
+  const u=source.u,v=source.v,draw=ease(part,.98,1.63);
+  const point=i=>{
+    const r=Math.sqrt(-2*Math.log(u[i])),a=tau*v[i];
+    return [mix(u[i],.5+r*cos(a)/7.4,draw),mix(1-v[i],.5-r*sin(a)/6.5,draw)];
+  };
+  grid(P,8,8);
+  const n=round(mix(505,580,ease(part,.035,.54)));
+  for(let i=0;i<640;i++){
+    const [x,z]=point(i);
+    if(i!==n)dot(P(x,0,z),2.45,alpha(blue,.63));
+  }
+  const [x,z]=point(n),p=P(x,0,z),origin=P(.5*draw,0,1-.5*draw);
+  const axisX=P(x,0,1-.5*draw),axisY=P(.5*draw,0,z);
+  stroke([P(0,0,1-.5*draw),P(1,0,1-.5*draw)],teal,2.25);
+  stroke([P(.5*draw,0,0),P(.5*draw,0,1)],lilac,2.25);
+  if(draw>.05){
+    const R=Math.sqrt(-2*Math.log(u[n]));
+    stroke(span(120,k=>P(.5+R*cos(tau*k/119)/7.4,0,.5-R*sin(tau*k/119)/6.5)),gold,2.5);
+    arrow(origin,p,gold,3.5,12);
+  }
+  stroke([axisX,p,axisY],gold,2,[4,5]);light(p,gold,7.1);
+  stroke([p,xy(p,0,-69)],gold,1.75);
+  tag('n = '+n,xy(p,0,-88),gold,'center',22);
+  tag(step?'第一路  z':'均匀数  u',xy(P(.61,0,1-.5*draw),36,34),teal,'center',22);
+  tag(step?'第二路':'均匀数  v',xy(P(.5*draw,0,.13),-36,0),lilac,'right',22);
+  cardData([['均匀数 u',fmt(u[n],6),blue],['均匀数 v',fmt(v[n],6),lilac],
+            ['高斯样本 z',step?signed(source.normal[n],6):'等待变换',teal],['噪声 σz',step?signed(source.w[n],6):'等待缩放',gold]]);
+}
+function iqMixer(){
+  const n=step===0?round(mix(560,575,ease(local))):step===1?round(mix(575,579,ease(local,.0,.47))):local>.11?580:579;
+  const data=[['输入 e',source.e,blue,1.5],['同相 I',source.f,teal,2.5],['正交 Q',source.fq,lilac,2.5]];
+  lanes(data.map(([k,v,c,d])=>[k,slice(v,560,600),c,d]),{ticks:[70,71,72,73,74,75],amp:77,u:(n-560)/40});
+  cardData([['当前样点',String(n),gold],...data.map(([name,v,c])=>[name,signed(v[n],6),c])]);
+}
+function adjacent(){
+  const S=source.mac;
+  const P=camera({wide:832,cx:684,cy:523,depth:520,pitch:.645,yaw:.156-.19*t});
+  const progress=step===0?ease(local,.06,.84):1,progress2=step===1?ease(local,.04,.78):step===2?1:0;
+  grid(P,8,6);
+  const rows=[['左邻点',S.left,S.leftQ,blue,progress],['右邻点',S.right,S.rightQ,teal,progress2]];
+  const values=[];
+  rows.forEach(([name,a,q,c,u],j)=>{
+    const z=.13+.51*j,scale=140;
+    const count=round((a.length-1)*u),k=a[count][0];
+    named(P,z,name,c);
+    for(const [terms,col] of [[q,lilac],[a,c]]){
+      const data=terms.map(row=>[row[0]/128,row[6]*scale]);
+      stroke(data.map(([x,y])=>P(x,y,z)),alpha(col,.24),1.65,[5,4]);
+      ribbon(P,data.slice(0,count+1),z,col,3,.105);
+      head(P,k/128,terms[count][6]*scale,z,col,6.4);
+    }
+    values.push([a[count][6],q[count][6]]);
+    tag('g['+(579+j)+']   抽头 '+k,P(.27,96,z),c,'center',21);
+  });
+  clock(P,[0,32,64,96,128],record.xlabel,-55);
+  tag('虚部累计值 Q',[998,304],lilac,'center',21);
+  cardData([['左路 I 累加',signed(values[0][0],6),blue],['左路 Q 累加',signed(values[0][1],6),lilac],
+            ['右路 I 累加',step?signed(values[1][0],6):'等待左格',teal],['右路 Q 累加',step?signed(values[1][1],6):'等待左格',lilac]]);
+}
+
+// Final audit of the same time index through all seven arrays. Only the
+// final two complex samples are interpolated before testing the sign.
+function finish(){
+  const P=camera({wide:990,depth:280,cy:566,pitch:.34,cx:636,yaw:.20-.25*ease(t)});
+  const keys=['s','b','c','d','e','f','g'],labels=['展开','成形','调制','加噪','带通','解调','低通'];
+  const where=step===0?round(2*ease(local,0,.52)):step===1?2+round(4*ease(local,.02,.49)):6;
+  grid(P,7,3);
+  for(let i=0;i<7;i++){
+    const x=(i+.5)/7,y=source[keys[i]][580],col=y>=0?teal:gold;
+    const vis=i<=where?1:.22;
+    ctx.globalAlpha=vis;
+    const p=P(x,0,.5),height=y*105;
+    prism(P,x-.037,x+.037,height,.34,.66,col,.81);
+    const a=P(x,height,.5);
+    if(i===where)light(a,snow,7.2);
+    text(keys[i]+'  '+labels[i],...P(x,222,.5),23.5,snow,700,'center');
+    text(signed(y,4),...P(x,177,.5),23.8,col,600,'center','num');
+    if(i<6)arrow(xy(p,43,0),xy(P((i+1.5)/7,0,.5),-45,0),muted,1.8,10);
+    ctx.globalAlpha=1;
+  }
+  const bits=source.decision.slice(12).map(z=>Number(z>=0)),z=source.decision[14];
+  const opened=step===2&&local>.11;
+  text('n = 580',149,301,24,muted,600,'left','num');
+  text('每列取同一个下标的实部',1132,301,23,muted,400,'right');
+  if(step>0)tag(opened?'末组   '+bits.join('   ')+'      →     9':'末组   1   0   ?   1',[636,787],opened?teal:gold,'center',25);
+  const answer=source.decision.map(a=>Number(a>=0)).join('').match(/.{4}/g).map(q=>parseInt(q,2)).join('');
+  cardData(step===0?[['输入电平 s[580]','−1',gold],['成形 b[580]',fmt(source.b[580],6),gold],['载波 cos θ','−1',lilac],['发射 c[580]',signed(source.c[580],6),teal]]:
+   [['g 的左邻值',fmt(source.g[579],6),blue],['g 的右邻值',fmt(source.g[580],6),lilac],['中心判决量',opened?fmt(z,6):'两点取平均',gold],['收到的数字',opened?answer:'3 1 9 ?',teal]]);
 }

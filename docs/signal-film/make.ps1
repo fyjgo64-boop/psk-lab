@@ -3,8 +3,8 @@
 param(
     [string]$BuildDir='build/m9',
     [string]$Python='python',
-    [string]$WorkDir='.local/signal3d',
-    [string]$Output='output/video/PSK_Lab_3199_3D.mp4',
+    [string]$WorkDir='.local/machine',
+    [string]$Output='output/video/PSK_Lab_3199_Machine.mp4',
     [switch]$Preview
 )
 $ErrorActionPreference = 'Stop'

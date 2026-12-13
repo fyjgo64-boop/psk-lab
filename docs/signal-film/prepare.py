@@ -22,31 +22,69 @@ RATE = 22050
 SPF = RATE // FPS
 book = json.loads((HERE / 'lesson.json').read_text(encoding='utf8'))
 (WORK / 'formulas').mkdir(exist_ok=True)
+
+# Skia can silently draw empty boxes for absent glyphs. Validate the UI
+# strings on Windows before rendering thousands of frames. Formulae are
+# typeset independently by Matplotlib and use the STIX fonts.
+def check_ui_glyphs():
+    if 'WINDIR' not in os.environ:
+        return
+    from fontTools.ttLib import TTFont
+    ui = (HERE / 'scene.cjs').read_text(encoding='utf8')
+    for ch in book:
+        ui += ch['title']+ch['legend']+ch['part']+ch['call']+ch['xlabel']
+        for beat in ch['steps']:
+            ui += beat['label'] + ''.join(beat['text']) + beat['ref']
+    for face in ('msyh.ttc', 'msyhbd.ttc'):
+        path = Path(os.environ['WINDIR']) / 'Fonts' / face
+        if path.is_file():
+            with TTFont(str(path),fontNumber=0) as font:
+                glyphs = font.getBestCmap()
+                missing = sorted({c for c in ui if ord(c)>127 and ord(c) not in glyphs})
+                if missing:
+                    raise ValueError(f'Missing screen glyphs in {face}: {missing}')
+
+check_ui_glyphs()
 mpl.rcParams.update({'mathtext.fontset':'stix','font.size':28,'savefig.transparent':True})
 parts = []
 total = 0
-ffmeta = [';FFMETADATA1', 'title=从 3199 到抽样判决', 'artist=PSK Lab']
+ffmeta = [';FFMETADATA1', 'title=从一次点击到第 15 位判决 · 程序怎样收回 3199', 'artist=PSK Lab']
+files = {'s':'simulation.cpp', 'd':'dsp.cpp', 'n':'noise.hpp', 'w':'window.cpp'}
+src = {f:(HERE.parents[1]/'src'/f).read_text(encoding='utf8').splitlines() for f in files.values()}
+
+def locate(ref):
+    if ref.startswith('~'):
+        return dict(origin='教学对照', fragment=ref[1:])
+    key, fragment = ref.split(':',1)
+    name = files[key]
+    lines = [n for n,line in enumerate(src[name],1) if fragment in line]
+    if len(lines)!=1:
+        raise ValueError(f'Recheck the source excerpt {name} {fragment!r} at {lines}')
+    return dict(origin=f'{name}  L{lines[0]}', fragment=fragment)
+
 for ch in book:
     ch['start'] = total
     for i, beat in enumerate(ch['steps']):
         file = f"{ch['id']}-{i}"
         out = WORK / 'formulas' / (file+'.png')
         math_to_image('$'+beat['math']+'$',str(out),dpi=240,format='png',color='#f4f9ff')
-        # The transparent formula mask is separate from the animated scene.
         with Image.open(out) as im:
-            val = im.convert('RGBA')
-            assert val.getpixel((0,0))[3]==0, file
-        with wave.open(str(WORK / 'voice' / (file+'.wav')),'rb') as f:
-            assert f.getparams()[:3]==(1,2,RATE)
-            samples = np.frombuffer(f.readframes(f.getnframes()),'<i2')
-        voiced = np.flatnonzero(abs(samples.astype('i4'))>55)
-        assert len(voiced)>RATE//3 and np.max(abs(samples.astype('i4')))<32768
-        samples = samples[max(0,voiced[0]-1500):voiced[-1]+2400]
-        gap = 13 if i==0 else 5
-        count = gap + math.ceil(len(samples)/SPF) + (24 if i==2 else 8)
-        beat.update(start=total-ch['start'],frames=count)
-        parts.append(np.pad(samples,(gap*SPF,count*SPF-gap*SPF-len(samples))))
-        total += count
+            assert im.convert('RGBA').getpixel((0,0))[3]==0, file
+        beat.update(start=total-ch['start'], captions=[], **locate(beat['ref']))
+        for idx, phrase in enumerate(beat['text']):
+            with wave.open(str(WORK / 'voice' / f'{file}-{idx}.wav'),'rb') as f:
+                assert f.getparams()[:3]==(1,2,RATE)
+                samples = np.frombuffer(f.readframes(f.getnframes()),'<i2')
+            voiced = np.flatnonzero(abs(samples.astype('i4'))>55)
+            assert len(voiced)>RATE//3 and np.max(abs(samples.astype('i4')))<32768
+            samples = samples[max(0,voiced[0]-1350):voiced[-1]+2000]
+            last = idx==len(beat['text'])-1
+            gap = (12 if i==0 else 5) if idx==0 else 2
+            count = gap + math.ceil(len(samples)/SPF) + ((24 if i==2 else 8) if last else 4)
+            beat['captions'].append(dict(phrase=phrase, start=total-ch['start'],frames=count))
+            parts.append(np.pad(samples,(gap*SPF,count*SPF-gap*SPF-len(samples))))
+            total += count
+        beat['frames'] = total - ch['start'] - beat['start']
     ch['frames'] = total - ch['start']
     ffmeta.extend(['[CHAPTER]', 'TIMEBASE=1/30', f"START={ch['start']}",f'END={total}',f"TITLE={ch['part']} · {ch['title']}"])
 with wave.open(str(WORK / 'voice.wav'),'wb') as f:
@@ -77,6 +115,50 @@ eq(Y['r'],Y['s'])
 assert ''.join('1' if z>=0 else '0' for z in D)=='0011000110011001'
 eq(np.mean(Y['c']**2)*40,17.47916705)
 eq([Y[k][580] for k in 'bcwdefg'],[-1.09166657,1.09166657,.09413116,1.18579772,.68475199,-1.36950398,-.66711943])
+# Do the same inner loop as the CPU path, including its half-open bounds.
+# Rebuild the random sequence independently from noise.hpp at every index.
+def uniform(j):
+    mask=(1<<64)-1
+    x=(3199+j*0x9e3779b97f4a7c15)&mask
+    x=((x^(x>>30))*0xbf58476d1ce4e5b9)&mask
+    x=((x^(x>>27))*0x94d049bb133111eb)&mask
+    return (((x^(x>>31))>>12)+.5)/(1<<52)
+u=np.array([uniform(2*n+1) for n in range(640)])
+v=np.array([uniform(2*n+2) for n in range(640)])
+normal=np.sqrt(-2*np.log(u))*np.cos(2*np.pi*v)
+power=np.cumsum(Y['c']**2)
+sigma=np.sqrt(power[-1]/16/(2*10**1.2))
+eq(normal*sigma,Y['w'])
+Y.update(normal=normal,u=u,v=v,energy=power,sigma=float(sigma))
+Y['fq'],Y['gq']=seq('f',field='q'),seq('g',field='q')
+eq(-2*np.sin(np.arange(640)*np.pi/4)*Y['e'],Y['fq'])
+eq(conv(Y['fq'],lo),Y['gq'])
+eq((Y['gq'][19::40]+Y['gq'][20::40])*.5,seq('g','decision','q'))
+eq(seq('g','decision','x'),(np.arange(16)*40+19.5)/8)
+eq(seq('g','decision','target'),(D>=0).astype(int))
+mac={}
+for name,inp,h,n,out in [('tx','s',lo,580,'b'),('bp','d',hi,580,'e'),
+                          ('left','f',lo,579,'g'),('right','f',lo,580,'g'),
+                          ('leftQ','fq',lo,579,'gq'),('rightQ','fq',lo,580,'gq')]:
+    m=n+64
+    first=max(0,m-639)
+    terms=[]
+    acc=0.
+    for tap in range(first,min(m+1,len(h))):
+        p=float(h[tap]*Y[inp][m-tap])
+        prior=acc
+        acc+=p
+        terms.append([tap,m-tap,float(Y[inp][m-tap]),float(h[tap]),p,prior,acc])
+    eq(acc,Y[out][n])
+    mac[name]=terms
+eq(mac['tx'][64-5][-1],-.62405003)
+eq(mac['bp'][64-5][4],.118002585)
+Y['mac']=mac
+with (WORK/'trace.csv').open('w',encoding='utf-8-sig',newline='') as f:
+    writer=csv.writer(f)
+    writer.writerow(['stage','tap','input_index','sample','weight','product','previous','sum'])
+    for name,rows2 in mac.items():
+        writer.writerows([[name,*term] for term in rows2])
 weights=np.loadtxt(HERE.parent/'data'/'passband-primer'/'decision15.csv',skiprows=1,delimiter=',')[:,6]
 mu,noise=weights@Y['c'],weights@Y['w']
 eq(mu+noise,D[14])

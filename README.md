@@ -4,7 +4,7 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 
 先读 [原指导书精读 · 从 3199 到抽样判决](output/pdf/PSK_Lab_原指导书精读.pdf)。第 3–18 页拆解原题和收发链路，第 19–30 页用五道思考题、分段滤波和相位实验定位误码。第 31–40 页可跟着纸笔推导，第 42–45 页是分开的习题与解答。[第 15 位逐点复算及对照数据](docs/data/passband-primer/README.md)
 
-[观看三维动画《从 3199 到抽样判决》](output/video/PSK_Lab_3199_3D.mp4)（MP4，8 分 13 秒）。跟踪第 15 位，暂停复算卷积、群延时、频谱搬移和抽样判决，再观察带宽、采样率与初相改变时的误码。[章节索引、手算题和生成方法](docs/signal-film/README.md)
+[程序执行版三维动画《机器怎样收回 3199》](output/video/PSK_Lab_3199_Machine.mp4)（17 分 20 秒）。从点击运行跟到第 15 位判决，逐格看输入、乘加、插值与写回。画面标注 C++ 源文件和行号。[按时间码查源码和手算步骤](docs/signal-film/README.md) · [746 行乘加明细](docs/signal-film/trace.csv) · [首版概览](output/video/PSK_Lab_3199_3D.mp4)（8 分 13 秒）
 
 复习时可在 [M0–M7 程序设计与通信原理讲义](docs/PSK_Lab_M0-M7_程序设计与通信原理.pdf) 沿真实源码读采样、FIR、同步、FFT、均衡和音视频重采样。新增的 [M8 实验复现](#m8-实验复现) 结合实际接收时间轴与训练波形，解释相邻帧之间的 4.654 秒停顿。 [完整参考本与注释附录](docs/PSK_Lab_M0-M7_带注释源码与通信原理.pdf) · [代码导航](docs/M0-M7代码讲解.md) · [TeX 工程](docs/m0-m7-xelatex/README.md)
 

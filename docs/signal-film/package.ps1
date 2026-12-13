@@ -1,6 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([string]$WorkDir='.local/signal3d', [string]$Output='output/video/PSK_Lab_3199_3D.mp4')
+param([string]$WorkDir='.local/machine', [string]$Output='output/video/PSK_Lab_3199_Machine.mp4')
 $ErrorActionPreference = 'Stop'
 $work = [IO.Path]::GetFullPath($WorkDir)
 $movie = [IO.Path]::GetFullPath($Output)
@@ -18,14 +18,14 @@ try {
     # directly would introduce a small timestamp error at every splice.
     $common = @('-nostdin','-hide_banner','-loglevel','warning','-y','-f','concat','-safe','0','-i','list.txt')
     $codec = @('-map','0:v:0','-vf','setpts=N/(30*TB)','-r','30','-fps_mode','cfr',
-        '-c:v','libx264','-pix_fmt','yuv420p','-threads','10','-preset','fast','-tune','animation',
+        '-c:v','libx264','-pix_fmt','yuv420p','-threads','12','-preset','faster','-tune','animation',
         '-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709',
-        '-b:v','1420k','-g','120','-passlogfile','encode-pass')
+        '-b:v','652k','-g','180','-passlogfile','encode-pass')
     Write-Output 'Analyzing scene complexity'
     & ffmpeg @common @codec -pass 1 -an -progress pass1.log -f null NUL
     if ($LASTEXITCODE) { throw 'First pass failed.' }
     Write-Output 'Encoding H.264, AAC and chapters'
-    & ffmpeg @common -i voice.wav -f ffmetadata -i chapters.txt @codec -pass 2 -map 1:a:0 -map_metadata 2 -map_chapters 2 -metadata:s:a:0 language=zho -c:a aac -ar 48000 -b:a 96k -movflags +faststart -progress pass2.log $movie
+    & ffmpeg @common -i voice.wav -f ffmetadata -i chapters.txt @codec -pass 2 -map 1:a:0 -map_metadata 2 -map_chapters 2 -metadata:s:a:0 language=zho -c:a aac -ar 48000 -b:a 80k -movflags +faststart -progress pass2.log $movie
     if ($LASTEXITCODE) { throw 'Second pass failed.' }
     $meta = & ffprobe -v error -show_format -show_streams -show_chapters -of json $movie | ConvertFrom-Json
     $video = $meta.streams | Where-Object codec_type -eq 'video'

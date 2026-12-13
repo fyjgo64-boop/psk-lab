@@ -16,15 +16,19 @@ $chapters = Get-Content -Raw -Encoding utf8 -LiteralPath (Join-Path $PSScriptRoo
 foreach ($chapter in $chapters) {
     $index=0
     foreach ($step in $chapter.steps) {
-        $audio = New-Object -ComObject SAPI.SpFileStream
-        $audio.Format.Type = 22
-        $file = Join-Path $voiceDir "$($chapter.id)-$index.wav"
-        $audio.Open($file,3,$false)
-        try {
-            $speaker.AudioOutputStream = $audio
-            [void]$speaker.Speak($step.text)
-        } finally {
-            $audio.Close()
+        $phrase = 0
+        foreach ($sentence in $step.text) {
+            $audio = New-Object -ComObject SAPI.SpFileStream
+            $audio.Format.Type = 22
+            $file = Join-Path $voiceDir "$($chapter.id)-$index-$phrase.wav"
+            $audio.Open($file,3,$false)
+            try {
+                $speaker.AudioOutputStream = $audio
+                [void]$speaker.Speak($sentence)
+            } finally {
+                $audio.Close()
+            }
+            $phrase += 1
         }
         $index += 1
     }
