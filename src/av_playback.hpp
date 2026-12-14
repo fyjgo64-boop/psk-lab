@@ -30,10 +30,14 @@ public:
     ~AvPlayback();
 
     bool prepareOutput();
+    void selectOutput(const QString& name);
     QString error() const { return error_; }
     bool poll(PlaybackBuffer& buffer, StreamDisplay& display, bool endOfStream);
     bool failed() const { return !error_.isEmpty(); }
     void record(StreamAudioResult& result) const;
+    qint64 sinkFrames() const { return processedFrames(); }
+    qint64 audioFrames() const { return realFrames_; }
+    qint64 signalFrames() const { return signalFrames_; }
 
 private:
     bool start(qint64 originMs);
@@ -44,6 +48,15 @@ private:
     void fillAudio(PlaybackBuffer& buffer, qint64 lastVideoMs, bool endOfStream);
 
     const bool headless_;
+    const bool carrierTrial_;
+    QString requestedOutput_;
+    bool changeOutput_ = false;
+    QString currentOutput_;
+    bool testOutputRestart_;
+    int outputRestarts_ = 0;
+    qint64 resubmittedFrames_ = 0;
+    const std::shared_ptr<LiveStreamControls> controls_;
+    qint64 signalFrames_ = 0;
     const bool deviceClockCapture_;
     const bool filePlayback_;
     const int prefillMs_;
@@ -78,6 +91,12 @@ private:
     QFile timing_;
     QString error_;
 #ifdef PSKLAB_QT_MULTIMEDIA
+    bool serviceOutput();
+    qint64 retrySinceUs_ = -1, nextRetryUs_ = 0;
+    qint64 sinkOriginFrames_ = 0;
+    mutable qint64 processedHighWater_ = 0;
+    QByteArray pendingAudio_;
+    qsizetype resubmitBytes_ = 0;
     std::unique_ptr<QAudioSink> sink_;
     QIODevice* device_ = nullptr;
     bool sinkWasActive_ = false;

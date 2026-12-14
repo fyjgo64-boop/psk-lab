@@ -113,8 +113,10 @@ struct TimedCaptureFrame {
 class CaptureFrames {
 public:
     enum class DeviceState { running, readyToStop, warmupTimedOut, drainTimedOut };
-    // Leave headroom over the observed 1.094 s application scheduling interval.
-    static constexpr int audioBufferMs = 1500;
+    // Dual-camera runs observed 1.915 s between microphone reads. Reserve
+    // room for that burst without changing video memory or playback prefill.
+    static constexpr int audioBufferMs = 3000;
+    static constexpr int videoBufferMs = 1500;
 
     explicit CaptureFrames(int targetFps, bool synchronizeDevices = false, qint64 durationUs = 0);
     bool usesDeviceClock() const { return synchronizeDevices_; }
@@ -184,6 +186,8 @@ public:
     void setLink(const psk::LinkConfig& link);
     LinkRevision link() const;
     std::atomic<qint64> endUs{0};
+    // Per-segment video consumption on the audio playback clock.
+    std::atomic<qint64> consumedVideo{0};
 
 private:
     mutable std::mutex mutex_;
@@ -204,6 +208,9 @@ struct StreamRequest {
     bool headlessAudio = false;
     bool avTiming = false;
     bool metricsOnly = false;
+    bool carrierTrial = false;
+    bool testOutputRestart = false;
+    QString outputDeviceName;
     bool resourceTracking = false;
     bool previewMarkers = false;
     std::shared_ptr<NativePreview> nativePreview;
@@ -254,6 +261,9 @@ struct StreamAudioResult {
     QByteArray decodedSha256;
     QByteArray playedSha256;
     QString sink;
+    QString outputDevice;
+    int outputRestarts = 0;
+    qint64 resubmittedSamples = 0;
     QString error;
 };
 
@@ -269,6 +279,16 @@ struct StreamResult {
         QString reason;
     } bitrateChange;
     QJsonArray linkChanges;
+    QJsonArray carrierTrialSamples;
+    // A rejected RF attempt is never a delivered payload. Keep the two
+    // counts separate even if automatic retransmission repairs the stream.
+    std::uint64_t retryAttempts = 0;
+    std::uint64_t repairedPackets = 0;
+    std::uint64_t repairedRejections = 0;
+    double recoveryMaxMs = 0;
+    qsizetype recoveryQueuePeakBytes = 0;
+    QJsonArray recoveryEvents;
+    QJsonArray recoveryTransitions;
     double wallMs = 0;
     double firstFrameMs = 0;
     double lastFrameMs = 0;

@@ -277,6 +277,13 @@ void streamFinished(const StreamRequest& request, const StreamResult& result)
     const auto pictures = request.replay ? request.replay->capture(data, true) : QJsonArray{};
     data.insert("frames", static_cast<qint64>(media.frames));
     data.insert("rejected", static_cast<qint64>(media.dropped));
+    if (result.retryAttempts) {
+        data.insert("retry_attempts", static_cast<qint64>(result.retryAttempts));
+        data.insert("repaired_packets", static_cast<qint64>(result.repairedPackets));
+        data.insert("repaired_rejections", static_cast<qint64>(result.repairedRejections));
+        data.insert("max_recovery_ms", result.recoveryMaxMs);
+        data.insert("recovery_queue_peak_bytes", result.recoveryQueuePeakBytes);
+    }
     data.insert("encoded", media.encodedFrames);
     data.insert("decoded", media.decodedFrames);
     data.insert("presented", static_cast<qint64>(result.presentedFrames));

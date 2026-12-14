@@ -209,6 +209,21 @@ public:
         return process_.write(data, size) == size;
     }
 
+    // Mux directly into the pending pipe buffer. Building a separate block
+    // would copy another ~356 MiB/s at 1920x1080 NV12 and 120 fps.
+    qsizetype writeBlock(AvTrack track, qint64 ptsMs, QByteArrayView payload)
+    {
+#ifdef Q_OS_WIN
+        if (writer_ != INVALID_HANDLE_VALUE) {
+            const auto before = queued_.size();
+            appendRawAvBlock(queued_, track, ptsMs, payload);
+            return queued_.size() - before;
+        }
+#endif
+        const auto block = rawAvBlock(track, ptsMs, payload);
+        return write(block.constData(), block.size()) ? block.size() : -1;
+    }
+
     bool pump()
     {
 #ifdef Q_OS_WIN
@@ -401,7 +416,14 @@ struct ProcessLog {
 struct PacketResult {
     psk::Delivery frame;
     std::shared_ptr<psk::PacketIq> iq;
+    std::unique_ptr<psk::SignalMonitor::Capture> capture;
     QString error;
+};
+
+struct DeferredPayload {
+    QByteArray bytes;
+    bool last;
+    qint64 startedNs;
 };
 
 struct Pending {
@@ -413,6 +435,7 @@ struct Pending {
     quint32 sequence;
     QByteArray payload; // Shared with the worker. Keep until the original verdict, even across UI changes.
     qint64 sentUs = -1;
+    qint64 retryNs = 0;
 };
 
 struct VideoRateMeter {
@@ -766,7 +789,7 @@ CaptureFrames::CaptureFrames(int targetFps, bool synchronizeDevices, qint64 dura
     // A cold encoder can take longer than eight 30 fps frames to read its first input.
     // The raw input queue is also bounded by the pixel format's byte limit.
     constexpr int rawStartupMs = 500;
-    const int reserveMs = synchronizeDevices_ ? audioBufferMs : rawStartupMs;
+    const int reserveMs = synchronizeDevices_ ? (targetFps_ > 60 ? 2000 : videoBufferMs) : rawStartupMs;
     stats_.videoQueueLimit = std::max(8, targetFps_ * reserveMs / 1000 + 2);
     session_.start();
 }
@@ -930,10 +953,9 @@ void CaptureFrames::enqueueVideo(TimedCaptureFrame frame, QSize size, qint64 dev
         }
         lastSlot_ = slot;
     }
-    // 1080p120 NV12 is about 356 MiB/s. A 64-frame queue overran in the
-    // long USB run. Allow about a second at 60/120 fps, allocated
-    // on demand. Keep the normal BGRA queue and the time bound unchanged.
-    const int nv12MiB = targetFps_ > 60 ? 384 : 192;
+    // 384 MiB held only 129 full 1080p frames. At high frame rates allow
+    // a two-second burst on demand, still bounded in both bytes and time.
+    const int nv12MiB = targetFps_ > 60 ? 768 : 192;
     const qsizetype byteBudget = (synchronizeDevices_ && !frame.nv12.isEmpty() ? nv12MiB : 64) * 1024 * 1024;
     const auto bytes = frame.captureBytes();
     if (bytes > byteBudget) {
@@ -1344,6 +1366,14 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     QThreadPool pool;
     pool.setMaxThreadCount(result.workers);
     std::deque<Pending> pending;
+    std::deque<DeferredPayload> deferred;
+    qint64 retryFromNs=0, retryAfterNs=0;
+    quint64 firstRejected=0, rejectedRevision=0;
+    bool drainingRepair=false;
+    constexpr qint64 maxRepairNs=3000000000LL;
+    constexpr qsizetype repairLimit=8*1024*1024;
+    std::deque<QByteArray> recoveryData;
+    qsizetype recoveryBytes = 0;
     std::optional<PacketResult> delivered;
     QByteArray compressed;
     std::deque<BufferedRead> compressedReads;
@@ -1358,6 +1388,25 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     };
     const RawAvReader::VideoConfiguration nativeConfiguration = [&](QByteArrayView codec, QByteArrayView extra) {
         return native->configuration(codec, extra);
+    };
+    const auto decodeBytes = [&](const char* bytes, qsizetype length) {
+        if (pipeDecoder && !decoderInput.write(bytes, length)) {
+            report.message = QStringLiteral("向音视频解码器送入数据失败。");
+            return false;
+        }
+        if (native && !nativeReader.read(QByteArray(bytes, length), nativeBlock, nativeConfiguration)) {
+            report.message = QStringLiteral("读取全分辨率恢复视频失败。%1").arg(native->error());
+            return false;
+        }
+        return true;
+    };
+    // The sink can pause during startup or a fade. Keep bursts compressed
+    // until both decoders can advance together without evicting the next
+    // frame from the 120-surface preview queue. Do not slow the radio clock.
+    const auto previewFull = [&] {
+        if (!native || !deviceClockCapture || !request.controls) return false;
+        const auto consumed = request.controls->consumedVideo.load(std::memory_order_relaxed);
+        return report.decodedFrames - consumed >= std::clamp(media.videoFps, 24, 100);
     };
     QCryptographicHash sendHash(QCryptographicHash::Sha256);
     QCryptographicHash recvHash(QCryptographicHash::Sha256);
@@ -1394,7 +1443,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         else if (!request.capture) encoder.write("q\n", 2);
     };
 
-    const auto addPacket = [&](const QByteArray& bytes, bool end, qint64 started) {
+    const auto addPacket = [&](const QByteArray& bytes, bool end, qint64 started, bool held=false, qint64 retryNs=0) {
         auto selected = request.controls ? request.controls->link() : LiveStreamControls::LinkRevision{media.link, 0};
         // Time-varying fading and frequency drift need the exact preceding
         // airtime. With constant CFO each burst acquires independently.
@@ -1404,22 +1453,24 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             selected.config.radio.startSeconds += result.airtimeSeconds;
         }
         const auto index = static_cast<std::uint32_t>(result.submittedPackets++);
-        if (request.controls && selected.revision != activeRevision) {
-            activeRevision = selected.revision;
-            const auto& link = selected.config;
-            result.linkChanges.append(QJsonObject{{"first_packet", static_cast<qint64>(index)},
-                {"link", static_cast<int>(link.mode)}, {"sample_rate_hz", link.sampleRate}, {"snr_db", link.sampleSnrDb},
-                {"echo_gain", link.echoGain}, {"fec", link.fec}, {"radio",m8::radioJson(link.radio)},
-                {"carrier",carrierJson(link.carrier)}});
+        if (!held) {
+            sendHash.addData(bytes);
+            report.sourceBytes += bytes.size();
         }
-        sendHash.addData(bytes);
-        report.sourceBytes += bytes.size();
+        if (retryNs) ++result.retryAttempts;
         const auto sentUs = media.experiment ? media.experiment->elapsedUs() : -1;
         pending.push_back({QtConcurrent::run(&pool, [link = selected.config, bytes, index, end, observation, record = media.experiment] {
             PacketResult packet;
             try {
                 const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.constData());
                 auto taps = observation;
+                // A worker can finish before the previous RF attempt is
+                // accepted. Only publish measurements in actual air order.
+                if (taps.monitor) {
+                    packet.capture=taps.monitor->begin(taps.source);
+                    if (packet.capture) taps.replay=&packet.capture->snapshot;
+                    taps.monitor=nullptr;
+                }
                 if (record) packet.iq = record->taps();
                 taps.iq = packet.iq.get();
                 packet.frame = psk::transmit(link, {data, data + bytes.size()}, index, end, taps);
@@ -1427,7 +1478,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 packet.error = QString::fromUtf8(error.what());
             }
             return packet;
-        }), started, end, selected.config, selected.revision, index, bytes, sentUs});
+        }), started, end, selected.config, selected.revision, index, bytes, sentUs,retryNs});
         return true;
     };
 
@@ -1507,12 +1558,12 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 if (!sample.pcm.isEmpty()) {
                     const auto pts = std::max<qint64>(0, sample.ptsMs - captureBaseMs);
                     if (media.experiment) media.experiment->pcm(pts, sample.pcm, true);
-                    const auto block = rawAvBlock(AvTrack::audio, pts, sample.pcm);
-                    if (!encoderInput.write(block.constData(), block.size())) {
+                    const auto bytes = encoderInput.writeBlock(AvTrack::audio, pts, sample.pcm);
+                    if (bytes < 0) {
                         report.message = QStringLiteral("向编码器写入麦克风音频失败。");
                         break;
                     }
-                    encoderInputBytes += block.size();
+                    encoderInputBytes += bytes;
                     result.audio.captureEncoderSamples += sample.audioFrames;
                     advanced = true;
                 }
@@ -1540,14 +1591,14 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                             : mediaTime(static_cast<qint64>(result.capturedFrames))/1000;
                         media.experiment->camera(pts,pixels,QSize(width,media.videoHeight),request.cameraNv12);
                     }
-                    const auto block = request.audio
-                        ? rawAvBlock(AvTrack::video, std::max<qint64>(0, sample.ptsMs - captureBaseMs), pixels)
-                        : QByteArray::fromRawData(pixels.data(), pixels.size());
-                    if (!encoderInput.write(block.constData(), block.size())) {
+                    const auto bytes = request.audio
+                        ? encoderInput.writeBlock(AvTrack::video, std::max<qint64>(0, sample.ptsMs - captureBaseMs), pixels)
+                        : (encoderInput.write(pixels.data(), pixels.size()) ? pixels.size() : -1);
+                    if (bytes < 0) {
                         report.message = QStringLiteral("向编码器写入摄像头帧失败。");
                         break;
                     }
-                    encoderInputBytes += block.size();
+                    encoderInputBytes += bytes;
                     if (firstCaptureNs == 0) firstCaptureNs = now;
                     ++result.capturedFrames;
                     advanced = true;
@@ -1575,7 +1626,16 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         }
         const auto queuedCompressedBytes = available + compressed.size();
         result.compressedQueueBytes = queuedCompressedBytes;
-        if (autoBitrate && stopNs == 0 && encoder.state() != QProcess::NotRunning && !captureClosed) {
+        if (drainingRepair && !retryFromNs && deferred.empty() && queuedCompressedBytes<fileReadLimit) {
+            drainingRepair=false;
+            pressureSince=quietSince=0;
+            rateMeter={};
+        }
+        if (drainingRepair && (queuedCompressedBytes>repairLimit || (retryFromNs && now-retryFromNs>maxRepairNs))) {
+            report.message = QStringLiteral("摄像头链路未能在 3 秒或 8 MiB 的重传窗口内恢复，已停止写入不完整的音视频。");
+            break;
+        }
+        if (autoBitrate && !drainingRepair && stopNs == 0 && encoder.state() != QProcess::NotRunning && !captureClosed) {
             const auto buffered = queuedCompressedBytes + static_cast<qint64>(pending.size()) * packetSize;
             if (buffered >= fileReadLimit) {
                 if (!pressureSince) pressureSince = now;
@@ -1626,7 +1686,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             };
             nextSenderSampleNs = now + 100000000;
         }
-        if (queuedCompressedBytes > compressedLimit && !autoBitrate) {
+        if (queuedCompressedBytes > compressedLimit && !autoBitrate && !drainingRepair) {
             for (auto i = senderSamples - std::min(senderSamples, senderHistory.size()); i < senderSamples; ++i) {
                 const auto& sample = senderHistory[i % senderHistory.size()];
                 result.compressedQueueOverflowHistory.append(QJsonObject{
@@ -1706,33 +1766,50 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 report.message = QStringLiteral("NVENC 编码失败\n%1").arg(diagnostic);
             break;
         }
-        while (static_cast<qsizetype>(pending.size()) < packetSlots && compressed.size() >= packetSize) {
+        // Preserve the precise failed payload and all later, speculative
+        // bytes. A fresh on-air sequence gives each attempt its own noise.
+        // After a NACK, only the missing payload may be sent until verified.
+        while (!deferred.empty() && static_cast<qsizetype>(pending.size()) < packetSlots) {
+            if (retryFromNs && (!pending.empty() || now<retryAfterNs)) break;
+            const auto& item=deferred.front();
+            if (!addPacket(item.bytes,item.last,item.startedNs,true,retryFromNs?now:0)) break;
+            deferred.pop_front();
+        }
+        while (!retryFromNs && deferred.empty() && static_cast<qsizetype>(pending.size()) < packetSlots && compressed.size() >= packetSize) {
             if (!submitBytes(packetSize, false, now)) break;
         }
         const bool inputDrained = encoderFinished && available == 0;
-        if (compressed.size() < packetSize && static_cast<qsizetype>(pending.size()) < packetSlots && !eofQueued
+        if (!retryFromNs && deferred.empty() && compressed.size() < packetSize && static_cast<qsizetype>(pending.size()) < packetSlots && !eofQueued
             && (inputDrained || (!compressedReads.empty()
                 && now - compressedReads.front().enteredNs > (request.audio ? 5000000 : 15000000)))) {
             if (submitBytes(compressed.size(), inputDrained, now)) eofQueued = inputDrained;
         }
         result.inFlightBytesPeak = std::max(result.inFlightBytesPeak,
-            static_cast<std::uint64_t>(available + compressed.size() + pending.size() * packetSize));
+            static_cast<std::uint64_t>(available + compressed.size() + (pending.size()+deferred.size()) * packetSize));
 
         while (!pending.empty()) {
             auto& waiting = pending.front();
             if (!delivered) {
                 if (!waiting.future.isFinished()) break;
-                delivered = waiting.future.result();
+                delivered = waiting.future.takeResult();
                 if (!delivered->error.isEmpty()) {
                     report.message = delivered->error;
                     break;
                 }
                 const auto onAir = static_cast<qint64>(delivered->frame.samples * 1e9 / waiting.link.sampleRate);
-                readyNs = std::max(nextAirNs, waiting.startedNs) + onAir;
+                readyNs = std::max(nextAirNs, std::max(waiting.retryNs,waiting.startedNs)) + onAir;
                 nextAirNs = readyNs;
             }
             if (now < readyNs || decoderInput.bytesToWrite() >= decoderLimit) break;
             const auto& frame = delivered->frame;
+            if (request.controls && waiting.linkRevision != activeRevision) {
+                activeRevision = waiting.linkRevision;
+                const auto& link = waiting.link;
+                result.linkChanges.append(QJsonObject{{"first_packet",qint64(waiting.sequence)},
+                    {"wall_ms",ms(now)},{"link",int(link.mode)},{"sample_rate_hz",link.sampleRate},
+                    {"snr_db",link.sampleSnrDb},{"echo_gain",link.echoGain},{"fec",link.fec},
+                    {"radio",m8::radioJson(link.radio)},{"carrier",carrierJson(link.carrier)}});
+            }
             report.frames++;
             report.bits += frame.wireBits;
             report.errors += frame.bitErrors;
@@ -1751,23 +1828,48 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             const bool valid = frame.valid && frame.finalFrame == waiting.last;
             report.carrierHistory.append(waiting.sequence,frame.carrier,valid);
             if(media.instrument) media.instrument->recordCarrier(observation.source,waiting.sequence,frame.carrier,valid);
+            if(delivered->capture) observation.monitor->publish(std::move(delivered->capture));
             if (media.experiment) media.experiment->packet(waiting.link,waiting.linkRevision,waiting.sequence,
                 waiting.last,waiting.payload,frame,delivered->iq,latency,queuedCompressedBytes,waiting.sentUs);
             if (autoBitrate) rateMeter.observe(waiting.linkRevision, now, valid ? frame.payload.size() : 0,
                 airtime, waiting.payload.size() == packetSize);
             if (valid) {
+                if (waiting.retryNs) {
+                    const auto elapsed=ms(now-retryFromNs);
+                    ++result.repairedPackets;
+                    result.repairedRejections+=waiting.sequence-firstRejected;
+                    result.recoveryMaxMs=std::max(result.recoveryMaxMs,elapsed);
+                    const QJsonObject event{{"first_rejected",qint64(firstRejected)},
+                        {"accepted",qint64(waiting.sequence)},{"start_ms",ms(retryFromNs)},{"end_ms",ms(now)},
+                        {"bytes",waiting.payload.size()},{"decoded_frames",report.decodedFrames},
+                        {"decoded_pcm",result.audio.decodedSamples},{"rejected_revision",qint64(rejectedRevision)},
+                        {"accepted_revision",qint64(waiting.linkRevision)}};
+                    if (result.recoveryEvents.size()>=96) result.recoveryEvents.removeFirst();
+                    result.recoveryEvents.append(event);
+                    // Preserve the actual ACK across a live radio change even
+                    // when many unrelated retries later rotate out the tail.
+                    if (rejectedRevision != waiting.linkRevision) {
+                        if (result.recoveryTransitions.size() >= 32) result.recoveryTransitions.removeFirst();
+                        result.recoveryTransitions.append(event);
+                    }
+                    retryFromNs=retryAfterNs=0;
+                }
                 const auto length = static_cast<qsizetype>(frame.payload.size());
                 if (length) {
                     const auto* bytes = reinterpret_cast<const char*>(frame.payload.data());
-                    if ((!request.metricsOnly && output.write(bytes, length) != length)
-                        || (pipeDecoder && !decoderInput.write(bytes, length))) {
-                        report.message = QStringLiteral("写入恢复视频或向 NVDEC 送入数据失败。");
+                    if (!request.metricsOnly && output.write(bytes, length) != length) {
+                        report.message = QStringLiteral("写入恢复视频失败。");
                         break;
                     }
-                    if (native && !nativeReader.read(QByteArray(bytes, length), nativeBlock, nativeConfiguration)) {
-                        report.message = QStringLiteral("读取全分辨率恢复视频失败。%1").arg(native->error());
-                        break;
-                    }
+                    if (!recoveryData.empty() || previewFull()) {
+                        if (recoveryBytes + length > repairLimit) {
+                            report.message = QStringLiteral("接收端恢复队列超过 8 MiB，播放速度持续低于输入速度。");
+                            break;
+                        }
+                        recoveryData.emplace_back(bytes, length);
+                        recoveryBytes += length;
+                        result.recoveryQueuePeakBytes = std::max(result.recoveryQueuePeakBytes, recoveryBytes);
+                    } else if (!decodeBytes(bytes, length)) break;
                     recvHash.addData(QByteArrayView(bytes, length));
                     report.recoveredBytes += length;
                 }
@@ -1776,12 +1878,38 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 if (request.replay) request.replay->observe(result);
                 diagnostics::packetRejected(media, &request, waiting.link, waiting.linkRevision, waiting.sequence,
                                             waiting.last, waiting.payload, frame, report.dropped);
+                if (request.capture && (retryFromNs || waiting.link.carrier.mode!=psk::SyncMode::ideal)) {
+                    if (!retryFromNs) {
+                        firstRejected=waiting.sequence;
+                        rejectedRevision=waiting.linkRevision;
+                        retryFromNs=now;
+                    }
+                    retryAfterNs=now+10000000LL;
+                    drainingRepair=true;
+                    // The front attempt used airtime. Later worker results
+                    // have not been transmitted and must use the new revision.
+                    for (auto it=pending.rbegin();it!=pending.rend();++it)
+                        deferred.push_front({it->payload,it->last,it->startedNs});
+                    pending.clear();
+                    result.submittedPackets=report.frames;
+                    delivered.reset();
+                    advanced=true;
+                    break;
+                }
             }
             delivered.reset();
             pending.pop_front();
             advanced = true;
         }
 
+        while (!recoveryData.empty() && !previewFull() && decoderInput.bytesToWrite() < decoderLimit) {
+            const auto& data = recoveryData.front();
+            if (!decodeBytes(data.constData(), data.size())) break;
+            recoveryBytes -= data.size();
+            recoveryData.pop_front();
+            advanced = true;
+        }
+        if (!report.message.isEmpty()) break;
         result.decoderBytesPeak = std::max(result.decoderBytesPeak, static_cast<std::uint64_t>(decoderInput.bytesToWrite()));
         const auto writtenBefore = decoderInput.writtenBytes();
         if (!decoderInput.pump()) {
@@ -1790,7 +1918,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             break;
         }
         if (decoderInput.writtenBytes() > writtenBefore) advanced = true;
-        if (eofQueued && pending.empty() && !decoderClosed && decoderInput.bytesToWrite() == 0) {
+        if (eofQueued && pending.empty() && deferred.empty() && recoveryData.empty() && !decoderClosed && decoderInput.bytesToWrite() == 0) {
             decoderClosed = true;
             if (pipeDecoder) decoderInput.close();
             if (native && (!nativeReader.complete() || !native->finish())) {
@@ -2035,10 +2163,10 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
 
     if (report.sourceBytes > 0) result.txSha256 = sendHash.result().toHex();
     if (report.recoveredBytes > 0) result.rxSha256 = recvHash.result().toHex();
-    if (!result.encoderOk || !result.decoderOk || report.dropped || report.frames != result.submittedPackets
+    if (!result.encoderOk || !result.decoderOk || report.dropped!=result.repairedRejections || report.frames != result.submittedPackets
         || report.recoveredBytes != report.sourceBytes || result.txSha256 != result.rxSha256 || !report.message.isEmpty()) {
         if (!request.metricsOnly) output.cancelWriting();
-        if (report.frames && report.dropped == report.frames && !report.recoveredBytes && result.encoderOk) {
+        if (report.frames && report.dropped == report.frames && !report.recoveredBytes && result.encoderOk && !retryFromNs) {
             // An empty decoder pipe produces a misleading container error.
             // Keep it for diagnosis and lead with the actual link outcome.
             auto cause = QStringLiteral("全部 %1 个通信帧均被拒收，解码器未收到有效数据。").arg(report.dropped);
@@ -2064,6 +2192,9 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             .arg(report.decodedFrames).arg(result.audio.decodedSamples)
         : QStringLiteral("连续流已从解调数据恢复，NVDEC 解码 %1 帧，CRC32 与 SHA-256 校验通过。")
             .arg(report.decodedFrames);
+    if (result.repairedPackets)
+        report.message += QStringLiteral(" 空口拒收 %1 次，重传 %2 次，已补回 %3 个分组，最长等待 %4 ms。")
+            .arg(report.dropped).arg(result.retryAttempts).arg(result.repairedPackets).arg(result.recoveryMaxMs,0,'f',1);
     if (liveShort)
         report.message += QStringLiteral(" 直播提前结束，恢复视频约 %1 秒，目标 %2 秒。")
             .arg(videoSeconds,0,'f',2).arg(wantedSeconds,0,'f',2);
@@ -2167,6 +2298,17 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
             {"drain_kbps", change.drainKbps}, {"buffered_bytes", change.bufferedBytes}
         });
     }
+    if (request.capture) {
+        json.insert("carrier_recovery",QJsonObject{{"retries",frameCount(result.retryAttempts)},
+            {"repaired_packets",frameCount(result.repairedPackets)},{"repaired_rejections",frameCount(result.repairedRejections)},
+            {"unrepaired_rejections",frameCount(stats.dropped-result.repairedRejections)},
+            {"max_ms",result.recoveryMaxMs},{"receiver_queue_peak_bytes",result.recoveryQueuePeakBytes},
+            {"events",result.recoveryEvents},{"cross_revision_events",result.recoveryTransitions}});
+    }
+    if (request.carrierTrial) {
+        json.insert("carrier_trial",result.carrierTrialSamples);
+        json.insert("sink_muted",!request.headlessAudio);
+    }
     if (request.controls) {
         json.insert(QStringLiteral("session_start_us"), request.mediaStartUs);
         json.insert(QStringLiteral("media_duration_us"), result.mediaDurationUs);
@@ -2244,6 +2386,8 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
             {"played_sample_frames", audio.playedSamples}, {"silence_sample_frames", audio.silenceSamples},
             {"dropped_sample_frames", audio.droppedSamples}, {"underruns", audio.underruns},
             {"sink_processed_sample_frames", audio.processedSamples}, {"sink_buffer_frames", audio.sinkBufferFrames},
+            {"output_device", audio.outputDevice}, {"output_restarts", audio.outputRestarts},
+            {"resubmitted_sample_frames", audio.resubmittedSamples},
             {"startup_pcm_reserve_frames", audio.startupReserveSamples}, {"startup_video_ms",audio.startupVideoMs},
             {"minimum_refill_reserve_frames", audio.minimumRefillReserveSamples},
             {"pcm_queue_peak_frames", audio.queuePeakSamples}, {"first_pcm_queue_overflow_pts_ms", audio.firstQueueOverflowPtsMs},

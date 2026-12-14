@@ -12,7 +12,7 @@ struct CaptureRun {
     QByteArray pcm;
 };
 
-CaptureRun replayAudio(const QAudioFormat& format, qint64 gapUs, bool legacy = false)
+CaptureRun replayAudio(const QAudioFormat& format, qint64 gapUs, int bufferMs = CaptureFrames::audioBufferMs)
 {
     constexpr qint64 windowStartUs = 160000;
     constexpr qint64 windowUs = 2000000;
@@ -20,7 +20,7 @@ CaptureRun replayAudio(const QAudioFormat& format, qint64 gapUs, bool legacy = f
     constexpr qint64 endUs = windowStartUs + windowUs + 60000;
     auto capture = std::make_shared<CaptureFrames>(30, true, windowUs);
     capture->startDevices();
-    const auto capacity = format.sampleRate() * (legacy ? 250 : CaptureFrames::audioBufferMs) / 1000;
+    const auto capacity = format.sampleRate() * bufferMs / 1000;
     MicrophoneDeviceModel device(format, capacity);
     AudioCaptureInput input(capture, format, QStringLiteral("synthetic-microphone-device"));
     input.setBuffer(capacity, 0);
@@ -121,7 +121,7 @@ int checkMicrophoneCapture()
 {
     for (const auto gapUs : {605411LL, 1093938LL}) {
         const auto format = microphoneFixtureFormat(gapUs < 1000000 ? 605 : 1094);
-        const auto legacy = replayAudio(format, gapUs, true).stats;
+        const auto legacy = replayAudio(format, gapUs, 250).stats;
         if (legacy.audioFailure != QStringLiteral("source_ring_overrun") || !legacy.audioInput.overrunEvents
             || legacy.audioInput.knownLostFrames < (gapUs - 300000) * format.sampleRate() / 1000000
             || !checkLateCamera(gapUs)) {
@@ -130,12 +130,31 @@ int checkMicrophoneCapture()
         }
         qInfo() << "250 ms input ring, service gap" << gapUs << "us, rejected source frames" << legacy.audioInput.knownLostFrames;
     }
+    // The same Windows service pause filled both physical Realtek rings.
+    // Reproduce both observed gaps and check the exact stereo PCM bytes.
+    auto stereo = microphoneFixtureFormat(1094);
+    stereo.setSampleFormat(QAudioFormat::Int16);
+    const auto reference = replayAudio(stereo, 0);
+    for (const auto us : {1914014LL, 1915289LL}) {
+        const auto old = replayAudio(stereo, us, 1500);
+        const auto current = replayAudio(stereo, us);
+        if (old.stats.audioFailure != QStringLiteral("source_ring_overrun")
+            || old.stats.audioInput.knownLostFrames <= 0 || !current.stats.error.isEmpty()
+            || current.stats.audioQueueRejectedSamples || current.stats.audioInput.overrunEvents
+            || current.stats.audioInput.reads.maxStepUs < us || current.stats.audioSamples != 96000
+            || current.pcm != reference.pcm || current.pcm.size() != 96000 * 4) {
+            qCritical() << "Dual-camera microphone discontinuity" << us << current.stats.error;
+            return 1;
+        }
+        qInfo() << "Dual-camera service gap us" << us << "legacy lost frames"
+                << old.stats.audioInput.knownLostFrames << "recovered stereo frames" << current.stats.audioSamples;
+    }
     for (const auto sampleFormat : {QAudioFormat::Int16, QAudioFormat::Float, QAudioFormat::UInt8, QAudioFormat::Int32}) {
         auto format = microphoneFixtureFormat(sampleFormat == QAudioFormat::Int16 ? 605 : 1094);
         format.setSampleFormat(sampleFormat);
         if (sampleFormat == QAudioFormat::UInt8 || sampleFormat == QAudioFormat::Int32) format.setSampleRate(44100);
         const auto baseline = replayAudio(format, 0);
-        for (const auto gapUs : {605411LL, 1093938LL}) {
+        for (const auto gapUs : {605411LL, 1093938LL, 1914014LL, 1915289LL}) {
             const auto stressed = replayAudio(format, gapUs);
             const auto expected = 2 * format.sampleRate();
             const auto& stats = stressed.stats;

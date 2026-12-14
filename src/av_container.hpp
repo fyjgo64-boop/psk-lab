@@ -14,6 +14,7 @@ enum class AvTrack { video = 1, audio = 2 };
 // Stream the two raw capture tracks to FFmpeg over its one stdin pipe.
 QByteArray rawAvHeader(QSize size, int fps, int sampleRate, int channels, bool nv12 = false);
 QByteArray rawAvBlock(AvTrack track, qint64 ptsMs, QByteArrayView payload);
+void appendRawAvBlock(QByteArray& bytes, AvTrack track, qint64 ptsMs, QByteArrayView payload);
 
 // Reads the app's streamed Matroska blocks, including codec metadata when needed
 // by the native video decoder. The public input file or URL is opened by FFmpeg.

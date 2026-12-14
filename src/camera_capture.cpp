@@ -225,8 +225,10 @@ CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request
         request.cameraFormatMaxFps = negotiated.maxFrameRate();
         request.cameraPixelFormat = QVideoFrameFormat::pixelFormatToString(negotiated.pixelFormat());
         limitCameraEncoding(request.media, request.cameraFormatSize, request.cameraFormatMaxFps);
-        request.cameraNv12 = request.media.videoFps >= 60
-            && negotiated.pixelFormat() == QVideoFrameFormat::Format_NV12
+        // Even a 30 fps 720p camera can exhaust the BGRA byte budget in
+        // less than the device clock reserve. Keep the negotiated planes
+        // when no resampling or letterboxing is needed.
+        request.cameraNv12 = negotiated.pixelFormat() == QVideoFrameFormat::Format_NV12
             && request.cameraFormatSize == streamCanvasSize(request.media.videoHeight);
     }
     capture_ = std::make_shared<CaptureFrames>(request.media.videoFps, request.audio,
@@ -298,7 +300,10 @@ CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request
         // so let the player present its buffered tail first. Bound the grace
         // period even when the decoder or the output device has stalled.
         devicePump_.stop();
-        QTimer::singleShot(900,&camera_,[this]{ stop(); });
+        // A recovered stream may have more than the initial 650 ms queued.
+        // The normal completion path stops the device immediately after
+        // drain. This timer is only a guard for a stalled playback endpoint.
+        QTimer::singleShot(3000,&camera_,[this]{ stop(); });
     });
 }
 

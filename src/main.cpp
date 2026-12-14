@@ -167,7 +167,19 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     request.audio = flag("audio");
     request.headlessAudio = flag("headless-audio");
     request.avTiming = flag("av-timing");
-    request.metricsOnly = flag("metrics-only");
+    request.carrierTrial = flag("carrier-trial");
+    request.outputDeviceName = optionValue(options,"speaker");
+    request.testOutputRestart = flag("test-reopen");
+    if ((!request.outputDeviceName.isEmpty() && (!request.audio || request.headlessAudio))
+        || (request.testOutputRestart && (!syntheticInput || !request.carrierTrial || request.headlessAudio))) return 2;
+    const auto outageOption = optionValue(options,"outage-ms");
+    const int outageMs = outageOption.isEmpty() ? 180 : outageOption.toInt();
+    if (request.carrierTrial && ((!cameraInput && !syntheticInput) || !request.audio
+        || !flag("preview") || !flag("av-timing") || flag("metrics-only")
+        || (cameraInput && (request.media.input=="default" || optionValue(options,"mic").isEmpty()))
+        || !(request.media.videoSeconds>=15 && request.media.videoSeconds<=600)
+        || outageMs<100 || outageMs>2000)) return 2;
+    request.metricsOnly = flag("metrics-only") || request.carrierTrial;
     const bool experimentRequested = flag("experiment") || flag("experiment-full") || flag("experiment-sync");
     if (!flag("preview") && (flag("resources") || flag("probe-gateway"))) return 2;
     request.resourceTracking = flag("preview") && (flag("resources") || flag("probe-gateway") || experimentRequested);
@@ -204,14 +216,14 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
             || request.media.videoSeconds != captureCadenceFixture::seconds))
         || (!instrumentFile.isEmpty() && !flag("preview"))
         || (!paintTrace.isEmpty() && (!flag("preview") || request.audio || request.liveInput || cameraInput || syntheticInput))
-        || (forceNative && (economy || request.metricsOnly))
+        || (forceNative && (economy || (request.metricsOnly && !request.carrierTrial)))
         || ((forceNative || economy || fullscreen || request.previewMarkers || !captureOption.isEmpty() || !viewSizeOption.isEmpty()) && !flag("preview"))
         || (fullscreen && (!windows || !viewSizeOption.isEmpty()))
         || (!captureOption.isEmpty() && (!captureIndexOk || captureIndex < 0 || cameraInput || request.metricsOnly))
         || (request.previewMarkers && !forceNative)
         || ((request.headlessAudio || request.avTiming) && (!request.audio || !flag("preview")))
         || (request.metricsOnly && ((!cameraInput && !syntheticInput) || !request.audio || !instrumentFile.isEmpty()
-            || !(request.media.videoSeconds > 0 && request.media.videoSeconds <= 10)))) return 2;
+            || (!request.carrierTrial && !(request.media.videoSeconds > 0 && request.media.videoSeconds <= 10))))) return 2;
 #ifndef PSKLAB_QT_MULTIMEDIA
     if (microphoneGapMs) return 2;
 #endif
@@ -311,9 +323,13 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     };
     if (!flag("preview")) { recordExperiment(); return save(streamVideo(request)); }
 
+    // The capture source owns its exact device-time boundary. Install the
+    // same parameter mailbox as the interactive page after device selection.
+    if (request.carrierTrial) request.controls=std::make_shared<LiveStreamControls>(request.media.link);
     StreamDisplay display;
     display.resize(viewSize);
-    display.setWindowTitle(QStringLiteral("PSK Lab · 连续接收端"));
+    display.setWindowTitle(request.carrierTrial ? QStringLiteral("PSK Lab · 同步实测 · %1 · %2")
+        .arg(request.cameraName,carrierModeLabel(request.media.link.carrier.mode)) : QStringLiteral("PSK Lab · 连续接收端"));
     const bool pacedPreview = !request.audio && !request.capture && !request.liveInput
         && (!paintTrace.isEmpty() || windows);
     display.reset(pacedPreview ? request.media.videoFps : 0, !paintTrace.isEmpty(), captureIndex);
@@ -350,6 +366,14 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     display.attachHistory(request, flag("replay-frames"));
     std::unique_ptr<AvPlayback> av;
     if (request.audio) av = std::make_unique<AvPlayback>(request);
+    // Open the endpoint before starting either sensor, as in LivePage.
+    if (request.carrierTrial && !av->prepareOutput()) {
+        StreamResult failure;
+        failure.audioEnabled = true;
+        av->record(failure.audio);
+        failure.media.message = av->error();
+        return save(failure);
+    }
     QFutureWatcher<StreamResult> watcher;
     std::atomic_bool stop{false};
     app.setQuitOnLastWindowClosed(false);
@@ -440,11 +464,53 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         }
     }
     timer.setTimerType(Qt::PreciseTimer);
+    QElapsedTimer trialClock;
+    QJsonArray observations;
+    int stage=0;
+    qint64 nextSample=0;
+    const auto observeTrial=[&](bool finished) {
+        if (!request.carrierTrial || !display.presentedFrames()) return;
+        if (!trialClock.isValid()) trialClock.start();
+        const auto wire=request.controls->link();
+        const auto t=trialClock.elapsed();
+        const auto span=qRound64((request.media.videoSeconds-3)*1000);
+        const auto start=span*3/5;
+        // A wall clock is essential. Waiting for a decoded frame to end an
+        // outage would strand the receiver precisely when all packets fail.
+        const qint64 times[]{span/10,span*3/10,span*9/20,start,start+outageMs,span*17/20};
+        const bool change=stage<6 && t>=times[stage] && !finished;
+        if (!change && !finished && t<nextSample) return;
+        if (change) {
+            auto link=wire.config;
+            auto& c=link.carrier;
+            const bool open=c.mode==psk::SyncMode::open;
+            switch (++stage) {
+            case 1: c.hz=open?1:12000; c.phaseDeg=open?0:35; break;
+            case 2: c.jumpDeg=open?.2:65; break;
+            case 3: c.hz=open?-1:-6500; c.jumpDeg=open?-.2:-65; break;
+            case 4: c.hz=.75*link.sampleRate/80; c.jumpDeg=65; break;
+            case 5: c.hz=open?0:12000; c.jumpDeg=0; break;
+            case 6: c.hz=c.phaseDeg=c.jumpDeg=0; break;
+            }
+            request.controls->setLink(link);
+        }
+        const auto stats=playback->stats();
+        const auto& h=stats.media.carrierHistory;
+        observations.append(QJsonObject{{"ms",t},{"stage",stage},{"video",qint64(display.presentedFrames())},
+            {"pcm",av->audioFrames()},{"processed",av->sinkFrames()},{"nonzero",av->signalFrames()},
+            {"decoded",stats.media.decodedFrames},{"packets",qint64(h.packets)},{"lost",qint64(h.losses)},
+            {"relocked",qint64(h.relocks)},{"rejected",qint64(h.rejected)}});
+        nextSample=t+((t>=start-1000 && t<=start+outageMs+2500)?40:500);
+    };
     bool nativeClock = false;
     const auto pollPlayback = [&] {
         const bool finished = watcher.isFinished();
 #ifdef PSKLAB_QT_MULTIMEDIA
-        if (request.metricsOnly && camera && (finished || request.capture->sealed())) camera->stop();
+        // Desktop trials have a real, prefilled playback tail. Closing the
+        // camera here can block this GUI thread for hundreds of milliseconds.
+        // Sealed inputs already reject new frames. Close after drain below.
+        if (request.metricsOnly && !request.carrierTrial && camera
+            && (finished || request.capture->sealed())) camera->stop();
 #endif
         bool drained = false;
         if (av) {
@@ -455,6 +521,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
             drained = playback->empty() && display.traceTailReady();
         }
         if (!display.previewError().isEmpty()) stop = true;
+        observeTrial(finished && drained);
         if (trace && !(finished && drained)) trace->poll(request,*playback,display,av.get(),probeGateway);
         if (finished && drained) {
             timer.stop();
@@ -465,6 +532,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
             stopFixtureDevices();
 #endif
             auto result = watcher.result();
+            result.carrierTrialSamples=std::move(observations);
 #ifdef PSKLAB_QT_MULTIMEDIA
             if (camera || fixtureMicrophone) result.capture = request.capture->stats();
 #endif

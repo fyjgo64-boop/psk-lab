@@ -95,8 +95,8 @@ int checkAvTiming()
     QByteArray mux = rawAvHeader(frame.size(), 30, playbackSampleRate, 1);
     for (;;) {
         const auto sample = capture.take(true);
-        if (!sample.pcm.isEmpty()) mux += rawAvBlock(AvTrack::audio, sample.ptsMs, sample.pcm);
-        else if (!sample.image.isNull()) mux += rawAvBlock(AvTrack::video, sample.ptsMs, QByteArray(16, 'v'));
+        if (!sample.pcm.isEmpty()) appendRawAvBlock(mux, AvTrack::audio, sample.ptsMs, sample.pcm);
+        else if (!sample.image.isNull()) appendRawAvBlock(mux, AvTrack::video, sample.ptsMs, QByteArray(16, 'v'));
         else break;
     }
     RawAvReader reader;
@@ -169,7 +169,7 @@ int checkAvTiming()
     burst.submit(frame, 40000, 40000);
     burst.submit(frame, 80000, 80000);
     burst.submitAudio(QByteArray(5760 * 2, 'a'), playbackSampleRate, 1, 120000);
-    constexpr int videoQueueLimit = 30 * CaptureFrames::audioBufferMs / 1000 + 2;
+    constexpr int videoQueueLimit = 30 * CaptureFrames::videoBufferMs / 1000 + 2;
     for (int i = 0; i <= videoQueueLimit; ++i) {
         const auto us = 150000 + i * 1000000LL / 30;
         burst.submit(frame, us, us);
@@ -182,6 +182,26 @@ int checkAvTiming()
         return 1;
     }
 
+    // One shared backing store exercises actual NV12 byte accounting
+    // without allocating a large camera buffer in the unit test.
+    CaptureFrames highRate(120, true);
+    highRate.startDevices();
+    const QSize fullHd(1920,1080);
+    const QByteArray pixels(1920 * 1080 * 3 / 2, 'p');
+    for (auto us : {0,40000,80000}) highRate.submitNv12(pixels, fullHd, us, us);
+    highRate.submitAudio(QByteArray(5760 * 2, 'a'), playbackSampleRate, 1, 120000);
+    for (int i = 0; i < 210; ++i) {
+        const auto us = 150000 + i * 1000000LL / 120;
+        highRate.submitNv12(pixels, fullHd, us, us);
+    }
+    if (highRate.stats().overwritten || highRate.stats().videoQueuePeak != 210) {
+        qCritical("120 fps camera backlog lost pending NV12 pictures");
+        return 1;
+    }
+    for (int i = 0; i < 210; ++i) {
+        const auto picture = highRate.take(false);
+        if (picture.nv12 != pixels || picture.ptsMs != (i * 1000000LL / 120 + 500) / 1000) return 1;
+    }
     if (!checkCameraCadence(frame)) {
         qCritical("The 30.33 fps camera fixture lost, reordered or mistimed an in-window picture");
         return 1;

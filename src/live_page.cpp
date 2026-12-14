@@ -503,6 +503,18 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     microphoneDevice_->hide();
     audioRow->addWidget(microphoneDevice_, 1);
     connect(audio_, &QCheckBox::toggled, this, &LivePage::refreshMicrophones);
+    outputDevice_ = new QComboBox;
+    outputDevice_->setObjectName(QStringLiteral("liveAudioOutput"));
+    outputDevice_->setAccessibleName(QStringLiteral("声音输出"));
+    outputDevice_->setToolTip(QStringLiteral("切换播放设备，保留传输会话和未播放的 PCM。"));
+    outputDevice_->hide();
+    audioRow->addWidget(outputDevice_, 1);
+    connect(audio_, &QCheckBox::toggled, outputDevice_, &QWidget::setVisible);
+    connect(mediaDevices, &QMediaDevices::audioOutputsChanged, this, &LivePage::refreshOutputs);
+    connect(outputDevice_, &QComboBox::currentIndexChanged, this, [this] {
+        if (avPlayback_) avPlayback_->selectOutput(outputDevice_->currentData().toString());
+    });
+    refreshOutputs();
 #else
     audio_->setEnabled(false);
 #endif
@@ -807,6 +819,22 @@ void LivePage::refreshMicrophones()
         microphoneDevice_->addItem(device.description(), device.id());
     if (previous.isValid()) microphoneDevice_->setCurrentIndex(std::max(0, microphoneDevice_->findData(previous)));
 }
+
+void LivePage::refreshOutputs()
+{
+    const QSignalBlocker blocked(outputDevice_);
+    const auto previous = outputDevice_->currentData().toString();
+    outputDevice_->clear();
+    outputDevice_->addItem(QStringLiteral("声音输出 · 跟随系统"), QString{});
+    for (const auto& device : QMediaDevices::audioOutputs())
+        outputDevice_->addItem(QStringLiteral("输出 · ") + device.description(), device.description());
+    if (!previous.isEmpty()) {
+        if (outputDevice_->findData(previous) < 0)
+            outputDevice_->addItem(QStringLiteral("已断开 · ") + previous, previous);
+        outputDevice_->setCurrentIndex(outputDevice_->findData(previous));
+    }
+    if (avPlayback_) avPlayback_->selectOutput(previous);
+}
 #endif
 
 QString LivePage::suggestedOutput() const
@@ -943,6 +971,9 @@ void LivePage::start()
 bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
 {
     StreamRequest request;
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (settings.audio) request.outputDeviceName = outputDevice_->currentData().toString();
+#endif
     request.media.instrument = instrument_;
     request.resourceTracking = true;
     request.media.input = input_->text().trimmed();
@@ -1360,11 +1391,20 @@ void LivePage::showStats(const StreamResult& stats)
     if (request_.audio) {
         auto audio = stats.audio;
         if (avPlayback_) avPlayback_->record(audio);
+        labels << QStringLiteral("声音输出") << QStringLiteral("重开设备 / 补交采样帧");
+        values << (audio.outputDevice.isEmpty() ? QStringLiteral("—") : audio.outputDevice)
+               << QStringLiteral("%1 / %2").arg(audio.outputRestarts).arg(audio.resubmittedSamples);
         labels << QStringLiteral("PCM 解码 / 播放采样帧") << QStringLiteral("音频欠载 / 丢弃采样帧")
                << QStringLiteral("音画绝对偏差 P95");
         values << QStringLiteral("%1 / %2").arg(audio.decodedSamples).arg(audio.playedSamples)
                << QStringLiteral("%1 / %2").arg(audio.underruns).arg(audio.droppedSamples)
                << (audio.syncSamples ? QStringLiteral("%1 ms").arg(audio.syncP95Ms, 0, 'f', 0) : QStringLiteral("—"));
+    }
+    if (request_.cameraInput) {
+        labels << QStringLiteral("重传次数 / 补回分组") << QStringLiteral("最长补包等待 / 接收积压峰值");
+        values << QStringLiteral("%1 / %2").arg(stats.retryAttempts).arg(stats.repairedPackets)
+               << QStringLiteral("%1 ms / %2 KiB").arg(stats.recoveryMaxMs,0,'f',1)
+                      .arg(stats.recoveryQueuePeakBytes / 1024.0,0,'f',1);
     }
     metrics_->setRowCount(labels.size());
     for (int i = 0; i < labels.size(); ++i) {

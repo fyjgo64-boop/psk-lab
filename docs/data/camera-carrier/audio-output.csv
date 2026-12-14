@@ -1,0 +1,3 @@
+output_device,output_restarts,resubmitted_sample_frames,sink_processed_sample_frames,sync_absolute_p95_ms,underruns,video_frames,retry_events
+扬声器 (Realtek(R) Audio),1,23520,1152000,10,2,2880,1
+耳机 (OPPO Enco Air4 Pro),1,23520,1152000,10,3,2880,1

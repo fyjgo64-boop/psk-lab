@@ -48,7 +48,9 @@ void PlaybackStarvation::refilled(qint64 atUs)
 }
 
 AvPlayback::AvPlayback(const StreamRequest& request)
-    : headless_(request.headlessAudio), deviceClockCapture_(request.capture && request.capture->usesDeviceClock()),
+    : headless_(request.headlessAudio), carrierTrial_(request.carrierTrial),
+      requestedOutput_(request.outputDeviceName), testOutputRestart_(request.testOutputRestart), controls_(request.controls),
+      deviceClockCapture_(request.capture && request.capture->usesDeviceClock()),
       filePlayback_(!request.liveInput && !request.capture),
       prefillMs_(playbackPrefillMs(request, deviceClockCapture_)),
       framePeriodMs_((1000 + std::max(1, request.media.videoFps) - 1) / std::max(1, request.media.videoFps)),
@@ -58,6 +60,7 @@ AvPlayback::AvPlayback(const StreamRequest& request)
                         request.usesHttpLiveInput() ? 650 * framesPerMs : fileSinkBufferFrames)
 {
     wall_.start();
+    if (controls_) controls_->consumedVideo.store(0, std::memory_order_relaxed);
     if (request.avTiming) {
         timing_.setFileName(request.media.output + QStringLiteral(".av-timing.csv"));
         const auto header = request.nativePreview
@@ -70,6 +73,15 @@ AvPlayback::AvPlayback(const StreamRequest& request)
 
 AvPlayback::~AvPlayback() = default;
 
+void AvPlayback::selectOutput(const QString& name)
+{
+    requestedOutput_ = name;
+#ifdef PSKLAB_QT_MULTIMEDIA
+    const auto target = name.isEmpty() ? QMediaDevices::defaultAudioOutput().description() : name;
+    changeOutput_ = sink_ && target != currentOutput_;
+#endif
+}
+
 bool AvPlayback::prepareOutput()
 {
     if (failed()) return false;
@@ -80,12 +92,22 @@ bool AvPlayback::prepareOutput()
         format.setSampleRate(playbackSampleRate);
         format.setChannelCount(playbackChannels);
         format.setSampleFormat(QAudioFormat::Int16);
-        const auto output = QMediaDevices::defaultAudioOutput();
+        QAudioDevice output;
+        if (requestedOutput_.isEmpty()) output = QMediaDevices::defaultAudioOutput();
+        else {
+            for (const auto& candidate : QMediaDevices::audioOutputs()) {
+                if (candidate.description() == requestedOutput_) { output = candidate; break; }
+            }
+        }
         if (output.isNull() || !output.isFormatSupported(format)) {
-            error_ = QStringLiteral("默认音频输出不可用，或不支持 48 kHz 双声道 PCM。");
+            error_ = QStringLiteral("选用的音频输出不可用，或不支持 48 kHz 双声道 PCM。");
             return false;
         }
+        currentOutput_ = output.description();
         sink_ = std::make_unique<QAudioSink>(output, format);
+        // Use the actual device clock without feeding a live microphone back
+        // to the room. Never change the system or another session's volume.
+        if (carrierTrial_) sink_->setVolume(0.0f);
         sink_->setBufferFrameCount(sinkBufferFrames_);
         QObject::connect(sink_.get(), &QAudioSink::stateChanged, sink_.get(), [this](QtAudio::State state) {
             if (state == QtAudio::ActiveState) {
@@ -125,7 +147,12 @@ qint64 AvPlayback::processedFrames() const
             + (elapsedUs() - headlessAnchorUs_) * playbackSampleRate / 1000000);
     }
 #ifdef PSKLAB_QT_MULTIMEDIA
-    if (sink_) return std::min(writtenFrames_, (sink_->processedUSecs() * playbackSampleRate + 500000) / 1000000);
+    if (sink_ && sink_->error() == QtAudio::NoError) {
+        const auto reported = sinkOriginFrames_ + (sink_->processedUSecs() * playbackSampleRate + 500000) / 1000000;
+        const auto submitted = writtenFrames_ - resubmitBytes_ / playbackFrameBytes;
+        processedHighWater_ = std::max(processedHighWater_, std::min<qint64>(submitted, reported));
+    }
+    return processedHighWater_;
 #endif
     return 0;
 }
@@ -158,6 +185,14 @@ qint64 AvPlayback::write(QByteArrayView data)
 #ifdef PSKLAB_QT_MULTIMEDIA
     else {
         bytes = device_->write(data.data(), data.size());
+        if (bytes > 0) {
+            // Only retain unconfirmed audio in RAM, at most the sink reserve.
+            // Nothing here is logged or written to the experiment archive.
+            const auto keep = (writtenFrames_ - processedFrames()) * playbackFrameBytes;
+            pendingAudio_.remove(0, std::max<qsizetype>(0, pendingAudio_.size() - keep));
+            pendingAudio_.append(data.data(), bytes);
+        }
+        if (bytes < 0 && sink_->error() != QtAudio::NoError) return 0;
     }
 #endif
     if (bytes < 0 || bytes % playbackFrameBytes) {
@@ -207,11 +242,71 @@ void AvPlayback::fillAudio(PlaybackBuffer& buffer, qint64 lastVideoMs, bool endO
         const auto frames = write(bytes);
         if (frames == 0) break;
         pcmHash_.addData(bytes.first(frames * playbackFrameBytes));
+        if (carrierTrial_) {
+            for (qint64 i=0; i<frames; ++i) {
+                const auto* p=bytes.data()+i*playbackFrameBytes;
+                if (p[0] || p[1] || p[2] || p[3]) ++signalFrames_;
+            }
+        }
         offset_ += frames * playbackFrameBytes;
         realFrames_ += frames;
         room -= frames;
     }
 }
+
+#ifdef PSKLAB_QT_MULTIMEDIA
+bool AvPlayback::serviceOutput()
+{
+    if (headless_) return true;
+    const auto now = elapsedUs();
+    const bool simulateLoss = testOutputRestart_ && processedFrames() >= 2 * playbackSampleRate;
+    if (sink_ && (sink_->error() != QtAudio::NoError || simulateLoss || changeOutput_)) {
+        changeOutput_ = false;
+        testOutputRestart_ = false;
+        // An invalidated endpoint can reset processedUSecs() to zero. Keep
+        // video on the last confirmed clock and restore only outstanding PCM.
+        sinkOriginFrames_ = processedHighWater_;
+        resubmitBytes_ = (writtenFrames_ - sinkOriginFrames_) * playbackFrameBytes;
+        if (resubmitBytes_ > pendingAudio_.size()) {
+            error_ = QStringLiteral("重开音频设备时未确认的 PCM 超过保留范围。");
+            return false;
+        }
+        device_ = nullptr;
+        sinkWasActive_ = false;
+        sink_.reset();
+        starvation_.empty(now);
+        if (retrySinceUs_ < 0) retrySinceUs_ = now;
+    }
+    if (retrySinceUs_ >= 0 && now - retrySinceUs_ > 2000000) {
+        error_ = QStringLiteral("音频输出失效，2 秒内未能恢复播放。");
+        return false;
+    }
+    if (!sink_) {
+        if (now < nextRetryUs_) return false;
+        nextRetryUs_ = now + 100000;
+        if (!prepareOutput()) {
+            device_ = nullptr;
+            sink_.reset();
+            error_.clear();
+            return false;
+        }
+        ++outputRestarts_;
+    }
+    if (resubmitBytes_) {
+        const auto size = std::min<qsizetype>(resubmitBytes_, sink_->bytesFree() / playbackFrameBytes * playbackFrameBytes);
+        if (size <= 0) return true; // The replacement sink may already be playing.
+        const auto n = device_->write(pendingAudio_.constData() + pendingAudio_.size() - resubmitBytes_, size);
+        if (n < 0 || n % playbackFrameBytes) {
+            error_ = QStringLiteral("音频设备重开后补交 PCM 失败。");
+            return false;
+        }
+        resubmitBytes_ -= n;
+        resubmittedFrames_ += n / playbackFrameBytes;
+    }
+    if (!resubmitBytes_) retrySinceUs_ = -1;
+    return true;
+}
+#endif
 
 bool AvPlayback::poll(PlaybackBuffer& buffer, StreamDisplay& display, bool endOfStream)
 {
@@ -240,10 +335,7 @@ bool AvPlayback::poll(PlaybackBuffer& buffer, StreamDisplay& display, bool endOf
         startupVideoMs_ = videoSpan;
     }
 #ifdef PSKLAB_QT_MULTIMEDIA
-    if (sink_ && sink_->error() != QtAudio::NoError) {
-        error_ = QStringLiteral("音频设备在播放期间发生错误。");
-        return true;
-    }
+    if (!serviceOutput()) return failed();
 #endif
     const auto nowUs = elapsedUs();
     if (lastRefillUs_ >= 0) maxRefillIntervalUs_ = std::max(maxRefillIntervalUs_, nowUs - lastRefillUs_);
@@ -253,13 +345,17 @@ bool AvPlayback::poll(PlaybackBuffer& buffer, StreamDisplay& display, bool endOf
         minimumRefillReserveSamples_ = minimumRefillReserveSamples_ < 0 ? reserve
             : std::min(minimumRefillReserveSamples_, reserve);
     }
-    fillAudio(buffer, queued.lastVideoMs, endOfStream);
+#ifdef PSKLAB_QT_MULTIMEDIA
+    if (!resubmitBytes_)
+#endif
+        fillAudio(buffer, queued.lastVideoMs, endOfStream);
 
     for (int count = 0; count < 10 && display.canSubmit(); ++count) {
         auto frame = buffer.take(originMs_ + processedFrames() / framesPerMs);
         if (!frame.hasVideo()) break;
         const auto marker = timing_.isOpen() ? StreamDisplay::markerLightness(frame) : 0;
         const auto pts = frame.ptsMs;
+        if (controls_) controls_->consumedVideo.store(frame.videoIndex + 1, std::memory_order_relaxed);
         if (!display.submit(std::move(frame))) continue;
         const auto audioUs = originMs_ * 1000 + processedFrames() * 1000000 / playbackSampleRate;
         const auto absoluteUs = std::abs(audioUs - pts * 1000);
@@ -291,6 +387,9 @@ bool AvPlayback::poll(PlaybackBuffer& buffer, StreamDisplay& display, bool endOf
 void AvPlayback::record(StreamAudioResult& result) const
 {
     result.sink = headless_ ? QStringLiteral("paced-null") : QStringLiteral("qt-audio-output");
+    result.outputDevice = currentOutput_;
+    result.outputRestarts = outputRestarts_;
+    result.resubmittedSamples = resubmittedFrames_;
     result.error = error_;
     result.playedSamples = realFrames_;
     result.silenceSamples = silenceFrames_;

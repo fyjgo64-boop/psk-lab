@@ -193,11 +193,13 @@ private:
     void updateComparisonButton();
     void refreshCameras();
     void refreshMicrophones();
+    void refreshOutputs();
     QPointer<VideoCompare> comparison_;
     QPushButton* comparisonButton_ = nullptr;
     std::unique_ptr<CameraCapture> camera_;
     QComboBox* cameraDevice_ = nullptr;
     QComboBox* microphoneDevice_ = nullptr;
+    QComboBox* outputDevice_ = nullptr;
 #endif
 
     QString root_;

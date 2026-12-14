@@ -159,16 +159,23 @@ QByteArray rawAvHeader(QSize size, int fps, int sampleRate, int channels, bool n
 
 QByteArray rawAvBlock(AvTrack track, qint64 ptsMs, QByteArrayView payload)
 {
+    QByteArray bytes;
+    appendRawAvBlock(bytes, track, ptsMs, payload);
+    return bytes;
+}
+
+void appendRawAvBlock(QByteArray& bytes, AvTrack track, qint64 ptsMs, QByteArrayView payload)
+{
     const auto time = number(timestamp, static_cast<quint64>(ptsMs));
     const auto block = bigEndian(simpleBlock) + elementSize(payload.size() + 4);
-    QByteArray bytes = bigEndian(cluster) + elementSize(time.size() + block.size() + 4 + payload.size());
-    bytes.reserve(bytes.size() + time.size() + block.size() + 4 + payload.size());
+    const auto header = bigEndian(cluster) + elementSize(time.size() + block.size() + 4 + payload.size());
+    bytes.reserve(bytes.size() + header.size() + time.size() + block.size() + 4 + payload.size());
+    bytes += header;
     bytes += time;
     bytes += block;
     bytes += static_cast<char>(0x80 | static_cast<int>(track));
     bytes += QByteArrayLiteral("\0\0\x80");
     bytes.append(payload);
-    return bytes;
 }
 
 bool RawAvReader::read(QByteArray bytes, const Block& receive, const VideoConfiguration& configuration)
