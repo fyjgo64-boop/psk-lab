@@ -22,6 +22,7 @@ struct Trace {
 class Plot final : public QWidget {
 public:
     explicit Plot(QWidget* parent = nullptr);
+    static QRectF dataExtent(const QVector<Trace>& traces);
 
     void setPlot(const QString& title, const QString& subtitle, const QString& xLabel, const QString& yLabel,
                  QVector<Trace> traces, std::optional<QRectF> domain = {}, bool logLabels = false,

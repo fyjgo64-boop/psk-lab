@@ -48,7 +48,9 @@ QString logTick(double value)
     return QStringLiteral("10") + mark;
 }
 
-QRectF extent(const QVector<Trace>& traces)
+} // namespace
+
+QRectF Plot::dataExtent(const QVector<Trace>& traces)
 {
     double xMin = std::numeric_limits<double>::infinity();
     double yMin = xMin;
@@ -74,8 +76,6 @@ QRectF extent(const QVector<Trace>& traces)
     return {xMin, yMin - yMargin, xMax - xMin, yMax - yMin + 2 * yMargin};
 }
 
-} // namespace
-
 Plot::Plot(QWidget* parent) : QWidget(parent)
 {
     setMouseTracking(true);
@@ -91,7 +91,7 @@ void Plot::setPlot(const QString& title, const QString& subtitle, const QString&
     xLabel_ = xLabel;
     yLabel_ = yLabel;
     traces_ = std::move(traces);
-    const auto next = domain.value_or(extent(traces_));
+    const auto next = domain ? *domain : dataExtent(traces_);
     if (keepScale && !domain_.isEmpty() && !view_.isEmpty()) {
         const double xRatio = next.width() / domain_.width();
         const double yRatio = next.height() / domain_.height();

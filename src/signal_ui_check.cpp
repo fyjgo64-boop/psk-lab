@@ -4,6 +4,7 @@
 #include "live_page.hpp"
 #include "window.hpp"
 #include "signal_panel.hpp"
+#include "bilibili_live.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -529,6 +530,102 @@ int checkRuntimeLog(Window& window)
         return 0;
     }
     return 8;
+}
+
+int checkCarrierControls(Window& window,const QString& directory,const QString& video)
+{
+    const QDir out(directory);
+    const bool remote=isBilibiliLiveLink(video);
+    if((!remote && !QFileInfo(video).isFile()) || directory.isEmpty() || out.exists()
+       || !QDir().mkpath(directory) || !waitFor([&]{return window.hasRun();})) return 2;
+    window.selectPage(3);
+    auto* page=static_cast<LivePage*>(control<QWidget>(window,"livePage"));
+    auto* display=static_cast<StreamDisplay*>(control<QWidget>(*page,"liveReceivedDisplay"));
+    auto* source=control<QComboBox>(*page,"liveSource");
+    source->setCurrentIndex(remote?source->findData(QStringLiteral("live-url")):0);
+    control<QLineEdit>(*page,"liveInput")->setText(remote?video:QFileInfo(video).absoluteFilePath());
+    control<QLineEdit>(*page,"liveOutput")->setText(out.absoluteFilePath("rx.mkv"));
+    control<QComboBox>(*page,"livePreset")->setCurrentIndex(0);
+    auto* rate=control<QComboBox>(*page,"liveSampleRate");
+    rate->setCurrentIndex(rate->findData(8));
+    control<QSpinBox>(*page,"liveSeconds")->setValue(15);
+    control<QCheckBox>(*page,"liveAutoBitrate")->setChecked(false);
+    control<QCheckBox>(*page,"liveAudio")->setChecked(false);
+    control<QCheckBox>(*page,"liveHardwareInput")->setChecked(true);
+    auto* mode=control<QComboBox>(*page,"carrierMode");
+    auto* jump=control<QDoubleSpinBox>(*page,"carrierJump");
+    auto* hz=control<QDoubleSpinBox>(*page,"carrierHz");
+    control<QPushButton>(window,"pllButton")->click();
+    auto* instrument=static_cast<SignalPanel*>(control<QDialog>(window,"globalSignalPanel"));
+    if(!instrument->isVisible() || control<QComboBox>(*instrument,"signalView")->currentIndex()!=8) return 3;
+    const auto report=[&] {
+        QSaveFile f(out.filePath("session.json"));
+        const auto data=QJsonDocument(page->runReport()).toJson();
+        return f.open(QIODevice::WriteOnly) && f.write(data)==data.size() && f.commit();
+    };
+    const auto fail=[&](int code) {
+        std::fprintf(stderr,"Carrier control stage %d failed: %s\n",code,
+            qPrintable(control<QLabel>(*page,"liveState")->text()));
+        if(page->running()) page->requestStop();
+        waitFor([&]{return !page->running();},20000);
+        report();
+        return code;
+    };
+    const auto advance=[&](int count){
+        const auto before=display->presentedFrames();
+        return waitFor([&]{return !page->running() || display->presentedFrames()>=before+count;},25000)
+            && page->running();
+    };
+    control<QPushButton>(*page,"liveStart")->click();
+    if(!advance(45) || !mode->isEnabled() || hz->isEnabled()) return fail(3);
+    // Keep this open-loop baseline at zero offset for uninterrupted playback.
+    // A separate negative control applies the same impairments without recovery.
+    mode->setCurrentIndex(1);
+    if(!advance(36) || !hz->isEnabled()) return fail(4);
+    mode->setCurrentIndex(2);
+    hz->setValue(12000);
+    control<QDoubleSpinBox>(*page,"carrierPhase")->setValue(35);
+    if(!advance(45)) return fail(5);
+    jump->setValue(65);
+    if(!advance(50)) return fail(6);
+    instrument->refresh();
+    auto* freeze=control<QPushButton>(*instrument,"signalFreeze");
+    freeze->click();
+    auto* states=static_cast<Plot*>(control<QWidget>(*instrument,"pllStates"));
+    auto* track=static_cast<Plot*>(control<QWidget>(*instrument,"signalPlot"));
+    if(!states->isVisible() || states->visibleDomain().left()!=track->visibleDomain().left() ||
+        states->visibleDomain().right()!=track->visibleDomain().right() ||
+        !instrument->exportSnapshot(out.filePath("scope.json")) ||
+        !instrument->grab().save(out.filePath("scope.png"))) return fail(7);
+    auto* field=control<QComboBox>(*instrument,"signalNode");
+    for(int i=1;i<field->count();++i) field->setCurrentIndex(i);
+    field->setCurrentIndex(0);
+    freeze->click();
+    jump->setValue(0);
+    hz->setValue(-6500);
+    control<QPushButton>(*page,"carrierMore")->click();
+    control<QDoubleSpinBox>(*page,"carrierKp")->setValue(.20);
+    control<QDoubleSpinBox>(*page,"carrierKi")->setValue(.012);
+    if(!advance(45)) return fail(8);
+    mode->setCurrentIndex(0);
+    if(!waitFor([&]{return !page->running();},30000) || !report()) return fail(9);
+    const auto r=page->runReport();
+    const auto history=r.value("carrier_history").toObject();
+    const auto revisions=r.value("link_changes").toArray();
+    bool open=false,positive=false,jumped=false,negative=false;
+    for(const auto& change:revisions) {
+        const auto c=change.toObject().value("carrier").toObject();
+        open|=c.value("mode")=="open";
+        if(c.value("mode")!="closed") continue;
+        positive|=c.value("offset_hz").toDouble()==12000;
+        negative|=c.value("offset_hz").toDouble()==-6500 && c.value("ki").toDouble()==.012;
+        jumped|=c.value("step_deg").toDouble()==65;
+    }
+    if(!open || !positive || !jumped || !negative || history.value("state")!="ideal"
+        || history.value("losses").toInteger()==0 || history.value("relocks")!=history.value("losses")
+        || !r.value("recovered").toBool() || r.value("tx_sha256")!=r.value("rx_sha256")
+        || r.contains("segments") || r.value("packet_errors").toInteger()!=0) return fail(10);
+    return 0;
 }
 
 int checkSignalPanel(Window& window, const QString& directory)

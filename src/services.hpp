@@ -37,6 +37,7 @@ struct Counters {
 };
 
 struct Snapshot {
+    psk::CarrierHistory carrierHistory;
     std::array<Counters,services> flow;
     Settings settings;
     double now = 0, wall = 0, busy = 0;

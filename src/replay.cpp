@@ -367,6 +367,13 @@ private:
                   << QStringLiteral("复基带  %1 MS/s").arg(link.value("sample_rate_hz").toDouble() / 1e6)
                   << QStringLiteral("回波  %1    FEC  %2").arg(value(link,"echo_gain"),
                      link.value("fec").toBool() ? QStringLiteral("开") : QStringLiteral("关"));
+            const auto carrier = link.value("carrier").toObject();
+            const auto mode = carrier.value("mode").toString();
+            if (mode == "closed" || mode == "open") {
+                lines << QStringLiteral("载波恢复%1    频偏 %2 Hz    相跳 %3°")
+                    .arg(mode == "closed" ? QStringLiteral("开启") : QStringLiteral("关闭"),
+                         value(carrier,"offset_hz"),value(carrier,"step_deg"));
+            }
         }
         if (details.contains("elapsed_ms"))
             lines << QStringLiteral("片段用时  %1").arg(timeText(details.value("elapsed_ms").toInteger(-1)));

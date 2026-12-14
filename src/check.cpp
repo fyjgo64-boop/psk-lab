@@ -402,6 +402,74 @@ void adaptivePackets()
             "adaptive rejection remains active and reports its cause");
 }
 
+void carrierTests()
+{
+    std::vector<std::uint8_t> bytes(payloadBytes);
+    for(std::size_t n=0;n<bytes.size();++n) bytes[n]=static_cast<std::uint8_t>(n*47);
+    for(auto mode:{PhysicalLink::singleCarrier,PhysicalLink::fixedOfdm,PhysicalLink::adaptiveOfdm}) {
+        LinkConfig link;
+        link.mode=mode;
+        link.sampleSnrDb=37;
+        link.sampleRate=8e6;
+        const auto base=transmit(link,bytes,17,true);
+        auto& c=link.carrier;
+        c.hz=12000; c.phaseDeg=35; c.jumpDeg=65;
+        const auto bypass=transmit(link,bytes,17,true);
+        require(base.valid && bypass.valid && base.payload==bypass.payload && base.bitErrors==bypass.bitErrors
+            && base.samples==bypass.samples && bypass.carrier.points.empty(),"ideal carrier must bypass offsets");
+        c.mode=SyncMode::open;
+        const auto open=transmit(link,bytes,17,true);
+        require(!open.valid && open.payload.empty() && open.carrier.state==LockState::open
+             && !open.carrier.tracked && open.carrier.losses==0,"open receiver must not track");
+        c.mode=SyncMode::closed;
+        const auto closed=transmit(link,bytes,17,true);
+        require(closed.valid && closed.payload==bytes && closed.carrier.tracked
+            && std::abs(closed.carrier.coarseHz-c.hz)<1500,"closed loop estimates CFO from received training");
+        CarrierHistory timeline;
+        timeline.append(17,closed.carrier,true);
+        require(timeline.losses==1 && timeline.relocks==1 && timeline.events.size()==5
+            && timeline.events.front().state==LockState::acquiring
+            && timeline.events[1].state==LockState::tracking && timeline.events[2].state==LockState::lost
+            && timeline.events[2].symbol==9 && timeline.events[3].state==LockState::relocked
+            && timeline.events[4].state==LockState::tracking,"carrier lock transition order");
+        c.jumpDeg=0; c.hz=-7000; c.noiseDeg=.2; c.clockPpm=3; c.driftHzPerS=25;
+        PacketIq iq1,iq2;
+        PacketObservation obs;
+        obs.iq=&iq1;
+        const auto other=transmit(link,bytes,1,false,obs);
+        obs.iq=&iq2;
+        const auto replay=transmit(link,bytes,1,false,obs);
+        require(other.valid && other.payload==bytes && other.carrier.losses==0 && replay.valid
+            && iq1.nodes==iq2.nodes && other.carrier.lastHz==replay.carrier.lastHz,"deterministic carrier and clock replay");
+        link.sampleSnrDb=-12;
+        const auto bad=transmit(link,bytes,2,false);
+        require(!bad.valid && !bad.carrier.tracked && !bad.carrier.relocks
+            && bad.carrier.state==LockState::acquiring && !bad.carrier.losses,
+            "failed initial acquisition must not claim prior lock");
+        timeline.append(18,bad.carrier,false);
+        timeline.append(19,other.carrier,true);
+        require(timeline.rejected==1 && timeline.losses==2 && timeline.relocks==2,"relock across rejected packet");
+    }
+    Configuration cfg;
+    cfg.channel.noise=false;cfg.recoverSync=true;
+    cfg.carrier.mode=SyncMode::closed; cfg.carrier.jumpDeg=65;
+    const auto run=simulate(cfg,randomBits(160,91));
+    require(run.carrier.losses && run.carrier.relocks && run.carrier.points.size()==161,
+        "passband PLL must report its real innovations");
+    SignalMonitor monitor;
+    unsigned index=0;
+    const auto observed=sweep(cfg,{8000},{-8,16},512,[&](const Run& point) {
+        monitor.observeRun(point,++index,std::chrono::system_clock::now(),true);
+        return true;
+    });
+    const auto last=monitor.latest(SignalSource::ber);
+    require(last && last->sequence==2 && last->bitErrors==observed.back().errors
+        && last->wireBits==512 && last->carrier.settings.jumpDeg==65,
+        "BER monitor must retain the last actual scan point");
+    require(sweep(cfg,{8000},{-8,16},512,[](const Run&){return false;}).empty(),
+        "cancelled BER scans must not mix loop settings");
+}
+
 void packetLink()
 {
     adaptivePackets();
@@ -703,6 +771,7 @@ int main(int argc, char** argv)
             spectrumModels();
             mobileChannel();
             packetLink();
+            carrierTests();
             linkObservations();
             cudaParity();
             std::cout << "All checks passed.\n";

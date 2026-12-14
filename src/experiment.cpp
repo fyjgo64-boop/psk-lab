@@ -196,7 +196,9 @@ QJsonObject configJson(const psk::LinkConfig& c)
     QJsonObject config{{"mode",int(c.mode)},{"psk",int(c.modulation)},{"fec",c.fec},{"snr",c.sampleSnrDb},
         {"echo",c.echoGain},{"delay",c.echoSamples},{"fade",c.fadeDepth},{"fs",c.sampleRate},
         {"seed",QString::number(c.seed)},{"backend",int(c.backend)}};
-    if (c.radio.model != psk::Fading::none) config.insert("radio", radioJson(c.radio));
+    if (c.radio.model != psk::Fading::none || c.carrier.mode!=psk::SyncMode::ideal)
+        config.insert("radio", radioJson(c.radio));
+    if (c.carrier.mode != psk::SyncMode::ideal) config.insert("carrier",carrierJson(c.carrier));
     return config;
 }
 
@@ -212,6 +214,7 @@ psk::LinkConfig parseConfig(const QJsonObject& obj)
     c.echoSamples = obj.value("delay").toInt();
     c.fadeDepth = obj.value("fade").toDouble(-1);
     c.sampleRate = obj.value("fs").toDouble();
+    c.carrier=readCarrier(obj.value("carrier"));
     if (obj.contains("radio")) {
         const auto radio = obj.value("radio").toObject();
         const auto model = radio.value("model").toString();

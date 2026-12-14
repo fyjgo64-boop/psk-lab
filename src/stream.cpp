@@ -1153,7 +1153,9 @@ void LiveStreamControls::setLink(const psk::LinkConfig& link)
     std::lock_guard<std::mutex> lock(mutex_);
     const auto& old = link_.config;
     if (old.mode == link.mode && old.fec == link.fec && old.sampleSnrDb == link.sampleSnrDb
-        && old.echoGain == link.echoGain && old.sampleRate == link.sampleRate && old.radio.sameSettings(link.radio)) return;
+        && old.echoGain == link.echoGain && old.sampleRate == link.sampleRate && old.radio.sameSettings(link.radio)
+        && old.carrier == link.carrier && old.modulation==link.modulation && old.echoSamples==link.echoSamples
+        && old.seed==link.seed && old.fadeDepth==link.fadeDepth && old.backend==link.backend) return;
     link_.config = link;
     ++link_.revision;
 }
@@ -1394,9 +1396,10 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
 
     const auto addPacket = [&](const QByteArray& bytes, bool end, qint64 started) {
         auto selected = request.controls ? request.controls->link() : LiveStreamControls::LinkRevision{media.link, 0};
-        // Adaptive packets have variable air lengths. Only a fading packet
-        // depends on all preceding durations. Keep the normal parallel path.
-        if (selected.config.radio.model != psk::Fading::none) {
+        // Time-varying fading and frequency drift need the exact preceding
+        // airtime. With constant CFO each burst acquires independently.
+        if (selected.config.radio.model != psk::Fading::none ||
+            (selected.config.carrier.mode!=psk::SyncMode::ideal && selected.config.carrier.driftHzPerS!=0)) {
             if (!pending.empty()) return false;
             selected.config.radio.startSeconds += result.airtimeSeconds;
         }
@@ -1406,7 +1409,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             const auto& link = selected.config;
             result.linkChanges.append(QJsonObject{{"first_packet", static_cast<qint64>(index)},
                 {"link", static_cast<int>(link.mode)}, {"sample_rate_hz", link.sampleRate}, {"snr_db", link.sampleSnrDb},
-                {"echo_gain", link.echoGain}, {"fec", link.fec}, {"radio",m8::radioJson(link.radio)}});
+                {"echo_gain", link.echoGain}, {"fec", link.fec}, {"radio",m8::radioJson(link.radio)},
+                {"carrier",carrierJson(link.carrier)}});
         }
         sendHash.addData(bytes);
         report.sourceBytes += bytes.size();
@@ -1745,6 +1749,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             ++delays[bucket];
             ++delayCount;
             const bool valid = frame.valid && frame.finalFrame == waiting.last;
+            report.carrierHistory.append(waiting.sequence,frame.carrier,valid);
+            if(media.instrument) media.instrument->recordCarrier(observation.source,waiting.sequence,frame.carrier,valid);
             if (media.experiment) media.experiment->packet(waiting.link,waiting.linkRevision,waiting.sequence,
                 waiting.last,waiting.payload,frame,delivered->iq,latency,queuedCompressedBytes,waiting.sentUs);
             if (autoBitrate) rateMeter.observe(waiting.linkRevision, now, valid ? frame.payload.size() : 0,
@@ -2032,6 +2038,16 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     if (!result.encoderOk || !result.decoderOk || report.dropped || report.frames != result.submittedPackets
         || report.recoveredBytes != report.sourceBytes || result.txSha256 != result.rxSha256 || !report.message.isEmpty()) {
         if (!request.metricsOnly) output.cancelWriting();
+        if (report.frames && report.dropped == report.frames && !report.recoveredBytes && result.encoderOk) {
+            // An empty decoder pipe produces a misleading container error.
+            // Keep it for diagnosis and lead with the actual link outcome.
+            auto cause = QStringLiteral("全部 %1 个通信帧均被拒收，解码器未收到有效数据。").arg(report.dropped);
+            if (report.carrierHistory.last == psk::LockState::open)
+                cause += QStringLiteral("当前关闭载波恢复，请检查频偏和相跳，或切换到开启恢复。");
+            else if (report.carrierHistory.last == psk::LockState::acquiring)
+                cause += QStringLiteral("载波尚未捕获，请检查训练相关度、频偏与信道质量。");
+            report.message = report.message.isEmpty() ? cause : cause + '\n' + report.message;
+        }
         if (report.message.isEmpty()) report.message = QStringLiteral("收到 %1 / %2 个通信帧，接收流未通过完整性校验。")
             .arg(report.frames - report.dropped).arg(report.frames);
         return result;
@@ -2139,6 +2155,7 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
         {"fec", media.link.fec}, {"seed", static_cast<qint64>(media.link.seed)}, {"echo_gain", media.link.echoGain},
         {"echo_samples", media.link.echoSamples}, {"fade_depth", media.link.fadeDepth},
         {"radio",m8::radioJson(media.link.radio)},
+        {"carrier",carrierJson(media.link.carrier)},{"carrier_history",carrierSummary(stats.carrierHistory)},
         {"backend", media.link.backend == psk::Backend::cuda ? "CUDA" : "CPU"}
     };
     if (!result.resourceReport.isEmpty()) json.insert("system_resources",result.resourceReport);

@@ -43,6 +43,9 @@ private:
     QLabel* placeholder_;
     QStackedWidget* contents_;
     Plot* plot_;
+    Plot* lockPlot_;
+    QLabel* lockEvents_;
+    psk::CarrierHistory history_;
     QPushButton* freeze_;
     QPushButton* export_;
     QTimer* timer_;

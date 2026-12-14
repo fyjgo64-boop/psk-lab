@@ -881,6 +881,7 @@ psk::LinkConfig LivePage::linkSettings(psk::LinkConfig link) const
     link.sampleSnrDb = snr_->value();
     link.echoGain = echo_->value();
     link.radio = radio_->settings();
+    link.carrier = radio_->carrier();
     link.fec = fec_->isChecked();
     return link;
 }

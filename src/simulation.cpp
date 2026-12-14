@@ -38,7 +38,7 @@ void validate(const Configuration& config, const Bits& bits)
     const auto& c = config.channel;
     if (std::find(sampleRates.begin(), sampleRates.end(), config.sampleRate) == sampleRates.end()
         || std::find(filterOrders.begin(), filterOrders.end(), config.filterOrder) == filterOrders.end()
-        || !validNumber(config.bandwidth, 0.4, 2)
+        || !config.carrier.valid() || !validNumber(config.bandwidth, 0.4, 2)
         || !validNumber(c.ebN0Db, -30, 60) || !validNumber(c.phaseDegrees, -360, 360)
         || !validNumber(c.frequencyHz, -40, 40) || !validNumber(c.delaySymbols, -0.48, 0.48)
         || c.frameDelaySymbols < 0 || c.frameDelaySymbols > maxFrameDelaySymbols
@@ -153,6 +153,14 @@ void recover(Run& run, const Signal& training)
     double timingVelocity = 0;
     double speed = acquisition.phaseStep;
     double phase = acquisition.phase + speed * run.trainingSymbols;
+    auto c=run.config.carrier;
+    const auto& physical=run.config.channel;
+    c.hz=physical.frequencyHz;
+    c.phaseDeg=physical.phaseDegrees;
+    c.clockPpm=physical.clockPpm;
+    if(!training.empty()) c.mode=SyncMode::closed;
+    else if(c.hz!=0 || c.phaseDeg!=0 || c.clockPpm!=0) c.mode=SyncMode::open;
+    LockDetector detector(run.carrier,c,acquisition.correlation,run.sync.frequencyHz,true);
     for (std::size_t symbol = 0; symbol < dataSymbols; ++symbol) {
         const double time = (symbol + run.trainingSymbols) * sps + center + delay;
         const Complex rotation = std::polar(1.0, -phase);
@@ -163,12 +171,15 @@ void recover(Run& run, const Signal& training)
         for (int b = width - 1; b >= 0 && run.received.size() < run.sent.size(); --b) {
             run.received.push_back(static_cast<std::uint8_t>((decision >> b) & 1));
         }
-        if (!training.empty()) {
+        if (c.mode!=SyncMode::ideal) {
             const Complex ideal = pskSymbol(decision, run.config.modulation);
             // A decision-directed Costas loop corrects the residual carrier rotation.
             const double phaseError = std::arg(sample * std::conj(ideal));
-            speed = std::clamp(speed + 0.014 * phaseError, -1.45, 1.45);
-            phase = std::remainder(phase + speed + 0.18 * phaseError, 2 * pi);
+            detector.update(symbol+1,phaseError,speed*baud/(2*pi),phase,
+                std::abs(sample)>1.e-6 ? std::max(0.,std::cos(phaseError)) : 0.,delay);
+            if(training.empty()) continue;
+            speed = std::clamp(speed + c.ki * phaseError, -1.45, 1.45);
+            phase = std::remainder(phase + speed + c.kp * phaseError, 2 * pi);
             const Complex early = interpolate(reception, time - sps * 0.18);
             const Complex late = interpolate(reception, time + sps * 0.18);
             const double timingError = std::clamp(std::real((late - early) * rotation * std::conj(ideal)), -1.0, 1.0);
@@ -299,7 +310,7 @@ Run simulate(const Configuration& config, const Bits& payload)
 
     auto symbols = modulateBits(run.sent, config.modulation);
     Signal training;
-    if (config.recoverSync) {
+    if (config.recoverSync || config.carrier.mode==SyncMode::closed) {
         training = modulateBits(randomBits(pilotCount * bitsPerSymbol(config.modulation), 0x50973),
                                 config.modulation);
         symbols.insert(symbols.begin(), training.begin(), training.end());
@@ -315,7 +326,8 @@ Run simulate(const Configuration& config, const Bits& payload)
     mix(transmitted, carrierHz / fs, 0, false, backend);
 
     if (channel.frameDelaySymbols != 0 || channel.delaySymbols != 0 || channel.clockPpm != 0
-        || channel.frequencyHz != 0 || channel.phaseDegrees != 0) {
+        || channel.frequencyHz != 0 || channel.phaseDegrees != 0
+        || config.carrier.mode!=SyncMode::ideal) {
         const double delay = (channel.frameDelaySymbols + channel.delaySymbols) * run.samplesPerSymbol;
         const double clock = 1 + channel.clockPpm * 1e-6;
         const double added = std::max(0.0, (shaped.size() + delay) * clock - shaped.size());
@@ -323,6 +335,13 @@ Run simulate(const Configuration& config, const Bits& payload)
         for (std::size_t n = 0; n < received.size(); ++n) {
             received[n] = interpolate(shaped, n / clock - delay);
         }
+        // Apply the stochastic and step terms before the real passband mixer.
+        // The course channel below already supplies phase, CFO and clock skew.
+        auto extra=config.carrier;
+        extra.phaseDeg=extra.hz=extra.clockPpm=0;
+        BurstOscillator oscillator(extra,fs,channel.seed);
+        oscillator.apply(received,0,static_cast<std::size_t>(std::max(0.,std::round(
+            ((run.trainingSymbols+8)*run.samplesPerSymbol+delay)*clock))));
         mix(received, (carrierHz + channel.frequencyHz) / fs,
             channel.phaseDegrees * pi / 180, false, backend);
     } else {
@@ -421,7 +440,8 @@ PassbandSpectrumStudy studyPassbandSpectra(const Run& run)
 }
 
 std::vector<ErrorPoint> sweep(Configuration config, const std::vector<int>& rates,
-                              const std::vector<double>& levels, std::size_t bitCount)
+                              const std::vector<double>& levels, std::size_t bitCount,
+                              const std::function<bool(const Run&)>& onPoint)
 {
     if (bitCount == 0 || bitCount > 32768) {
         throw std::invalid_argument("BER sample must contain 1 to 32768 bits");
@@ -434,6 +454,7 @@ std::vector<ErrorPoint> sweep(Configuration config, const std::vector<int>& rate
         for (const double db : levels) {
             config.channel.ebN0Db = db;
             const auto result = simulate(config, bits);
+            if (onPoint && !onPoint(result)) return {};
             const double ber = static_cast<double>(result.bitErrors) / bitCount;
             points.push_back({rate, db, bitCount, result.bitErrors, ber,
                 result.bitErrors == 0 ? -std::expm1(std::log(0.05) / bitCount) : 0,

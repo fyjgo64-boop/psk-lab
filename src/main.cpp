@@ -64,6 +64,15 @@ bool applyLinkOptions(psk::LinkConfig& link, const QStringList& options)
     };
     if (!number("rf-mhz",r.carrierMHz) || !number("speed-kmh",r.speedKmh)
         || !number("k-db",r.kDb) || !r.valid() || link.sampleRate <= 2*r.dopplerHz()) return false;
+    auto& c=link.carrier;
+    const auto mode=optionValue(options,"sync");
+    if(mode=="closed") c.mode=psk::SyncMode::closed;
+    else if(mode=="open") c.mode=psk::SyncMode::open;
+    else if(!mode.isEmpty() && mode!="ideal") return false;
+    if(!number("cfo-hz",c.hz) || !number("phase-deg",c.phaseDeg) || !number("clock-ppm",c.clockPpm)
+       || !number("phase-noise",c.noiseDeg) || !number("drift-hz-s",c.driftHzPerS)
+       || !number("phase-step",c.jumpDeg) || !number("pll-kp",c.kp) || !number("pll-ki",c.ki)
+       || !c.valid()) return false;
     const auto modulation = optionValue(options, QStringLiteral("psk"));
     if (!modulation.isEmpty()) {
         bool ok = false;
@@ -123,7 +132,11 @@ int fileExperiment(const QStringList& arguments)
     if (!writeMediaReport(request.output + QStringLiteral(".json"), request, result)) return 3;
     if (request.instrument) {
         const auto snapshot = request.instrument->latest();
-        if (snapshot ? !writeSignalSnapshot(instrumentFile, *snapshot) : result.written) return 3;
+        if(snapshot) {
+            auto copy=*snapshot;
+            copy.carrierHistory=result.carrierHistory;
+            if(!writeSignalSnapshot(instrumentFile,copy)) return 3;
+        } else if(result.written) return 3;
     }
     return result.written && (request.codec == VideoCodec::passthrough || result.decoded) ? 0 : 1;
 }
@@ -322,7 +335,8 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     std::unique_ptr<SignalPanel> instrument;
     if (request.media.instrument) {
         instrument = std::make_unique<SignalPanel>(request.media.instrument, QFileInfo(instrumentFile).absolutePath(), &display);
-        instrument->findChild<QComboBox*>(QStringLiteral("signalView"))->setCurrentIndex(1);
+        instrument->findChild<QComboBox*>(QStringLiteral("signalView"))->setCurrentIndex(
+            request.media.link.carrier.mode==psk::SyncMode::ideal ? 1 : 8);
         if (fullscreen) {
             const auto available = display.screen()->availableGeometry();
             instrument->move(available.right() - instrument->width() - 24, available.bottom() - instrument->height() - 24);
@@ -566,6 +580,8 @@ static int runLab(QApplication& app)
         return checkReplayImport(window, arguments.at(2), arguments.at(3));
     if (arguments.value(1) == QStringLiteral("--runtime-log-ui")) return checkRuntimeLog(window);
     if (arguments.value(1) == QStringLiteral("--instrument-ui")) return checkSignalPanel(window, arguments.value(2));
+    if (arguments.value(1) == "--carrier-ui" && arguments.size()==4)
+        return checkCarrierControls(window,arguments.at(2),arguments.at(3));
     if (arguments.value(1) == QStringLiteral("--spectrum-study-ui")) return checkSpectrumStudy(window, arguments.value(2));
     if (arguments.value(1) == QStringLiteral("--live-controls-ui") && arguments.size() == 4)
         return checkLiveControls(window, arguments.at(2), arguments.at(3));

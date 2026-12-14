@@ -203,6 +203,7 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
     int lastProgress = -1;
     psk::PacketObservation observation;
     if (request.instrument) observation = {request.instrument.get(), fileSignalSource(source, video)};
+    bool instrumentStarted=false;
     do {
         if (cancelled && cancelled()) {
             output.cancelWriting();
@@ -222,14 +223,27 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
         const bool last = input.atEnd();
         psk::Delivery frame;
         auto link = request.link;
+        quint64 revision=0;
+        if(request.carrierControls) {
+            const std::lock_guard lock(request.carrierControls->mutex);
+            link.carrier=request.carrierControls->settings;
+            revision=request.carrierControls->revision;
+        }
         link.radio.startSeconds += result.samples / link.sampleRate;
         try {
             auto tap = observation;
+            if(!instrumentStarted && tap.monitor && tap.monitor->active()) {
+                tap.monitor->clear(tap.source);
+                instrumentStarted=true;
+            }
             auto iq = request.experiment ? request.experiment->taps() : nullptr;
             tap.iq = iq.get();
             const auto seq = static_cast<std::uint32_t>(result.frames);
             frame = psk::transmit(link, payload, seq, last, tap);
-            if (request.experiment) request.experiment->packet(link,0,seq,last,bytes,frame,iq,frame.milliseconds);
+            const bool valid=frame.valid && frame.finalFrame==last;
+            result.carrierHistory.append(seq,frame.carrier,valid);
+            if(instrumentStarted) request.instrument->recordCarrier(observation.source,seq,frame.carrier,valid);
+            if (request.experiment) request.experiment->packet(link,revision,seq,last,bytes,frame,iq,frame.milliseconds);
         } catch (const std::exception& error) {
             result.message = QString::fromUtf8(error.what());
             return result;
@@ -254,7 +268,7 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
             result.recoveredBytes += length;
         } else {
             ++result.dropped;
-            diagnostics::packetRejected(request, nullptr, link, 0, static_cast<quint32>(result.frames - 1),
+            diagnostics::packetRejected(request, nullptr, link, revision, static_cast<quint32>(result.frames - 1),
                                         last, bytes, frame, result.dropped, input.pos(), result.sourceBytes);
         }
         const int percent = result.sourceBytes > 0
@@ -335,6 +349,7 @@ bool writeMediaReport(const QString& filename, const MediaRequest& request, cons
         {"seed", static_cast<qint64>(cfg.seed)}, {"sample_snr_db", cfg.sampleSnrDb}, {"sample_rate_hz", cfg.sampleRate},
         {"echo_gain", cfg.echoGain}, {"echo_samples", cfg.echoSamples}, {"fade_depth", cfg.fadeDepth},
         {"radio",m8::radioJson(cfg.radio)},
+        {"carrier",carrierJson(cfg.carrier)},{"carrier_history",carrierSummary(result.carrierHistory)},
         {"backend", cfg.backend == psk::Backend::cuda ? "CUDA" : "CPU"},
         {"codec", static_cast<int>(request.codec)}, {"video_height", request.videoHeight}, {"video_fps", request.videoFps}
     };

@@ -210,12 +210,31 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     instrumentButton->setCheckable(true);
     instrumentButton->setToolTip(QStringLiteral("显示或收起信号分析（Ctrl+I）"));
     topLine->addWidget(instrumentButton);
+    auto* pllButton=button(QStringLiteral("锁相环"),"pllButton");
+    pllButton->setToolTip(QStringLiteral("查看载波同步状态与鉴相误差（Ctrl+L）"));
+    topLine->addWidget(pllButton);
     signalPanel_ = new SignalPanel(instrument_, outputRoot_, this, [this]() -> std::optional<psk::SignalSource> {
         if (livePage_ && workspaces_->currentWidget() == livePage_) return livePage_->signalSource();
+        if (page_ == 1) return psk::SignalSource::ber;
+        if (page_ == 0 && hasRun()) return observations_.run.carrier.settings.mode == psk::SyncMode::closed
+            ? psk::SignalSource::professionalPsk : psk::SignalSource::basicPsk;
         if (page_ == 5) return psk::SignalSource::multiplex;
         return std::nullopt;
     });
     connect(instrumentButton, &QPushButton::toggled, this, &Window::setSignalPanelVisible);
+    connect(pllButton,&QPushButton::clicked,this,[this,instrumentButton]{
+        if(page_==4) {
+            if(auto* plot=workspaces_->currentWidget()->findChild<QComboBox*>("m8Plot")) plot->setCurrentIndex(6);
+            return;
+        }
+        if(!instrumentButton->isChecked()) instrumentButton->click();
+        signalPanel_->findChild<QComboBox*>("signalView")->setCurrentIndex(8);
+        signalPanel_->raise();
+        signalPanel_->activateWindow();
+    });
+    auto* pllShortcut=new QShortcut(QKeySequence(QStringLiteral("Ctrl+L")),this);
+    pllShortcut->setContext(Qt::ApplicationShortcut);
+    connect(pllShortcut,&QShortcut::activated,pllButton,&QPushButton::click);
     connect(signalPanel_, &QDialog::finished, instrumentButton, [instrumentButton] { instrumentButton->setChecked(false); });
     auto* instrumentShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+I")), this);
     instrumentShortcut->setContext(Qt::ApplicationShortcut);
@@ -336,6 +355,15 @@ QWidget* Window::buildParameters()
     if (!gpuName_.isEmpty()) backend_->addItem(QStringLiteral("CUDA"));
     backend_->setToolTip(gpuName_);
     channelForm->addRow(QStringLiteral("计算后端"), backend_);
+    courseMode_=new QComboBox;
+    courseMode_->setObjectName("courseSyncMode");
+    for(auto mode:{psk::SyncMode::ideal,psk::SyncMode::open,psk::SyncMode::closed})
+        courseMode_->addItem(carrierModeLabel(mode));
+    channelForm->addRow(QStringLiteral("载波同步"),courseMode_);
+    connect(courseMode_,&QComboBox::currentIndexChanged,this,[this](int index) {
+        courseCarrier_.mode=static_cast<psk::SyncMode>(index);
+        syncChanged();
+    });
     stack->addLayout(channelForm);
     channelButton_ = button(QStringLiteral("信道与同步设置"));
     channelButton_->setObjectName(QStringLiteral("channelSettings"));
@@ -564,9 +592,19 @@ void Window::editChannel()
     rows->addRow(QStringLiteral("回波延时"), echoDelay);
     rows->addRow(QStringLiteral("周期衰落深度"), fade);
     content->addLayout(rows);
+    auto* jump=number(-180,180,5,courseCarrier_.jumpDeg," °",1);
+    auto* drift=number(-1e6,1e6,1,courseCarrier_.driftHzPerS," Hz/s",1);
+    auto* noise=number(0,180,.1,courseCarrier_.noiseDeg," °/√ms",2);
+    auto* kp=number(0,1,.01,courseCarrier_.kp,"",3);
+    auto* ki=number(0,.25,.001,courseCarrier_.ki,"",4);
+    rows->addRow(QStringLiteral("8 个数据码元后相跳"),jump);
+    rows->addRow(QStringLiteral("载波频漂"),drift);
+    rows->addRow(QStringLiteral("相位噪声"),noise);
+    rows->addRow(QStringLiteral("比例增益 Kp"),kp);
+    rows->addRow(QStringLiteral("积分增益 Ki"),ki);
     auto* enabled = new QCheckBox(QStringLiteral("启用前导捕获、Costas 环和定时跟踪"));
     enabled->setObjectName(QStringLiteral("recoverSync"));
-    enabled->setChecked(recoverSync_);
+    enabled->setChecked(courseCarrier_.mode==psk::SyncMode::closed);
     content->addWidget(enabled);
     auto* confirm = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     confirm->button(QDialogButtonBox::Ok)->setText(QStringLiteral("应用"));
@@ -583,9 +621,18 @@ void Window::editChannel()
         channel_.echoGain = echo->value();
         channel_.echoSamples = echoDelay->value();
         channel_.fadeDepth = fade->value();
-        recoverSync_ = enabled->isChecked();
-        channelButton_->setText(recoverSync_ ? QStringLiteral("信道与同步设置 · 已开启同步") : QStringLiteral("信道与同步设置"));
-        markChanged();
+        courseCarrier_.jumpDeg=jump->value();
+        courseCarrier_.noiseDeg=noise->value();
+        courseCarrier_.driftHzPerS=drift->value();
+        courseCarrier_.kp=kp->value();
+        courseCarrier_.ki=ki->value();
+        const bool impaired=phase->value()!=0 || offset->value()!=0 || ppm->value()!=0 || jump->value()!=0
+            || drift->value()!=0 || noise->value()!=0 || frameDelay->value()!=0 || delay->value()!=0;
+        courseCarrier_.mode=enabled->isChecked()?psk::SyncMode::closed :
+            (impaired || courseMode_->currentIndex()==1 ? psk::SyncMode::open : psk::SyncMode::ideal);
+        const QSignalBlocker block(courseMode_);
+        courseMode_->setCurrentIndex(int(courseCarrier_.mode));
+        syncChanged();
     }
 }
 
@@ -600,12 +647,35 @@ psk::Configuration Window::configuration() const
     config.bandwidth = bandwidth_->value();
     config.backend = backend_->currentIndex() == 0 ? psk::Backend::cpu : psk::Backend::cuda;
     config.courseWindowTarget = windowTarget_->isChecked();
-    config.recoverSync = recoverSync_;
+    config.carrier=courseCarrier_;
+    config.recoverSync = courseCarrier_.mode==psk::SyncMode::closed;
     config.channel = channel_;
+    if(courseCarrier_.mode==psk::SyncMode::ideal) {
+        config.channel.phaseDegrees=config.channel.frequencyHz=config.channel.clockPpm=0;
+        config.channel.frameDelaySymbols=0;
+        config.channel.delaySymbols=0;
+    }
+    config.carrier.hz = config.channel.frequencyHz;
+    config.carrier.phaseDeg = config.channel.phaseDegrees;
+    config.carrier.clockPpm = config.channel.clockPpm;
     config.channel.noise = noise_->isChecked();
     config.channel.ebN0Db = ebN0_->value();
     config.channel.seed = static_cast<std::uint64_t>(seed_->value());
     return config;
+}
+
+void Window::syncChanged()
+{
+    markChanged();
+    if (page_ == 0 && id_->hasAcceptableInput()) {
+        if (!runButton_->isEnabled()) repeatRun_ = true;
+        else startRun();
+    } else if (page_ == 1) {
+        // A BER curve must not mix two oscillator settings. Abandon the old
+        // scan at a point boundary, and recompute using the latest controls.
+        if (repeatSweep_) repeatSweep_->store(true);
+        else if (!sweep_.points.empty()) startSweep();
+    }
 }
 
 void Window::markChanged()
@@ -652,6 +722,10 @@ void Window::startRun()
 void Window::showRun()
 {
     runButton_->setEnabled(true);
+    if (repeatRun_) {
+        repeatRun_ = false;
+        if (page_ == 0) { startRun(); return; }
+    }
     auto result = runWatcher_.result();
     if (!result.error.isEmpty()) {
         setStatus(QStringLiteral("仿真失败  %1").arg(result.error));
@@ -857,7 +931,7 @@ void Window::updateSync()
         tracking_->setPlot(QStringLiteral("同步跟踪"), QStringLiteral("判决导向相位误差与定时环偏移"), QStringLiteral("数据码元"),
             QStringLiteral("° / %T"), {{QStringLiteral("相位误差 °"), blue, phase}, {QStringLiteral("定时偏移 %T"), teal, time}});
     } else {
-        syncStatus_->setText(QStringLiteral("理想同步接收机 · 可在信道与同步设置中启用恢复环路"));
+        syncStatus_->setText(carrierModeLabel(run.carrier.settings.mode)+QStringLiteral(" · 可在信道与同步设置中启用恢复环路"));
         tracking_->setPlot(QStringLiteral("同步跟踪"), QStringLiteral("启用同步恢复后显示跟踪轨迹"), {}, {}, {});
     }
 }
@@ -881,7 +955,7 @@ void Window::setSignalPanelVisible(bool visible)
     signalPanel_->show();
     signalPanel_->raise();
     signalPanel_->activateWindow();
-    if (page_ != 5 && workspaces_->currentWidget() != livePage_ && hasRun())
+    if (page_ == 0 && hasRun())
         instrument_->observeRun(observations_.run, runSequence_, lastRunCompleted_);
     signalPanel_->refresh();
 }

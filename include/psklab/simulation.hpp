@@ -1,8 +1,10 @@
 #pragma once
 
 #include "psklab/dsp.hpp"
+#include "psklab/carrier.hpp"
 
 #include <array>
+#include <functional>
 #include <string_view>
 
 namespace psk {
@@ -42,6 +44,7 @@ struct Configuration {
     Backend backend = Backend::cpu;
     bool recoverSync = false;
     Channel channel;
+    CarrierSettings carrier;
 };
 
 struct SyncResult {
@@ -70,6 +73,7 @@ struct Run {
     Complex decisionGain{};
     std::vector<double> decisionSample;
     SyncResult sync;
+    CarrierReport carrier;
     std::string recoveredId;
     std::size_t bitErrors = 0;
     int samplesPerSymbol = 0;
@@ -115,6 +119,7 @@ Signal channelNoise(const Run& run);
 Signal reconstructedSymbols(const Run& run);
 PassbandSpectrumStudy studyPassbandSpectra(const Run& run);
 std::vector<ErrorPoint> sweep(Configuration config, const std::vector<int>& rates,
-                              const std::vector<double>& levels, std::size_t bitCount);
+                              const std::vector<double>& levels, std::size_t bitCount,
+                              const std::function<bool(const Run&)>& onPoint = {});
 
 } // namespace psk

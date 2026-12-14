@@ -1,6 +1,7 @@
 #pragma once
 
 #include "media.hpp"
+#include "carrier_report.hpp"
 #include <QImage>
 #include <QJsonObject>
 #include <QVector>

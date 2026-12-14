@@ -323,6 +323,7 @@ void Page::read()
     opt.link.echoGain=echo->value();
     opt.link.echoSamples=delay->value();
     opt.link.radio=radio->settings();
+    opt.link.carrier=radio->carrier();
     if (session) {
         const std::lock_guard lock(session->gate);
         opt.revision=session->settings.revision+1;
@@ -511,17 +512,21 @@ int checkUi(QWidget& window, const QString& screenshot)
     qputenv("PSKLAB_EXPERIMENT_DIR",folder.path().toUtf8());
     main.findChild<QComboBox*>("m8Recording")->setCurrentIndex(1);
     page->findChild<QComboBox*>("radioModel")->setCurrentIndex(2);
+    page->findChild<QComboBox*>("carrierMode")->setCurrentIndex(2);
+    page->findChild<QDoubleSpinBox*>("carrierHz")->setValue(350);
     page->findChild<QSpinBox*>("serviceSeconds")->setValue(3);
     auto* button=page->findChild<QPushButton*>("serviceStart");
     button->click();
     QTimer::singleShot(600,page,[page] {
         page->findChild<QCheckBox*>("serviceAlarm")->setChecked(true);
+        page->findChild<QDoubleSpinBox*>("carrierJump")->setValue(65);
         page->findChild<QComboBox*>("serviceRate")->setCurrentIndex(1);
     });
     if (!wait([&]{return !page->running();})) return 4;
     const auto& state=page->result.last;
     if (!state.error.isEmpty() || state.frame.isNull() || state.temperature<35 || state.settings.link.sampleRate!=500000
-        || !state.flow[telemetry].complete || !state.flow[bulk].discarded || !button->isEnabled()) return 5;
+        || !state.flow[telemetry].complete || !state.flow[bulk].discarded || !button->isEnabled()
+        || !state.carrierHistory.relocks || !state.carrierHistory.losses) return 5;
     if (!screenshot.isEmpty() && (QFileInfo::exists(screenshot) || !main.grab().save(screenshot))) return 6;
     auto* view=page->findChild<QComboBox*>("servicePlot");
     for (int i=1;i<view->count();++i) {

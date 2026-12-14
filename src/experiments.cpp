@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "carrier_report.hpp"
 #include "diagnostics.hpp"
 
 #include <QCheckBox>
@@ -135,12 +136,19 @@ void Window::startSweep()
     sweepButton_->setEnabled(false);
     sweepNote_->setText(QStringLiteral("正在计算 %1 个参数组合…").arg(rates.size() * levels.size()));
     setStatus(QStringLiteral("正在扫描 Eb/N₀…"));
-    sweepWatcher_.setFuture(QtConcurrent::run([config, rates, count] {
+    repeatSweep_ = std::make_shared<std::atomic_bool>(false);
+    instrument_->clear(psk::SignalSource::ber);
+    sweepWatcher_.setFuture(QtConcurrent::run([config, rates, count, monitor=instrument_, repeat=repeatSweep_] {
         SweepResult result;
         result.config = config;
         result.config.channel.noise = true;
         try {
-            result.points = psk::sweep(config, rates, levels, count);
+            std::uint64_t point = 0;
+            result.points = psk::sweep(config, rates, levels, count, [&](const psk::Run& run) {
+                if (repeat->load()) return false;
+                monitor->observeRun(run, ++point, std::chrono::system_clock::now(), true);
+                return true;
+            });
         } catch (const std::exception& error) {
             result.error = QString::fromUtf8(error.what());
             diagnostics::simulationFailure("ber", result.error, result.config, static_cast<int>(count), rates.size() > 1);
@@ -152,6 +160,9 @@ void Window::startSweep()
 void Window::showSweep()
 {
     sweepButton_->setEnabled(true);
+    const bool restart = repeatSweep_ && repeatSweep_->load();
+    repeatSweep_.reset();
+    if (restart) { startSweep(); return; }
     auto result = sweepWatcher_.result();
     if (!result.error.isEmpty()) {
         sweepNote_->setText(result.error);
@@ -290,7 +301,7 @@ void Window::exportCsv()
         write("equiprobable_bpsk", "normalized_power_per_hz", study.randomBpskPsd, static_cast<int>(psk::Psk::bpsk));
     } else if (page_ == 1) {
         const auto& cfg = sweep_.config;
-        out << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms,seed,psk_order,fir_order,filter_method,bandwidth,phase_deg,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols,course_window_target\n";
+        out << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms,seed,psk_order,fir_order,filter_method,bandwidth,phase_deg,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols,course_window_target,sync_mode,step_deg,drift_hz_s,noise_deg_sqrt_ms,pll_kp,pll_ki\n";
         for (const auto& p : sweep_.points) {
             out << p.sampleRate << ',' << p.ebN0Db << ',' << p.bits << ',' << p.errors << ',' << p.ber << ',';
             if (p.errors == 0) out << p.zeroErrorUpper95;
@@ -301,19 +312,24 @@ void Window::exportCsv()
                 << ',' << cfg.channel.phaseDegrees << ',' << cfg.channel.frequencyHz << ',' << cfg.channel.delaySymbols
                 << ',' << cfg.channel.clockPpm << ',' << cfg.channel.echoGain << ',' << cfg.channel.echoSamples << ','
                 << cfg.channel.fadeDepth << ',' << cfg.recoverSync << ',' << (cfg.backend == psk::Backend::cuda ? "CUDA" : "CPU")
-                << ',' << cfg.channel.frameDelaySymbols << ',' << cfg.courseWindowTarget << '\n';
+                << ',' << cfg.channel.frameDelaySymbols << ',' << cfg.courseWindowTarget
+                << ',' << carrierJson(cfg.carrier).value("mode").toString() << ',' << cfg.carrier.jumpDeg
+                << ',' << cfg.carrier.driftHzPerS << ',' << cfg.carrier.noiseDeg
+                << ',' << cfg.carrier.kp << ',' << cfg.carrier.ki << '\n';
         }
     } else {
         const auto& run = observations_.run;
         const auto& cfg = run.config;
-        const auto settings = QStringLiteral(",%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19\n")
+        const auto settings = QStringLiteral(",%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19,%20,%21,%22,%23,%24,%25\n")
             .arg(cfg.sampleRate).arg(cfg.filterOrder).arg(static_cast<int>(cfg.filterMethod)).arg(cfg.bandwidth)
             .arg(cfg.courseWindowTarget).arg(static_cast<int>(cfg.modulation)).arg(cfg.channel.noise)
             .arg(cfg.channel.ebN0Db).arg(cfg.channel.seed).arg(cfg.channel.phaseDegrees).arg(cfg.channel.frequencyHz)
             .arg(cfg.channel.delaySymbols).arg(cfg.channel.clockPpm).arg(cfg.channel.echoGain).arg(cfg.channel.echoSamples)
             .arg(cfg.channel.fadeDepth).arg(cfg.recoverSync).arg(cfg.backend == psk::Backend::cuda ? "CUDA" : "CPU")
-            .arg(cfg.channel.frameDelaySymbols);
-        out << "domain,node,index,x,x_unit,i,q,magnitude,phase_deg,target,fs_hz,fir_order,filter_method,bandwidth,course_window_target,psk_order,awgn,eb_n0_db,seed,phase_deg_tx,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols\n";
+            .arg(cfg.channel.frameDelaySymbols).arg(carrierJson(cfg.carrier).value("mode").toString())
+            .arg(cfg.carrier.jumpDeg).arg(cfg.carrier.driftHzPerS).arg(cfg.carrier.noiseDeg)
+            .arg(cfg.carrier.kp).arg(cfg.carrier.ki);
+        out << "domain,node,index,x,x_unit,i,q,magnitude,phase_deg,target,fs_hz,fir_order,filter_method,bandwidth,course_window_target,psk_order,awgn,eb_n0_db,seed,phase_deg_tx,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols,sync_mode,step_deg,drift_hz_s,noise_deg_sqrt_ms,pll_kp,pll_ki\n";
         for (std::size_t node = 0; node < psk::courseNodeCodes.size(); ++node) {
             const auto& waveform = observations_.waveform(node);
             const auto code = psk::courseNodeCodes[node];

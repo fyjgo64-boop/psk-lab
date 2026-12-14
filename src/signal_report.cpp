@@ -1,4 +1,5 @@
 #include "signal_report.hpp"
+#include "carrier_report.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -18,7 +19,7 @@ constexpr Label sources[]{{"basic-psk", "基础 PSK"}, {"professional-psk", "专
     {"text-file", "文本"}, {"image-file", "图片"}, {"audio-file", "音频"}, {"video-file", "视频文件"},
     {"binary-file", "其他文件"}, {"continuous-video", "连续纯视频"}, {"continuous-av", "连续音视频"},
     {"live-url", "实时流 URL"}, {"camera", "摄像头"}, {"capture-fixture", "合成采集"},
-    {"multiplex", "无线多业务"}};
+    {"multiplex", "无线多业务"}, {"ber", "误码实验"}};
 static_assert(sizeof sources / sizeof sources[0] == static_cast<std::size_t>(psk::SignalSource::count));
 
 constexpr Label modes[]{{"passband-psk", "通带 PSK"}, {"single-carrier", "单载波 PSK"},
@@ -127,6 +128,7 @@ bool writeSignalSnapshot(const QString& filename, const psk::SignalSnapshot& sna
         {"evm_reference_gain_iq", snapshot.evmReferenceGain ? QJsonValue(iq(*snapshot.evmReferenceGain)) : QJsonValue(QJsonValue::Null)},
         {"eye_available", snapshot.samplesPerSymbol > 0},
         {"eye_unavailable_reason", snapshot.fftSize ? QStringLiteral("OFDM uses parallel subcarriers. Inspect the FFT bins and equalized decisions.") : QString{}},
+        {"carrier",carrierTrace(snapshot.carrier)},{"carrier_history",carrierSummary(snapshot.carrierHistory)},
         {"signals", waveforms}, {"decisions", decisions}, {"data_tones", tones}, {"view", view}};
     QSaveFile file(filename);
     const auto data = QJsonDocument(report).toJson(QJsonDocument::Compact);

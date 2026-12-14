@@ -161,6 +161,13 @@ QWidget* Window::buildMedia()
     controls->addLayout(fields);
     packetRadio_ = new RadioControls;
     controls->addWidget(packetRadio_);
+    packetRadio_->changed=[this]{
+        const auto box=mediaRequest_.carrierControls;
+        if(!box || !mediaWatcher_.isRunning()) return;
+        const auto c=packetRadio_->carrier();
+        const std::lock_guard lock(box->mutex);
+        if(!(box->settings==c)) { box->settings=c; ++box->revision; }
+    };
     const auto suggestedOutput = [this] {
         const QFileInfo input(inputFile_->text());
         if (input.fileName().isEmpty()) return;
@@ -373,6 +380,9 @@ void Window::startMedia()
     request.link.sampleSnrDb = packetSnr_->value();
     request.link.echoGain = packetEcho_->value();
     request.link.radio = packetRadio_->settings();
+    request.link.carrier = packetRadio_->carrier();
+    request.carrierControls=std::make_shared<FileCarrierControls>();
+    request.carrierControls->settings=request.link.carrier;
     request.link.echoSamples = config.channel.echoSamples;
     request.link.fadeDepth = config.channel.fadeDepth;
     request.link.fec = fec_->isChecked();

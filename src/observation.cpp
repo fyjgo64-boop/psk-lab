@@ -54,11 +54,15 @@ void SignalMonitor::clear(SignalSource source)
 
 std::unique_ptr<SignalMonitor::Capture> SignalMonitor::begin(SignalSource source)
 {
-    if (!active_.load(std::memory_order_relaxed)) return {};
+    // A sweep is finite. Retain its latest actual point for inspection after
+    // completion, even if the instrument was opened afterwards.
+    const bool sweep = source == SignalSource::ber;
+    if (!sweep && !active()) return {};
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(mutex_);
     auto& slot = slots_.at(static_cast<std::size_t>(source));
-    if (!active_.load(std::memory_order_relaxed) || now < slot.next) return {};
+    const bool continuous = source != SignalSource::basicPsk && source != SignalSource::professionalPsk && !sweep;
+    if ((!sweep && !active()) || (continuous && now < slot.next)) return {};
     slot.next = now + observationInterval;
     auto capture = std::make_unique<Capture>();
     capture->generation = generation_;
@@ -75,7 +79,7 @@ void SignalMonitor::publish(std::unique_ptr<Capture> capture)
         std::lock_guard<std::mutex> lock(mutex_);
         auto& data = capture->snapshot;
         auto& slot = slots_.at(static_cast<std::size_t>(data.source));
-        if (capture->generation != generation_ || data.captureId < slot.firstCaptureId
+        if ((capture->generation != generation_ && data.source != SignalSource::ber) || data.captureId < slot.firstCaptureId
             || (slot.latest && slot.latest->captureId >= data.captureId)) return;
         data.sourceCaptures = ++slot.published;
         superseded = std::move(slot.latest);
@@ -83,11 +87,24 @@ void SignalMonitor::publish(std::unique_ptr<Capture> capture)
     }
 }
 
-void SignalMonitor::observeRun(const Run& run, std::uint64_t sequence,
-                              std::chrono::system_clock::time_point completed)
+void SignalMonitor::recordCarrier(SignalSource source, std::uint64_t packet, const CarrierReport& result, bool valid)
 {
-    if (!active_.load(std::memory_order_relaxed)) return;
-    const auto source = run.config.recoverSync ? SignalSource::professionalPsk : SignalSource::basicPsk;
+    std::lock_guard<std::mutex> lock(mutex_);
+    slots_.at(static_cast<std::size_t>(source)).history.append(packet, result, valid);
+}
+
+CarrierHistory SignalMonitor::carrierHistory(SignalSource source) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return slots_.at(static_cast<std::size_t>(source)).history;
+}
+
+void SignalMonitor::observeRun(const Run& run, std::uint64_t sequence,
+                              std::chrono::system_clock::time_point completed, bool sweepPoint)
+{
+    if (!sweepPoint && !active()) return;
+    const auto source = sweepPoint ? SignalSource::ber : run.carrier.settings.mode==SyncMode::closed
+        ? SignalSource::professionalPsk : SignalSource::basicPsk;
     const auto previous = latest(source);
     if (previous && previous->sequence == sequence) return;
     auto capture = begin(source);
@@ -95,6 +112,8 @@ void SignalMonitor::observeRun(const Run& run, std::uint64_t sequence,
     auto& data = capture->snapshot;
     data.capturedAt = completed;
     data.sequence = sequence;
+    data.carrier = run.carrier;
+    data.carrierHistory.append(sequence,run.carrier,run.bitErrors==0);
     data.sampleRate = run.config.sampleRate;
     data.backend = run.config.backend;
     data.samplesPerSymbol = run.samplesPerSymbol;

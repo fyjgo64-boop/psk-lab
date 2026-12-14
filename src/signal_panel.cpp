@@ -1,6 +1,7 @@
 #include "signal_panel.hpp"
 #include "plot.hpp"
 #include "signal_report.hpp"
+#include "carrier_report.hpp"
 
 #include <QComboBox>
 #include <QDir>
@@ -9,6 +10,7 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QPushButton>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTimer>
@@ -24,8 +26,10 @@ using psk::SignalNode;
 using psk::SignalSnapshot;
 using psk::SignalSource;
 
-enum class View { time, spectrum, eye, constellation, snr, evm, modulation, decisionEvm };
-constexpr const char* viewCodes[]{"time", "spectrum", "eye", "constellation", "snr", "evm", "modulation", "decision-evm"};
+enum class View { time, spectrum, eye, constellation, snr, evm, modulation, decisionEvm, carrier, state };
+constexpr const char* viewCodes[]{"time", "spectrum", "eye", "constellation", "snr", "evm", "modulation", "decision-evm","pll"};
+const QStringList carrierFields{QStringLiteral("鉴相误差"),QStringLiteral("频偏估计"),QStringLiteral("NCO 相位"),
+    QStringLiteral("观测质量"),QStringLiteral("定时偏移")};
 const QColor teal("#4addcd");
 const QColor blue("#8aa9ff");
 const QColor amber("#f1b777");
@@ -167,8 +171,44 @@ Chart decisionEvmChart(const SignalSnapshot& data)
     return chart;
 }
 
+Chart carrierChart(const SignalSnapshot& data,int field)
+{
+    const auto& c=data.carrier;
+    const QStringList units{QStringLiteral("相位误差 / °"),QStringLiteral("频偏 / Hz"),QStringLiteral("相位 / °"),
+        QStringLiteral("质量"),QStringLiteral("偏移 / 样点")};
+    const bool state=field<0;
+    Chart chart{state ? QStringLiteral("0 捕获中    1 跟踪    2 失锁    3 重新锁定    5 开环观测")
+                      : QStringLiteral("训练相关 %1   粗估 %2 Hz   峰值误差 %3°").arg(c.correlation,0,'f',3)
+                          .arg(c.coarseHz,0,'f',2).arg(c.peakErrorDeg,0,'f',2),
+        data.fftSize ? QStringLiteral("包内 OFDM 符号") : QStringLiteral("包内码元（含跟踪导频）"),
+        state ? QStringLiteral("环路状态") : units.value(field),{}};
+    Trace line{{},state?blue:teal,{},Qt::SolidLine,c.points.size()<160};
+    Trace lost{QStringLiteral("失锁"),QColor("#ff866b"),{},Qt::SolidLine,true,true};
+    Trace back{QStringLiteral("重新锁定"),teal,{},Qt::SolidLine,true,true};
+    auto prev=psk::LockState::acquiring;
+    for(const auto& p:c.points) {
+        if(!state && !p.symbol) continue;
+        const double values[]{p.errorDeg,p.estimateHz,p.ncoDeg,p.quality,p.timingSamples};
+        const double v=state?int(p.state):values[field];
+        const double x=double(p.symbol);
+        if(state && !line.points.isEmpty() && p.state!=prev) line.points.emplace_back(x,int(prev));
+        line.points.emplace_back(x,v);
+        if(state && p.state!=prev) {
+            if(p.state==psk::LockState::lost) lost.points.emplace_back(x,v);
+            if(p.state==psk::LockState::relocked) back.points.emplace_back(x,v);
+        }
+        prev=p.state;
+    }
+    chart.traces.append(std::move(line));
+    if(!lost.points.isEmpty()) chart.traces.append(std::move(lost));
+    if(!back.points.isEmpty()) chart.traces.append(std::move(back));
+    return chart;
+}
+
 Chart chartFor(const SignalSnapshot& data, View view, SignalNode node)
 {
+    if(view==View::state) return carrierChart(data,-1);
+    if(view==View::carrier) return carrierChart(data,0);
     if (view == View::constellation) return constellationChart(data, node);
     if (view == View::decisionEvm) return decisionEvmChart(data);
     if (view >= View::snr) return toneChart(data, view);
@@ -190,6 +230,21 @@ void drawRecordedSignal(Plot& plot, const psk::SignalSnapshot& signal, int view,
                         psk::SignalNode node, const QString& title, bool keepScale)
 {
     auto chart = chartFor(signal,static_cast<View>(view),node);
+    if (view == int(View::carrier) || view == int(View::state)) {
+        if (signal.carrier.points.empty()) {
+            plot.setPlot(title,QStringLiteral("理想同步旁路，无环路观测值"),{},{},{});
+            return;
+        }
+        auto bounds=Plot::dataExtent(chart.traces);
+        bounds.setLeft(0);
+        bounds.setRight(std::max(1.,double(signal.carrier.points.back().symbol)));
+        if (view == int(View::state)) {
+            bounds.setTop(-.25);
+            bounds.setBottom(signal.carrier.settings.mode == psk::SyncMode::open ? 5.35 : 3.3);
+        }
+        plot.setPlot(title,chart.detail,chart.xLabel,chart.yLabel,std::move(chart.traces),bounds,false,keepScale);
+        return;
+    }
     plot.setPlot(title, chart.detail, chart.xLabel, chart.yLabel, std::move(chart.traces), {}, false, keepScale);
 }
 
@@ -222,7 +277,7 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
         source_->addItem(signalSourceName(static_cast<SignalSource>(i)), i);
     view_->addItems({QStringLiteral("时域 I/Q"), QStringLiteral("FFT 频谱"), QStringLiteral("眼图"),
         QStringLiteral("判决星座"), QStringLiteral("子载波 SNR"), QStringLiteral("子载波 EVM"), QStringLiteral("子载波调制阶数"),
-        QStringLiteral("判决 EVM")});
+        QStringLiteral("判决 EVM"),QStringLiteral("锁相环 · PLL")});
     auto* selectors = new QHBoxLayout;
     selectors->addWidget(new QLabel(QStringLiteral("业务")));
     selectors->addWidget(source_, 1);
@@ -239,6 +294,18 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     measurements_->setWordWrap(true);
     layout->addWidget(details_);
     layout->addWidget(measurements_);
+    lockEvents_=new QLabel;
+    lockEvents_->setObjectName("pllEvents");
+    lockEvents_->setWordWrap(true);
+    lockEvents_->hide();
+    layout->addWidget(lockEvents_);
+    lockPlot_=new Plot;
+    lockPlot_->setObjectName("pllStates");
+    lockPlot_->setMinimumHeight(180);
+    lockPlot_->setMaximumHeight(260);
+    lockPlot_->enableRealtimeDrawing();
+    lockPlot_->hide();
+    layout->addWidget(lockPlot_, 1);
     placeholder_->setAlignment(Qt::AlignCenter);
     placeholder_->setWordWrap(true);
     placeholder_->setMargin(28);
@@ -269,9 +336,22 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     timer_->setInterval(static_cast<int>(psk::observationInterval.count()));
     connect(timer_, &QTimer::timeout, this, &SignalPanel::refresh);
     connect(source_, &QComboBox::currentIndexChanged, this, &SignalPanel::refresh);
-    connect(view_, &QComboBox::currentIndexChanged, this, [this] { updateNodes(); redraw(false); });
+    connect(view_, &QComboBox::currentIndexChanged, this, [this] {
+        if (view_->currentIndex() == int(View::carrier) && !isMaximized()) {
+            const auto area = screen()->availableGeometry();
+            const int target = std::min(820, area.height() - 64);
+            if (height() < target) {
+                resize(width(), target);
+                if (frameGeometry().bottom() > area.bottom())
+                    move(x(), std::max(area.top(), area.bottom() - frameGeometry().height()));
+            }
+        }
+        updateNodes();
+        redraw(false);
+    });
     connect(node_, &QComboBox::currentIndexChanged, this, [this] { redraw(false); });
     connect(reset, &QPushButton::clicked, plot_, &Plot::resetScale);
+    connect(reset, &QPushButton::clicked, lockPlot_, &Plot::resetScale);
     connect(freeze_, &QPushButton::toggled, this, &SignalPanel::setFrozen);
     connect(export_, &QPushButton::clicked, this, [this] {
         const auto name = QStringLiteral("signal-%1-%2.json").arg(signalSourceCode(snapshot_->source)).arg(snapshot_->captureId);
@@ -317,12 +397,16 @@ void SignalPanel::refresh()
     const auto source = selected >= 0 ? std::optional{static_cast<SignalSource>(selected)}
         : activeSource_ ? activeSource_() : std::nullopt;
     auto next = monitor_->latest(source);
-    if (next == snapshot_) return;
+    auto history=next && next->mode!=psk::SignalMode::passbandPsk
+        ? monitor_->carrierHistory(next->source) : next ? next->carrierHistory : psk::CarrierHistory{};
+    const bool sameSnapshot = next == snapshot_;
+    if (sameSnapshot && (view_->currentIndex() != int(View::carrier) || history.packets==history_.packets)) return;
+    history_=std::move(history);
     const bool sameLink = next && snapshot_ && next->source == snapshot_->source && next->mode == snapshot_->mode
         && next->sampleRate == snapshot_->sampleRate;
     const auto previousNode = node_->currentData();
     snapshot_ = std::move(next);
-    if (snapshot_) ++rendered_;
+    if (snapshot_ && !sameSnapshot) ++rendered_;
     if (!sameLink) updateNodes();
     redraw(sameLink && node_->currentData() == previousNode);
 }
@@ -335,6 +419,12 @@ void SignalPanel::updateNodes()
     node_->setEnabled(false);
     if (!snapshot_) return;
     const auto view = static_cast<View>(view_->currentIndex());
+    if(view==View::carrier) {
+        for(int i=0;i<carrierFields.size();++i) node_->addItem(carrierFields[i],100+i);
+        node_->setCurrentIndex(std::max(0,node_->findData(previous)));
+        node_->setEnabled(true);
+        return;
+    }
     const auto add = [this](SignalNode node) {
         node_->addItem(signalNodeName(node, snapshot_->mode), static_cast<int>(node));
     };
@@ -361,6 +451,9 @@ void SignalPanel::updateNodes()
 
 void SignalPanel::redraw(bool keepScale)
 {
+    const bool pll=snapshot_ && view_->currentIndex()==int(View::carrier);
+    lockPlot_->setVisible(pll && !snapshot_->carrier.points.empty());
+    lockEvents_->setVisible(pll);
     export_->setEnabled(static_cast<bool>(snapshot_));
     if (!snapshot_) {
         details_->setText(QStringLiteral("等待所选业务采样"));
@@ -390,6 +483,34 @@ void SignalPanel::redraw(bool keepScale)
     }
     measurements_->setText(stats.join(QStringLiteral("   /   ")));
 
+    if(pll) {
+        const auto& c=snapshot.carrier;
+        QStringList tail;
+        for(auto i=history_.events.size()>5 ? history_.events.size()-5 : 0;i<history_.events.size();++i) {
+            const auto& ev=history_.events[i];
+            tail<<QStringLiteral("%1/%2 %3").arg(ev.packet).arg(ev.symbol).arg(carrierStateLabel(ev.state));
+        }
+        lockEvents_->setText(QStringLiteral("%1 · %2   |   累计失锁 %3 次   重新锁定 %4 次   |   快照频偏估计 %5 Hz\n最近事件（分组/符号）   %6")
+            .arg(carrierModeLabel(c.settings.mode),carrierStateLabel(c.state)).arg(history_.losses).arg(history_.relocks)
+            .arg(c.lastHz,0,'f',2).arg(tail.join(QStringLiteral(" → "))));
+        if(c.points.empty()) {
+            placeholder_->setText(QStringLiteral("理想同步旁路。选择非理想模式并收发，查看真实的鉴相与反馈记录。"));
+            contents_->setCurrentWidget(placeholder_);
+            return;
+        }
+        contents_->setCurrentWidget(plot_);
+        const auto field=std::max(0,node_->currentIndex());
+        auto state=carrierChart(snapshot,-1);
+        auto track=carrierChart(snapshot,field);
+        auto bounds=Plot::dataExtent(track.traces);
+        bounds.setLeft(0);
+        bounds.setRight(std::max(1.,double(c.points.back().symbol)));
+        lockPlot_->setPlot(QStringLiteral("锁相环状态"),state.detail,state.xLabel,state.yLabel,std::move(state.traces),
+                           QRectF(0,-.25,bounds.width(),c.settings.mode==psk::SyncMode::open?5.6:3.55),false,keepScale);
+        plot_->setPlot(carrierFields[field],track.detail,track.xLabel,track.yLabel,std::move(track.traces),bounds,false,keepScale);
+        return;
+    }
+
     const auto view = static_cast<View>(view_->currentIndex());
     if (node_->currentIndex() < 0) {
         placeholder_->setText(view == View::eye ? eyeReason()
@@ -414,7 +535,9 @@ bool SignalPanel::exportSnapshot(const QString& filename) const
     if (!snapshot_) return false;
     const auto view = static_cast<View>(view_->currentIndex());
     QJsonObject display{{"kind", QString::fromLatin1(viewCodes[view_->currentIndex()])}, {"frozen", freeze_->isChecked()}};
-    if (node_->currentIndex() >= 0) {
+    if(view==View::carrier) {
+        display.insert("field",node_->currentText());
+    } else if (node_->currentIndex() >= 0) {
         const auto node = static_cast<SignalNode>(node_->currentData().toInt());
         const auto chart = chartFor(*snapshot_, view, node);
         display.insert(QStringLiteral("node"), signalNodeCode(node));
@@ -433,5 +556,7 @@ bool SignalPanel::exportSnapshot(const QString& filename) const
             display.insert(QStringLiteral("graph_paint_peak_ms"), plot_->peakPaintMs());
         }
     } else display.insert(QStringLiteral("unavailable_reason"), placeholder_->text());
-    return writeSignalSnapshot(filename, *snapshot_, rendered_, display);
+    auto copy=*snapshot_;
+    copy.carrierHistory=history_;
+    return writeSignalSnapshot(filename,copy,rendered_,display);
 }

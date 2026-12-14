@@ -65,6 +65,7 @@ private:
     void editChannel();
     psk::Configuration configuration() const;
     void markChanged();
+    void syncChanged();
     void startRun();
     void showRun();
     void updateWave();
@@ -88,11 +89,14 @@ private:
     QString gpuName_;
     QString outputRoot_;
     psk::Channel channel_;
-    bool recoverSync_ = false;
+    psk::CarrierSettings courseCarrier_;
+    QComboBox* courseMode_=nullptr;
     int selectedNode_ = 2;
     int selectedFilter_ = 0;
     bool phaseView_ = false;
     bool dirty_ = false;
+    bool repeatRun_ = false;
+    std::shared_ptr<std::atomic_bool> repeatSweep_;
     bool closeWhenIdle_ = false;
     int page_ = 0;
 

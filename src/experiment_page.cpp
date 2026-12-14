@@ -1,4 +1,5 @@
 #include "experiment.hpp"
+#include "radio_controls.hpp"
 #include "resource_trace.hpp"
 #include "services.hpp"
 #include "diagnostics.hpp"
@@ -295,10 +296,11 @@ private:
     QComboBox* sync_ = combo({QStringLiteral("收发时刻"),QStringLiteral("码流同 PTS"),QStringLiteral("原片同 PTS"),
                               QStringLiteral("帧与分组联动")},"m8Sync");
     QComboBox* plotMode_ = combo({QStringLiteral("频谱与星座"),QStringLiteral("收发波形"),QStringLiteral("收发频谱"),
-        QStringLiteral("均衡与判决"),QStringLiteral("信道与载波"),QStringLiteral("眼图与 EVM")},"m8Plot");
+        QStringLiteral("均衡与判决"),QStringLiteral("信道与载波"),QStringLiteral("眼图与 EVM"),QStringLiteral("锁相环 · PLL")},"m8Plot");
     QComboBox* mode_ = combo(modes,"m8Mode");
     QComboBox* psk_ = combo({"BPSK","QPSK","8PSK"},"m8Psk");
     QComboBox* backend_ = combo({"CPU","CUDA"},"m8Backend");
+    CarrierControls* carrier_=new CarrierControls;
     QDoubleSpinBox* snr_ = new QDoubleSpinBox;
     QDoubleSpinBox* echo_ = new QDoubleSpinBox;
     QSpinBox* delay_ = new QSpinBox;
@@ -397,6 +399,16 @@ Page::Page(QWidget* parent) : QWidget(parent)
     selector->addWidget(iq_,1);
     selector->addWidget(counts_,1);
     content->addLayout(selector);
+    carrier_->hide();
+    content->addWidget(carrier_);
+    carrier_->changed=[this]{
+        if(ready() && current_>=0 && !compare_.isRunning() && plotMode_->currentIndex()==6) {
+            pause();
+            override_=alternative();
+            batchResult_={};
+            renderPacket(false);
+        }
+    };
     auto* controls = new QHBoxLayout;
     snr_->setRange(-30,60);
     snr_->setSuffix(" dB");
@@ -451,7 +463,10 @@ Page::Page(QWidget* parent) : QWidget(parent)
     connect(prevPacket,&QPushButton::clicked,this,[this]{step(true,-1);});
     connect(nextPacket,&QPushButton::clicked,this,[this]{step(true,1);});
     connect(sync_,&QComboBox::currentIndexChanged,this,[this]{showTime(cursor_);});
-    connect(plotMode_,&QComboBox::currentIndexChanged,this,[this]{refreshPlots(false);});
+    connect(plotMode_,&QComboBox::currentIndexChanged,this,[this](int i){
+        carrier_->setVisible(i==6);
+        refreshPlots(false);
+    });
     connect(mode_,&QComboBox::currentIndexChanged,this,[this]{psk_->setEnabled(mode_->currentIndex()!=2);});
     connect(run_,&QPushButton::clicked,this,[this]{
         if (timer_.isActive()) {pause();return;}
@@ -832,6 +847,7 @@ void Page::showTime(qint64 us,int pinned)
 
 void Page::setControls(const psk::LinkConfig& c)
 {
+    carrier_->restore(c.carrier);
     mode_->setCurrentIndex(int(c.mode));
     psk_->setCurrentIndex(int(c.modulation)==2?0:int(c.modulation)==4?1:2);
     psk_->setEnabled(c.mode!=psk::PhysicalLink::adaptiveOfdm);
@@ -845,6 +861,7 @@ void Page::setControls(const psk::LinkConfig& c)
 psk::LinkConfig Page::alternative() const
 {
     auto c=trial_.link;
+    c.carrier=carrier_->settings();
     c.mode=static_cast<psk::PhysicalLink>(mode_->currentIndex());
     c.modulation=static_cast<psk::Psk>(2<<psk_->currentIndex());
     c.sampleSnrDb=snr_->value();
@@ -884,7 +901,7 @@ void Page::renderPacket(bool keepScale)
         .arg(n).arg(r.bytes-n).arg(m.value("sample").toInteger()).arg(m.value("air").toDouble()/1000,0,'f',3)
         .arg(m.value("delay_ms").toDouble(),0,'f',2).arg(m.value("queued").toDouble()/1024,0,'f',1)
         .arg(result.value("errors").toInteger()).arg(result.value("bits").toInteger()).arg(result.value("corrections").toInteger());
-    if (link.contains("radio")) {
+    if (link.contains("radio") && link.value("radio").toObject().value("model")!="none") {
         const auto radio = link.value("radio").toObject();
         line += QStringLiteral("\n%1  ·  %2 km/h  ·  %3 Hz  ·  t=%4 ms")
             .arg(radio.value("model") == "rayleigh" ? QStringLiteral("瑞利") : QStringLiteral("莱斯"))
@@ -950,6 +967,10 @@ void Page::refreshPlots(bool keepScale)
         else draw(rx_,6,N::dataTones,QStringLiteral("载波调制分配"));
         break;
     }
+    case 6:
+        draw(tx_,9,N::decision,QStringLiteral("锁相环状态"));
+        draw(rx_,8,N::decision,QStringLiteral("鉴相误差"));
+        break;
     default:
         if (single) draw(tx_,2,N::rxMatched,QStringLiteral("匹配滤波眼图"));
         else draw(tx_,4,N::dataTones,QStringLiteral("OFDM 子载波信噪比"));
@@ -1249,7 +1270,18 @@ int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot
     if (a.header.value("source")!="file" && (!page->bothImages() || a.videoBlocks.isEmpty())) return 5;
     if (page->trial().hasIq && !page->trial().equalIq) return 6;
     auto* plot=page->findChild<QComboBox*>("m8Plot");
-    for (int i=5;i>=0;--i) {plot->setCurrentIndex(i);QApplication::processEvents();}
+    const auto carrier=page->trial().link.carrier;
+    if (carrier.mode==psk::SyncMode::closed) {
+        plot->setCurrentIndex(6);
+        const auto& baseline=page->trial().snapshot.carrier;
+        if (baseline.points.empty() || !(baseline.settings==carrier)) return 14;
+        page->findChild<QComboBox*>("carrierMode")->setCurrentIndex(1);
+        if (page->trial().snapshot.carrier.state!=psk::LockState::open) return 15;
+        page->findChild<QPushButton*>("m8Original")->click();
+        if (!(page->trial().link.carrier==carrier) || !page->trial().matches
+            || (page->trial().hasIq && !page->trial().equalIq)) return 16;
+    }
+    for (int i=6;i>=0;--i) {plot->setCurrentIndex(i);QApplication::processEvents();}
     const auto original=page->trial().link.sampleSnrDb;
     page->findChild<QDoubleSpinBox*>("m8Snr")->setValue(original<0?37:-8);
     page->findChild<QPushButton*>("m8Apply")->click();

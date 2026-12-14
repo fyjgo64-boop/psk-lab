@@ -73,7 +73,7 @@ if ($Source) {
     $Source = (Get-Item -LiteralPath $Source).FullName
     $cases = @('gpu','economy')
 } else {
-    $cases = @('file','weak','rician')
+    $cases = @('file','weak','rician','carrier')
     $inputPath = Join-Path $root 'fixture.bin'
     [IO.File]::WriteAllText($inputPath,'M8_PRIVATE_PAYLOAD' * 260)
     $private = @('--live','synthetic',"$root/blocked.mkv",'hevc','360','30','3','900','4')
@@ -91,6 +91,9 @@ foreach ($case in $cases) {
     } else {
         $argsForFile = @('--transfer',$inputPath,"$dir/received.bin",'raw','0','0','0','adaptive','experiment-full')
         if ($case -eq 'rician') { $argsForFile += @('fading=rician','speed-kmh=3','k-db=10') }
+        if ($case -eq 'carrier') {
+            $argsForFile += @('sync=closed','cfo-hz=2500','phase-deg=35','phase-step=65','pll-ki=0.012')
+        }
         if ($case -eq 'weak') { Invoke-ExperimentProcess $dir ($argsForFile+'poor-channel') 1 }
         else { Invoke-ExperimentProcess $dir $argsForFile }
     }
@@ -98,6 +101,14 @@ foreach ($case in $cases) {
     if ($items.Count -ne 1) { throw 'Missing or duplicate experiment.' }
     $path = $items[0].FullName
     $result = Read-Experiment $path
+    if ($case -eq 'carrier') {
+        $report = Get-Content -LiteralPath "$dir/received.bin.json" -Raw | ConvertFrom-Json
+        $history = $report.carrier_history
+        if ($report.carrier.ki -ne 0.012 -or $history.locked_packets -ne $result.Count.packet -or
+            $history.losses -ne $result.Count.packet -or $history.relocks -ne $history.losses) {
+            throw 'Missing carrier observations in the recorded file experiment.'
+        }
+    }
     if ($Source) {
         if ($result.Count.rx -lt 180 -or $result.Count.tx -ne $result.Count.original -or
             $result.Count.tx -ne $result.Count.block -or $result.Summary.rejected -lt 1 -or

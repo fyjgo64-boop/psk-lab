@@ -8,9 +8,18 @@
 #include <QUuid>
 
 #include <functional>
+#include <mutex>
 
 enum class VideoCodec { passthrough, hevc, av1 };
 namespace m8 { class Recorder; }
+
+// The file worker reads this mailbox only at a packet boundary. No worker
+// touches a QWidget and previously submitted packets remain reproducible.
+struct FileCarrierControls {
+    std::mutex mutex;
+    psk::CarrierSettings settings;
+    quint64 revision=0;
+};
 
 // Empty optional outputs are ignored. Read-only inputs may refer to the same file.
 bool checkOutputPaths(const QStringList& inputs, const QStringList& outputs);
@@ -27,6 +36,7 @@ struct MediaRequest {
     QString runId = QUuid::createUuid().toString(QUuid::Id128);
     std::shared_ptr<m8::Recorder> experiment;
     bool multiplex = false;
+    std::shared_ptr<FileCarrierControls> carrierControls;
 };
 
 struct MediaResult {
@@ -51,6 +61,7 @@ struct MediaResult {
     bool written = false;
     bool decoded = false;
     bool cancelled = false;
+    psk::CarrierHistory carrierHistory;
 };
 
 using TransferProgress = std::function<void(int percent, const QString& phase)>;

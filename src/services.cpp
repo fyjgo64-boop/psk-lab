@@ -408,6 +408,7 @@ QByteArray report(const Snapshot& snap, const QJsonArray& changes, qint64 trunca
     for (auto p:snap.spectrum) psd.append(QJsonArray{p.x(),p.y()});
     return QJsonDocument(QJsonObject{{"schema","psklab-m9-1"},{"duration_s",snap.now},{"busy_s",snap.busy},
         {"wall_s",snap.wall},{"services",rows},{"settings_history",changes},{"history_dropped",truncated},
+        {"carrier_history",carrierSummary(snap.carrierHistory)},
         {"recent_sensor_s_degC",sensor},{"recent_fading_s_db",gain},{"file_verified",snap.fileDone},
         {"noise",QJsonObject{{"power",snap.noisePower},{"expected_power",snap.expectedPower},{"samples",snap.noiseCount},
                             {"fs",snap.noiseSampleRate},{"i_pdf",density},{"psd_mhz_db_hz",psd}}},
@@ -555,6 +556,9 @@ Result simulate(const Input& input, const ReadSettings& settings, const Observer
                     nextNoise=snap.now+.25;
                 }
                 const double interval=frame.samples/link.sampleRate;
+                snap.carrierHistory.append(seq,frame.carrier,frame.valid && !frame.finalFrame);
+                if(input.monitor) input.monitor->recordCarrier(psk::SignalSource::multiplex,seq,
+                    frame.carrier,frame.valid && !frame.finalFrame);
                 const auto gain=link.radio.gain(link.seed);
                 addPoint(snap.gain,snap.now,20*std::log10(std::max(1e-8,std::abs(gain))));
                 snap.busy+=interval;

@@ -25,6 +25,7 @@ struct Burst {
     Bits decoded;
     std::size_t samples;
     std::array<std::size_t, 6> tones{};
+    CarrierReport carrier;
 };
 
 void appendBits(Bits& bits, unsigned word, int width)
@@ -164,6 +165,7 @@ void parseFrame(Delivery& delivery, const Bits& decoded, std::uint32_t expectedS
 }
 
 Signal channel(Signal signal, const LinkConfig& config, std::uint64_t seed, double fading,
+               BurstOscillator& oscillator, std::size_t jump,
                std::size_t offset = 0, Signal* noise = nullptr)
 {
     const double energy = std::accumulate(signal.begin(), signal.end(), 0.0,
@@ -183,6 +185,7 @@ Signal channel(Signal signal, const LinkConfig& config, std::uint64_t seed, doub
     // Both paths share this flat mobile gain. Keep the receiver noise floor
     // independent of channel loss, including during a deep fade.
     config.radio.apply(signal, config.sampleRate, config.seed, offset);
+    oscillator.apply(signal,offset,jump);
     if (noise) noise->assign(signal.begin(),signal.begin()+std::min<std::size_t>(4096,signal.size()));
     addNoise(signal, std::sqrt(0.5 / std::pow(10, config.sampleSnrDb / 10)), seed, true, config.backend);
     if (noise) {
@@ -223,21 +226,49 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
     constexpr int guard = pulseSpan;
     const int width = bitsPerSymbol(config.modulation);
     const auto symbols = (bits.size() + width - 1) / width;
-    Signal time((symbols + training + 2 * guard) * rate);
+    const auto& sync=config.carrier;
+    const bool closed=sync.mode==SyncMode::closed;
+    // PSK decisions alone cannot distinguish a cycle slip by 2*pi/M.
+    // Spend one known pilot per eight data symbols in BOTH impaired modes.
+    const auto trackingPilots=sync.mode==SyncMode::ideal?0:(symbols-1)/8;
+    Signal time((symbols + trackingPilots + training + 2 * guard) * rate);
     const auto pilots = randomBits(training * width, 0xb932);
     for (int k = 0; k < training; ++k) {
         time[(guard + k) * rate] = pskSymbol(readBits(pilots, k * width, width), config.modulation);
     }
     for (std::size_t k = 0; k < symbols; ++k) {
-        time[(guard + training + k) * rate] = pskSymbol(readBits(bits, k * width, width), config.modulation);
+        const auto i=guard+training+k+(trackingPilots?k/8:0);
+        if(trackingPilots && k && k%8==0) time[(i-1)*rate]=1.;
+        time[i * rate] = pskSymbol(readBits(bits, k * width, width), config.modulation);
     }
     static const auto pulse = rootRaisedCosine();
     const auto shaped = alignedFir(time, pulse, config.backend);
-    const auto noisy = channel(shaped, config, seed, fading, 0, noise);
-    const auto received = alignedFir(noisy, pulse, config.backend);
+    BurstOscillator oscillator(sync,config.sampleRate,seed,config.radio.startSeconds);
+    auto noisy = channel(shaped, config, seed, fading, oscillator, (guard+training+8)*rate, 0, noise);
     if (iq) {
         iq->append(0, shaped);
         iq->append(1, noisy);
+    }
+    // Estimate the rotation from the known PSK training after matched filtering.
+    // A least-squares phase slope over the training interval rejects pilot noise.
+    auto received = alignedFir(noisy, pulse, config.backend);
+    double coarse=0;
+    if(closed) {
+        double last=0,slope=0,denominator=0,unwrapped=0;
+        for(int k=0;k<training;++k) {
+            const auto i=(guard+k)*rate;
+            const double a=std::arg(received[i]*std::conj(time[i]));
+            unwrapped+=std::remainder(a-last,2*pi);
+            last=a;
+            const double t=k-(training-1)*.5;
+            slope+=t*unwrapped;
+            denominator+=t*t;
+        }
+        coarse=slope/denominator;
+        for(std::size_t i=0;i<received.size();++i)
+            received[i]*=std::polar(1.,-coarse*i/rate);
+    }
+    if (iq) {
         iq->append(2, received);
     }
     const auto observed = observation ? std::min(symbols, observationDecisions) : 0;
@@ -249,22 +280,51 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
         observation->decisions.reserve(observed);
     }
     Complex gain{};
+    double energy=0;
     for (int k = 0; k < training; ++k) {
         gain += received[(guard + k) * rate] * std::conj(time[(guard + k) * rate]);
+        energy+=std::norm(received[(guard+k)*rate]);
     }
     gain /= training;
+    const double coherence=std::min(1.,std::abs(gain)/std::sqrt(std::max(1.e-15,energy/training)));
+    if(sync.mode==SyncMode::open) gain=std::abs(gain);
     if (std::abs(gain) < 1e-8) {
         gain = 1;
     }
     Burst burst{{}, time.size()};
+    const double scale=config.sampleRate/(2*pi*rate);
+    LockDetector detector(burst.carrier,sync,coherence,coarse*scale,true,
+                          std::min(.24,pi/int(config.modulation)*.55));
+    double phi=0,omega=0,tau=0,velocity=0;
     burst.decoded.reserve(bits.size() + width);
-    for (std::size_t k = 0; k < symbols; ++k) {
+    for (std::size_t k = 0, data=0; k < symbols+trackingPilots; ++k) {
+        const bool anchor=trackingPilots && k%9==8;
         const auto sampleIndex = (guard + training + k) * rate;
-        const auto symbol = received[sampleIndex] / gain;
+        const double at=sampleIndex+tau;
+        const auto rotation=std::polar(1.,-phi);
+        const auto symbol = closed ? interpolate(received,at)*rotation/gain : received[sampleIndex]/gain;
         const auto word = pskDecision(symbol, config.modulation);
+        if(sync.mode!=SyncMode::ideal) {
+            const auto ref=anchor ? Complex(1.,0.) : pskSymbol(word,config.modulation);
+            const double err=std::arg(symbol*std::conj(ref));
+            const double quality=std::clamp(1.-std::abs(symbol-ref),0.,1.);
+            detector.update(k+1,err,(coarse+omega)*scale,coarse*at/rate+std::arg(gain)+phi,quality,tau,16);
+            if(closed) {
+                const bool slipped=anchor && std::abs(err)>.35 && std::abs(symbol)>.4;
+                if(!slipped) omega=std::clamp(omega+sync.ki*err,-1.45,1.45);
+                phi=std::remainder(phi+omega+(slipped?err:sync.kp*err),2*pi);
+                {
+                    const auto early=interpolate(received,at-.4),late=interpolate(received,at+.4);
+                    const double ted=std::clamp(std::real((late-early)*rotation*std::conj(ref)/gain),-1.,1.);
+                    velocity=std::clamp(velocity+.0007*ted,-.006,.006);
+                    tau+=velocity+.025*ted;
+                }
+            }
+        }
+        if(anchor) continue;
         appendBits(burst.decoded, word, width);
-        if (k < observed)
-            observation->decisions.push_back({k, static_cast<double>(sampleIndex), 0, time[sampleIndex], symbol, {}, word});
+        if (data++ < observed)
+            observation->decisions.push_back({k, at, 0, time[sampleIndex], symbol, {}, word});
     }
     burst.decoded.resize(bits.size());
     return burst;
@@ -403,18 +463,50 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         return time;
     }();
     const bool adaptive = config.mode == PhysicalLink::adaptiveOfdm;
+    const auto& sync=config.carrier;
+    const bool impaired=sync.mode!=SyncMode::ideal;
+    const bool closed=sync.mode==SyncMode::closed;
+    BurstOscillator oscillator(sync,config.sampleRate,seed,config.radio.startSeconds);
     // Average independent noisy training symbols for H. Estimate noise from
     // individual idle-bin powers, never from the averaged complex samples.
-    const int repeats = adaptive ? 4 : 1;
+    const int repeats = adaptive || impaired ? 4 : 1;
     Signal preamble;
     preamble.reserve(repeats * symbolSamples);
     for (int i = 0; i < repeats; ++i) preamble.insert(preamble.end(), training.begin(), training.end());
     if (iq) iq->append(0, preamble);
-    preamble = channel(std::move(preamble), config, seed ^ 0xa51d, fading);
-    if (iq) {
-        iq->append(1, preamble);
-        iq->append(2, preamble, prefix, symbolSamples);
+    preamble = channel(std::move(preamble), config, seed ^ 0xa51d, fading, oscillator, SIZE_MAX);
+    if (iq) iq->append(1, preamble);
+    double step=0,angle=0,coherence=0;
+    if(impaired) {
+        // Adjacent repeated symbols, excluding CP. Frequency is identifiable
+        // modulo Fs/symbolSamples. No oscillator truth enters the receiver.
+        Complex cross{};
+        double prevPower=0,nextPower=0;
+        for(std::size_t i=symbolSamples;i<preamble.size();++i) if(i%symbolSamples>=prefix) {
+            cross+=preamble[i]*std::conj(preamble[i-symbolSamples]);
+            prevPower+=std::norm(preamble[i-symbolSamples]);
+            nextPower+=std::norm(preamble[i]);
+        }
+        coherence=std::min(1.,std::abs(cross)/std::sqrt(std::max(1.e-20,prevPower*nextPower)));
+        if(closed) {
+            step=std::arg(cross)/symbolSamples;
+            Complex matched{};
+            double txEnergy=0, rxEnergy=0;
+            for(std::size_t i=0;i<preamble.size();++i) {
+                preamble[i]*=std::polar(1.,-step*i);
+                if(i%symbolSamples>=prefix) {
+                    matched+=preamble[i]*std::conj(training[i%symbolSamples]);
+                    txEnergy+=std::norm(training[i%symbolSamples]);
+                    rxEnergy+=std::norm(preamble[i]);
+                }
+            }
+            coherence=std::min(coherence,std::abs(matched)/std::sqrt(std::max(1.e-20,txEnergy*rxEnergy)));
+            angle=std::arg(matched);
+            const auto correction=std::polar(1.,-angle);
+            for(auto& z:preamble) z*=correction;
+        }
     }
+    if(iq) iq->append(2,preamble,prefix,symbolSamples);
     Signal bins(fftSize);
     Signal gains(fftSize);
     double idlePower = 0;
@@ -431,9 +523,17 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         gains[bin] /= static_cast<double>(repeats) * trainingBins[bin];
         if (pilot(tone)) pilotEnergy += std::norm(gains[bin] * trainingBins[bin]);
     });
+    if(sync.mode==SyncMode::open) {
+        // Keep relative frequency-selective equalization without implicitly
+        // erasing the common phase under test.
+        const auto common=std::polar(1.,-std::arg(std::accumulate(gains.begin(),gains.end(),Complex{})));
+        for(auto& g:gains) g*=common;
+    }
     std::array<int, fftSize> allocation{};
     std::size_t bitsPerBlock = 0;
     Burst burst{{}, 0};
+    const double scale=config.sampleRate/(2*pi);
+    LockDetector detector(burst.carrier,sync,coherence,step*scale,true);
     if (observation) {
         observation->fftSize = fftSize;
         observation->cyclicPrefix = prefix;
@@ -490,30 +590,65 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     if (observation) observation->addSignal(SignalNode::transmitted, time);
     if (iq) iq->append(0, time);
     const std::size_t feedback = adaptive ? (usedTones - 4) * 3 * rate : 0;
-    time = channel(std::move(time), config, seed, fading, preamble.size() + feedback, noise);
-    if (iq) {
-        iq->append(1, time);
-        iq->append(2, time, prefix, symbolSamples);
-    }
-    if (observation) {
-        observation->addSignal(SignalNode::channel, time);
-        observation->addSignal(SignalNode::rxFftInput, time, prefix, fftSize);
-    }
+    const auto offset=preamble.size()+feedback;
+    time = channel(std::move(time), config, seed, fading, oscillator, offset+8*symbolSamples,offset,noise);
+    if(iq) iq->append(1,time);
+    if(observation) observation->addSignal(SignalNode::channel,time);
+    angle+=step*offset;
+    double timing=0,clockRate=0;
     burst.decoded.reserve(blocks * bitsPerBlock);
     std::size_t tapped = 0;
     for (std::size_t block = 0; block < blocks; ++block) {
+        if(closed) {
+            auto rot=std::polar(1.,-angle);
+            const auto delta=std::polar(1.,-step);
+            for(std::size_t n=0;n<symbolSamples;++n) {
+                time[block*symbolSamples+n]*=rot;
+                rot*=delta;
+            }
+        }
         toFrequency(time, block * symbolSamples, bins);
+        if(closed && std::abs(timing)>.003)
+            forTones([&](int tone,int bin){ bins[bin]*=std::polar(1.,2*pi*tone*timing/fftSize); });
         Complex pilotCorrection{};
+        double pilotPower=0;
         for (const int tone : {-17, -7, 7, 17}) {
             const int bin = toBin(tone);
             const Complex reference = gains[bin] * trainingBins[bin];
             pilotCorrection += bins[bin] * std::conj(reference);
+            pilotPower+=std::norm(bins[bin]);
+        }
+        if(impaired) {
+            const double err=std::arg(pilotCorrection);
+            const double quality=std::min(1.,std::abs(pilotCorrection)/std::sqrt(std::max(1.e-20,pilotEnergy*pilotPower)));
+            detector.update(block+1,err,step*scale,angle,quality,timing);
+            if(closed) {
+                // Pilot phase slope estimates sampling displacement separately
+                // from the common rotation. Slow tracking limits pilot jitter.
+                double slope=0;
+                for(const int tone:{-17,-7,7,17}) {
+                    const int bin=toBin(tone);
+                    const auto ref=gains[bin]*trainingBins[bin];
+                    slope+=tone*std::arg(bins[bin]*std::conj(ref*pilotCorrection));
+                }
+                const double dt=std::clamp(-slope*fftSize/(2*pi*676),-.5,.5);
+                clockRate=std::clamp(clockRate+.003*dt,-.1,.1);
+                timing+=clockRate+.09*dt;
+                if(quality>.70 && std::abs(err)>.78) {
+                    angle+=step*symbolSamples+err; // re-centre from reliable pilots
+                } else {
+                    step=std::clamp(step+sync.ki*err/symbolSamples,-pi,pi);
+                    angle+=step*symbolSamples+sync.kp*err;
+                }
+                angle=std::remainder(angle,2*pi);
+            }
         }
         if (pilotEnergy > 1e-10 && std::abs(pilotCorrection) > 1e-10) {
             pilotCorrection /= pilotEnergy;
         } else {
             pilotCorrection = 1;
         }
+        if(sync.mode==SyncMode::open) pilotCorrection=1;
         forTones([&](int tone, int bin) {
             if (!pilot(tone)) {
                 const Complex gain = gains[bin] * pilotCorrection;
@@ -529,6 +664,8 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
             }
         });
     }
+    if(iq) iq->append(2,time,prefix,symbolSamples);
+    if(observation) observation->addSignal(SignalNode::rxFftInput,time,prefix,fftSize);
     burst.decoded.resize(bits.size());
     if (adaptive) scrambleOfdm(burst.decoded);
     // The adaptive allocator uses reliable feedback, charged as 3 BPSK bits per data tone.
@@ -545,7 +682,7 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
         || config.sampleSnrDb < -30 || config.sampleSnrDb > 60 || !std::isfinite(config.echoGain)
         || config.echoGain < 0 || config.echoGain > 0.95 || config.echoSamples < 1
         || config.echoSamples > 80 || !std::isfinite(config.fadeDepth) || config.fadeDepth < 0 || config.fadeDepth > 0.9
-        || !config.radio.valid() || !std::isfinite(config.sampleRate) || config.sampleRate <= 0) {
+        || !config.radio.valid() || !config.carrier.valid() || !std::isfinite(config.sampleRate) || config.sampleRate <= 0) {
         throw std::invalid_argument("invalid packet link configuration");
     }
     const auto start = std::chrono::steady_clock::now();
@@ -557,9 +694,10 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
     auto capture = observation.monitor ? observation.monitor->begin(observation.source) : nullptr;
     auto* snapshot = capture ? &capture->snapshot : observation.replay;
     if (observation.iq) for (auto& node : observation.iq->nodes) node.clear();
-    const auto burst = single ? singleCarrier(config, sent, seed, fading, snapshot, observation.iq, observation.additiveNoise)
+    auto burst = single ? singleCarrier(config, sent, seed, fading, snapshot, observation.iq, observation.additiveNoise)
                               : ofdm(config, sent, seed, fading, snapshot, observation.iq, observation.additiveNoise);
     Delivery result;
+    result.carrier=std::move(burst.carrier);
     result.wireBits = sent.size();
     result.bitErrors = countErrors(sent, burst.decoded, config.backend);
     result.samples = burst.samples;
@@ -567,6 +705,7 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
     parseFrame(result, burst.decoded, sequence, config.fec);
     result.gpuBytes = devicePeak();
     if (snapshot) {
+        snapshot->carrier=result.carrier;
         snapshot->mode = single ? SignalMode::singleCarrier : config.mode == PhysicalLink::adaptiveOfdm
             ? SignalMode::adaptiveOfdm : SignalMode::fixedOfdm;
         snapshot->backend = config.backend;

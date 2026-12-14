@@ -1,6 +1,7 @@
 #pragma once
 
 #include "psklab/dsp.hpp"
+#include "psklab/carrier.hpp"
 
 #include <array>
 #include <atomic>
@@ -15,7 +16,7 @@ struct Run;
 
 enum class SignalSource {
     basicPsk, professionalPsk, textFile, imageFile, audioFile, videoFile, binaryFile,
-    continuousVideo, continuousAv, liveUrl, camera, captureFixture, multiplex, count
+    continuousVideo, continuousAv, liveUrl, camera, captureFixture, multiplex, ber, count
 };
 
 enum class SignalNode {
@@ -74,6 +75,8 @@ struct SignalSnapshot {
     std::vector<ObservedSignal> waveforms;
     std::vector<ObservedDecision> decisions;
     std::vector<ObservedTone> tones;
+    CarrierReport carrier;
+    CarrierHistory carrierHistory;
 
     void addSignal(SignalNode node, const Signal& input, std::size_t first = 0,
                    std::size_t count = observationSamples);
@@ -88,10 +91,14 @@ public:
     };
 
     void setActive(bool active);
+    bool active() const { return active_.load(std::memory_order_relaxed); }
     void clear(SignalSource source);
     std::unique_ptr<Capture> begin(SignalSource source);
     void publish(std::unique_ptr<Capture> capture);
-    void observeRun(const Run& run, std::uint64_t sequence, std::chrono::system_clock::time_point completed);
+    void recordCarrier(SignalSource source, std::uint64_t packet, const CarrierReport& result, bool valid);
+    CarrierHistory carrierHistory(SignalSource source) const;
+    void observeRun(const Run& run, std::uint64_t sequence, std::chrono::system_clock::time_point completed,
+                    bool sweepPoint = false);
     std::shared_ptr<const SignalSnapshot> latest(std::optional<SignalSource> source = {}) const;
 
 private:
@@ -100,6 +107,7 @@ private:
         std::shared_ptr<const SignalSnapshot> latest;
         std::uint64_t published = 0;
         std::uint64_t firstCaptureId = 0;
+        CarrierHistory history;
     };
     mutable std::mutex mutex_;
     std::atomic_bool active_{false};

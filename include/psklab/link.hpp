@@ -22,6 +22,7 @@ struct LinkConfig {
     std::uint64_t seed = 3199;
     Backend backend = Backend::cpu;
     Radio radio;
+    CarrierSettings carrier;
 };
 
 enum class FrameFailure { none, header, sequence, crc, length };
@@ -38,6 +39,7 @@ struct Delivery {
     std::array<std::size_t, 6> tones{};
     double milliseconds = 0;
     std::size_t gpuBytes = 0;
+    CarrierReport carrier;
 };
 
 Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& payload,
