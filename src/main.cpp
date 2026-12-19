@@ -38,6 +38,7 @@ int checkMicrophoneCapture();
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace {
 
@@ -185,7 +186,9 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         || (request.testOutputRestart && (!syntheticInput || !request.carrierTrial || request.headlessAudio))) return 2;
     const auto outageOption = optionValue(options,"outage-ms");
     const int outageMs = outageOption.isEmpty() ? 180 : outageOption.toInt();
-    if (request.carrierTrial && ((!cameraInput && !syntheticInput) || !request.audio
+    const bool liveTrial=request.carrierTrial && request.liveInput;
+    if (request.carrierTrial && ((!cameraInput && !syntheticInput && !liveTrial) || !request.audio
+        || (liveTrial && (request.headlessAudio || !flag("preview-native") || outageMs>180))
         || !flag("preview") || !flag("av-timing") || flag("metrics-only")
         || (cameraInput && (request.media.input=="default" || optionValue(options,"mic").isEmpty()))
         || !(request.media.videoSeconds>=15 && request.media.videoSeconds<=600)
@@ -233,7 +236,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         || (!captureOption.isEmpty() && (!captureIndexOk || captureIndex < 0 || cameraInput || request.metricsOnly))
         || (request.previewMarkers && !forceNative)
         || ((request.headlessAudio || request.avTiming) && (!request.audio || !flag("preview")))
-        || (request.metricsOnly && ((!cameraInput && !syntheticInput) || !request.audio || !instrumentFile.isEmpty()
+        || (request.metricsOnly && ((!cameraInput && !syntheticInput && !liveTrial) || !request.audio || !instrumentFile.isEmpty()
             || (!request.carrierTrial && !(request.media.videoSeconds > 0 && request.media.videoSeconds <= 10))))) return 2;
 #ifndef PSKLAB_QT_MULTIMEDIA
     if (microphoneGapMs) return 2;
@@ -267,6 +270,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     request.media.link.sampleSnrDb = 37;
     request.media.link.mode = psk::PhysicalLink::adaptiveOfdm;
     if (!applyLinkOptions(request.media.link, options)) return 2;
+    if (liveTrial && request.media.link.carrier.mode!=psk::SyncMode::closed) return 2;
     if (!instrumentFile.isEmpty()) request.media.instrument = std::make_shared<psk::SignalMonitor>();
 
     const auto save = [&](const StreamResult& result) {
@@ -337,6 +341,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     // The capture source owns its exact device-time boundary. Install the
     // same parameter mailbox as the interactive page after device selection.
     if (request.carrierTrial) request.controls=std::make_shared<LiveStreamControls>(request.media.link);
+    if (liveTrial) request.controls->endUs.store(qRound64(request.media.videoSeconds*1e6));
     StreamDisplay display;
     display.resize(viewSize);
     display.setWindowTitle(request.carrierTrial ? QStringLiteral("PSK Lab · 同步实测 · %1 · %2")
@@ -479,6 +484,8 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     QJsonArray observations;
     int stage=0;
     qint64 nextSample=0;
+    qint64 nextProgress=0, faultAt=-1;
+    quint64 rejectedBeforeFault=0;
     const auto observeTrial=[&](bool finished) {
         if (!request.carrierTrial || !display.presentedFrames()) return;
         if (!trialClock.isValid()) trialClock.start();
@@ -489,7 +496,11 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         // A wall clock is essential. Waiting for a decoded frame to end an
         // outage would strand the receiver precisely when all packets fail.
         const qint64 times[]{span/10,span*3/10,span*9/20,start,start+outageMs,span*17/20};
-        const bool change=stage<6 && t>=times[stage] && !finished;
+        const auto stats=playback->stats();
+        const auto& h=stats.media.carrierHistory;
+        bool change=stage<6 && t>=times[stage] && !finished;
+        if (liveTrial && stage==4)
+            change=!finished && t-faultAt>=outageMs && (h.rejected>rejectedBeforeFault || t-faultAt>=800);
         if (!change && !finished && t<nextSample) return;
         if (change) {
             auto link=wire.config;
@@ -503,15 +514,39 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
             case 5: c.hz=open?0:12000; c.jumpDeg=0; break;
             case 6: c.hz=c.phaseDeg=c.jumpDeg=0; break;
             }
+            if (liveTrial) {
+                // Apply the same control mailbox as the interactive panel.
+                // The outage ends on the wall clock, even if video stalls.
+                constexpr double snr[]{37,32,34,37,-8,37,37};
+                link.sampleSnrDb=snr[stage];
+                if (stage==4) {
+                    faultAt=t;
+                    rejectedBeforeFault=h.rejected;
+                }
+            }
             request.controls->setLink(link);
         }
-        const auto stats=playback->stats();
-        const auto& h=stats.media.carrierHistory;
+        if (liveTrial && (change || finished || t>=nextProgress)) {
+            const auto current=request.controls->link().config;
+            display.setWindowTitle(QStringLiteral("PSK Lab · %1 · %2 %3 km/h · %4 dB · %5 s · 拒收 %6 / 补回 %7")
+                .arg(current.mode==psk::PhysicalLink::singleCarrier ? "BPSK" : "OFDM")
+                .arg(current.radio.model==psk::Fading::rayleigh ? QStringLiteral("瑞利") :
+                    current.radio.model==psk::Fading::rician ? QStringLiteral("莱斯") : QStringLiteral("无衰落"))
+                .arg(current.radio.speedKmh).arg(current.sampleSnrDb).arg(t/1000)
+                .arg(h.rejected).arg(stats.repairedPackets));
+            std::fprintf(stderr,"trial ms=%lld stage=%d video=%lld pcm=%lld lost=%llu relocked=%llu rejected=%llu repaired=%llu\n",
+                static_cast<long long>(t),stage,static_cast<long long>(display.presentedFrames()),
+                static_cast<long long>(av->sinkFrames()),static_cast<unsigned long long>(h.losses),
+                static_cast<unsigned long long>(h.relocks),static_cast<unsigned long long>(h.rejected),
+                static_cast<unsigned long long>(stats.repairedPackets));
+            std::fflush(stderr);
+            nextProgress=t+5000;
+        }
         observations.append(QJsonObject{{"ms",t},{"stage",stage},{"video",qint64(display.presentedFrames())},
             {"pcm",av->audioFrames()},{"processed",av->sinkFrames()},{"nonzero",av->signalFrames()},
             {"decoded",stats.media.decodedFrames},{"packets",qint64(h.packets)},{"lost",qint64(h.losses)},
             {"relocked",qint64(h.relocks)},{"rejected",qint64(h.rejected)}});
-        nextSample=t+((t>=start-1000 && t<=start+outageMs+2500)?40:500);
+        nextSample=t+((t>=start-1000 && t<=start+outageMs+2500)?(liveTrial?10:40):500);
     };
     bool nativeClock = false;
     const auto pollPlayback = [&] {

@@ -126,6 +126,17 @@ def loopback(app, root):
                               "preview", "audio", "headless-audio", "psk=2", "sync=closed", "live-url",
                               "fading=rayleigh", "rf-mhz=2400", f"speed-kmh={speed}", *flags],
                        int(case == "exhausted"))
+                recovery = json.loads(Path(str(out) + ".json").read_text("utf-8-sig"))["carrier_recovery"]
+                if case == "exhausted":
+                    # There is no control change to wake a retry early in this case.
+                    require(22 <= recovery["backoff_ms"] <= 200 <= recovery["max_ms"] <= 250,
+                            "last retry was not reserved for the end of the recovery window")
+                elif case == "repaired":
+                    events = recovery["events"]
+                    require(events and all(2 <= e["backoff_ms"] <= e["end_ms"] - e["start_ms"] for e in events),
+                            "missing mobile retry delay")
+                else:
+                    require(recovery["backoff_ms"] == 0, "unexpected idle time without rejection")
                 checks.append((out, case))
             invoke("restart", ["--live-gap-ui", str(root / "restart"), url])
         finally:

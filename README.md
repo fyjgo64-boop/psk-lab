@@ -43,7 +43,9 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 
 **直播拒收与补发**　实时流 URL 遇到拒收会暂停后续字节交付，用新的通信帧序号按序补发同一段负载。每个缺口最多补发 3 次，从首次拒收起最多等 250 ms，恢复缓冲限制为 8 MiB。失败时不保存残缺的 MKV。界面已经出画且用户未停止时，每次会话最多重新接入一次，报告保留失败片段和 `live_restart_after_gap`。命令行单段实验在超限时返回失败。摄像头仍使用原来的 3 秒窗口。
 
-**如何读结果**　`packet_errors` 统计所有空口拒收，`rf_without_rejections` 表示空口是否全程零拒收，`carrier_recovery` 记录补回量和等待时间。`playback_kept_up` 另行检查交付、帧序、时延及音频等条件。M8 的 `retry_of` 指向首个被拒的分组，各次发射均占用空口时间，发送字节导出和参考解码只接收一份原始负载。[直播实测、五种子对照与本地复验](docs/data/live-fading/README.md)
+**补发时的移动信道**　第一次拒收后等 2 ms，再失败就多等 20 ms，最后一次尝试留到首次拒收后约 200 ms。播放中修改链路参数可以提前唤醒补发。静默等待期间接收机仍在移动，信道时钟累加实际发射时长和协议退避时间，空口占用不含退避。M8 用 `retry_of` 指向首个被拒的分组，`backoff_ns` 记录本次补发前的退避。发送字节导出和参考解码只接收一份原始负载。
+
+**如何读结果**　`packet_errors` 统计所有空口拒收，`rf_without_rejections` 表示空口是否全程零拒收，`carrier_recovery` 记录补回量、累计退避 `backoff_ms` 和跨参数变更的恢复事件。`playback_kept_up` 另行检查交付、帧序、时延及音频等条件。参阅[直播短测和五种子对照](docs/data/live-fading/README.md)及[实际窗口和本机声音输出的八组长测](docs/data/live-device/README.md)。
 
 `--transfer` 和 `--live` 可加 `fading=rayleigh` 或 `fading=rician rf-mhz=2400 speed-kmh=3 k-db=8`。范围为 100–6000 MHz、0–500 km/h 和 −20–40 dB。K 仅对莱斯有效。
 

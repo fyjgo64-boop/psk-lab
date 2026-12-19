@@ -575,7 +575,7 @@ std::shared_ptr<psk::PacketIq> Recorder::taps() const
 
 void Recorder::packet(const psk::LinkConfig& link, quint64 revision, quint32 sequence, bool last,
                       const QByteArray& bytes, const psk::Delivery& frame, const std::shared_ptr<psk::PacketIq>& iq,
-                      double delayMs, qint64 queuedBytes, qint64 sentUs, qint64 retryOf)
+                      double delayMs, qint64 queuedBytes, qint64 sentUs, qint64 retryOf, qint64 backoffNs)
 {
     if (s->limited) return;
     const auto us = s->now();
@@ -597,6 +597,7 @@ void Recorder::packet(const psk::LinkConfig& link, quint64 revision, quint32 seq
         {"sent_us",sentUs>=0 ? sentUs : std::max<qint64>(0,us-qRound64(delayMs*1000))},
         {"air0",air0},{"air",s->air},{"delay_ms",delayMs},{"queued",queuedBytes},{"result",verdict(frame,last)}};
     if (retryOf>=0) meta.insert("retry_of",retryOf);
+    if (backoffNs>0) meta.insert("backoff_ns",backoffNs);
     s->push({std::move(meta),body,{}});
     s->sampleOffset += frame.samples;
     if (retryOf<0) s->txOffset += bytes.size();

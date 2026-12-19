@@ -43,6 +43,7 @@ function Read-Experiment([string]$Path) {
     try {
         if ([Text.Encoding]::ASCII.GetString($file.ReadBytes(8)) -ne 'PSKEXP01') { throw 'Bad signature' }
         $air = 0
+        $backoffNs = 0L
         while ($file.BaseStream.Position -lt $file.BaseStream.Length) {
             $n = $file.ReadUInt32()
             $m = $file.ReadUInt32()
@@ -53,8 +54,13 @@ function Read-Experiment([string]$Path) {
             if ($meta.k -eq 'packet') {
                 $isRetry = $null -ne $meta.PSObject.Properties['retry_of']
                 $txStart = if ($isRetry) { $tx.Length - $meta.n } else { $tx.Length }
-                if ($meta.link.radio -and [Math]::Abs($meta.link.radio.start_s - $air/1e6) -gt 1e-9) {
-                    throw 'Fading clock does not match the packet airtime'
+                if ($null -ne $meta.PSObject.Properties['backoff_ns']) {
+                    if (!$isRetry -or $meta.backoff_ns -le 0 -or $meta.backoff_ns -gt 250000000) { throw 'Invalid retry backoff' }
+                    $backoffNs += $meta.backoff_ns
+                }
+                if ($meta.link.radio -and ($meta.link.radio.model -ne 'none' -or $meta.link.carrier.drift_hz_s) -and
+                    [Math]::Abs($meta.link.radio.start_s - ($air/1e6 + $backoffNs/1e9)) -gt 1e-9) {
+                    throw 'Fading clock does not match the sum of airtime and retry backoff'
                 }
                 if ($meta.id -ne ($counts.packet - 1) -or $meta.tx -ne $txStart -or $meta.rx -ne $rx.Length -or
                     $meta.air0 -ne $air -or $meta.sent_us -gt $meta.us -or $meta.air -le $air) { throw 'Broken packet timeline' }
@@ -78,7 +84,7 @@ function Read-Experiment([string]$Path) {
         if (!$summary -or $summary.limited -or $summary.lost -or $summary.reference_failed -or $summary.original_failed -or
             $summary.packets -ne $counts.packet -or !$counts.iq -or $summary.tx_bytes -ne $tx.Length -or
             $summary.rx_bytes -ne $rx.Length) { throw "Incomplete experiment $Path" }
-        return @{ Count = $counts; Summary = $summary; TX = $tx.ToArray(); RX = $rx.ToArray() }
+        return @{ Count = $counts; Summary = $summary; TX = $tx.ToArray(); RX = $rx.ToArray(); BackoffNs = $backoffNs }
     } finally { $file.Dispose(); $tx.Dispose(); $rx.Dispose() }
 }
 
@@ -90,6 +96,7 @@ if ($RecoveredStream) {
     $digest = (Get-FileHash -LiteralPath $movie -Algorithm SHA256).Hash
     $repair = $report.carrier_recovery
     if (!$report.recovered -or !$result.Summary.mapping -or !$result.Count.retry -or
+        [Math]::Abs($result.BackoffNs/1e6 - $repair.backoff_ms) -gt 1e-6 -or
         $result.Count.retry -ne $repair.retries -or $result.Summary.retries -ne $repair.retries -or
         $result.Summary.repaired_packets -ne $repair.repaired_packets -or
         $result.Summary.rejected -ne $repair.repaired_rejections -or

@@ -60,6 +60,35 @@ constexpr std::size_t latencyBuckets = 4001;
 constexpr int minimumVideoKbps = 100;
 constexpr qint64 bitrateSampleNs = 500000000;
 
+// When the presenter uses a DXGI waitable clock, no Qt precise timer
+// necessarily shortens Sleep(1). A 15.6 ms wait per sequential RF job can
+// starve both decoders. Use a private one-shot timer, never global timeBeginPeriod.
+class ModemWait {
+public:
+    ModemWait() = default;
+    ModemWait(const ModemWait&) = delete;
+    ModemWait& operator=(const ModemWait&) = delete;
+    ~ModemWait() {
+#ifdef Q_OS_WIN
+        if (timer_) CloseHandle(timer_);
+#endif
+    }
+    void pause(bool pending) const {
+#ifdef Q_OS_WIN
+        LARGE_INTEGER due{};
+        due.QuadPart = pending ? -5000 : -10000;
+        if (timer_ && SetWaitableTimer(timer_, &due, 0, nullptr, nullptr, FALSE)
+            && WaitForSingleObject(timer_, 10) == WAIT_OBJECT_0) return;
+#endif
+        QThread::msleep(1);
+    }
+private:
+#ifdef Q_OS_WIN
+    HANDLE timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                           SYNCHRONIZE | TIMER_MODIFY_STATE);
+#endif
+};
+
 class EncoderOutput {
 public:
     explicit EncoderOutput(QProcess& encoder) : encoder_(encoder) {}
@@ -613,7 +642,7 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
         if ((fileInput && !pacedInput) || udpAvInput) filters += QStringLiteral(",realtime");
         arguments << QStringLiteral("-vf") << filters;
     }
-    if (!request.capture && !request.controls && media.videoSeconds > 0)
+    if (!request.capture && (!request.controls || request.carrierTrial) && media.videoSeconds > 0)
         arguments << QStringLiteral("-t") << QString::number(media.videoSeconds);
     const auto codec = media.codec == VideoCodec::av1 ? QStringLiteral("av1_nvenc") : QStringLiteral("hevc_nvenc");
     const QString bitrate = QStringLiteral("%1k").arg(request.bitrateKbps);
@@ -1372,6 +1401,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     std::deque<DeferredPayload> deferred;
     qint64 retryFromNs=0, retryAfterNs=0;
     quint64 firstRejected=0, rejectedRevision=0;
+    qint64 lastNackNs=0, backoffNs=0, priorIdleNs=0;
+    quint64 lastNackRevision=0;
     unsigned liveRetries=0;
     bool drainingRepair=false;
     const qint64 maxRepairNs=(request.liveInput ? liveRepairMs : 3000)*1000000LL;
@@ -1463,11 +1494,14 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     double fixedAirtime = 0;
     const auto addPacket = [&](const QByteArray& bytes, bool end, qint64 started, bool held=false, qint64 retryNs=0) {
         auto selected = request.controls ? request.controls->link() : LiveStreamControls::LinkRevision{media.link, 0};
-        // Time-varying fading and frequency drift need the exact preceding
-        // airtime. With constant CFO each burst acquires independently.
+        // A transmitter waiting to retry is silent, but the receiver keeps
+        // moving. Charge only intentional backoff to channel time. Exclude
+        // worker latency and account for an early wake on parameter changes.
+        const auto idleNs = request.liveInput && retryNs
+            ? std::max<qint64>(0,std::min(retryNs,retryAfterNs)-lastNackNs) : 0;
         if (selected.config.radio.model != psk::Fading::none ||
             (selected.config.carrier.mode!=psk::SyncMode::ideal && selected.config.carrier.driftHzPerS!=0)) {
-            double airStart=result.airtimeSeconds;
+            double airStart=result.airtimeSeconds + (result.retryIdleNs+idleNs)*1.e-9;
             if (!pending.empty()) {
                 // Single-carrier and fixed OFDM pad even the last partial
                 // payload to the same size. After the first measured frame
@@ -1487,6 +1521,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             report.sourceBytes += bytes.size();
         }
         if (retryNs) {
+            backoffNs=idleNs;
+            result.retryIdleNs+=idleNs;
             ++result.retryAttempts;
             if (request.liveInput) ++liveRetries;
         }
@@ -1528,6 +1564,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         return true;
     };
 
+    const ModemWait modemWait;
     while (report.message.isEmpty()) {
         // Wait functions service both QProcess pipes in this worker, while modem batches run on the pool.
         QCoreApplication::processEvents();
@@ -1802,7 +1839,9 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
         // bytes. A fresh on-air sequence gives each attempt its own noise.
         // After a NACK, only the missing payload may be sent until verified.
         while (!deferred.empty() && static_cast<qsizetype>(pending.size()) < packetSlots) {
-            if (retryFromNs && (!pending.empty() || now<retryAfterNs)) break;
+            if (retryFromNs && !pending.empty()) break;
+            if (retryFromNs && now<retryAfterNs && !(request.liveInput && request.controls
+                && request.controls->link().revision!=lastNackRevision)) break;
             const auto& item=deferred.front();
             if (!addPacket(item.bytes,item.last,item.startedNs,true,retryFromNs?now:0)) break;
             deferred.pop_front();
@@ -1842,6 +1881,10 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 activeRevision = waiting.linkRevision;
                 const auto& link = waiting.link;
                 result.linkChanges.append(QJsonObject{{"first_packet",qint64(waiting.sequence)},
+                    {"revision",qint64(activeRevision)},{"lost",qint64(report.carrierHistory.losses)},
+                    {"backoff_ms",ms(result.retryIdleNs)},{"air_ms",result.airtimeSeconds*1000},
+                    {"relocked",qint64(report.carrierHistory.relocks)},{"rejected",qint64(report.dropped)},
+                    {"decoded_frames",report.decodedFrames},{"decoded_pcm",result.audio.decodedSamples},
                     {"wall_ms",ms(now)},{"link",int(link.mode)},{"sample_rate_hz",link.sampleRate},
                     {"snr_db",link.sampleSnrDb},{"echo_gain",link.echoGain},{"fec",link.fec},
                     {"radio",m8::radioJson(link.radio)},{"carrier",carrierJson(link.carrier)}});
@@ -1873,7 +1916,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             if(delivered->capture) observation.monitor->publish(std::move(delivered->capture));
             if (media.experiment) media.experiment->packet(waiting.link,waiting.linkRevision,waiting.sequence,
                 waiting.last,waiting.payload,frame,delivered->iq,latency,queuedCompressedBytes,waiting.sentUs,
-                waiting.retryNs ? qint64(firstRejected) : -1);
+                waiting.retryNs ? qint64(firstRejected) : -1,waiting.retryNs ? backoffNs : 0);
             if (autoBitrate) rateMeter.observe(waiting.linkRevision, now, valid ? frame.payload.size() : 0,
                 airtime, waiting.payload.size() == packetSize);
             if (valid) {
@@ -1885,6 +1928,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                     const QJsonObject event{{"first_rejected",qint64(firstRejected)},
                         {"accepted",qint64(waiting.sequence)},{"start_ms",ms(retryFromNs)},{"end_ms",ms(now)},
                         {"retries",qint64(waiting.sequence-firstRejected)},
+                        {"backoff_ms",ms(result.retryIdleNs-priorIdleNs)},
                         {"bytes",waiting.payload.size()},{"decoded_frames",report.decodedFrames},
                         {"decoded_pcm",result.audio.decodedSamples},{"rejected_revision",qint64(rejectedRevision)},
                         {"accepted_revision",qint64(waiting.linkRevision)}};
@@ -1929,12 +1973,19 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                         firstRejected=waiting.sequence;
                         rejectedRevision=waiting.linkRevision;
                         retryFromNs=now;
+                        priorIdleNs=result.retryIdleNs;
                         liveRetries=0;
                     } else if (request.liveInput && liveRetries>=liveRetryLimit) {
                         failRepair("retry_limit",now);
                         break;
                     }
-                    retryAfterNs=now+(request.liveInput ? 2000000LL : 10000000LL);
+                    lastNackNs=now;
+                    lastNackRevision=waiting.linkRevision;
+                    retryAfterNs=now+(request.liveInput ? (liveRetries ? 20000000LL : 2000000LL) : 10000000LL);
+                    // Widen the spacing for correlated errors while keeping
+                    // the last attempt inside the original 250 ms deadline.
+                    if (request.liveInput && liveRetries+1==liveRetryLimit)
+                        retryAfterNs=retryFromNs+maxRepairNs*4/5;
                     drainingRepair=true;
                     // The front attempt used airtime. Later worker results
                     // have not been transmitted and must use the new revision.
@@ -2102,7 +2153,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             }
             break;
         }
-        if (!advanced) QThread::msleep(1);
+        if (!advanced) modemWait.pause(!pending.empty());
     }
 
     result.wallMs = ms(timer.nsecsElapsed());
@@ -2356,6 +2407,7 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
     }
     if (request.capture || request.liveInput) {
         json.insert("carrier_recovery",QJsonObject{{"retries",frameCount(result.retryAttempts)},
+            {"backoff_ms",ms(result.retryIdleNs)},
             {"failure",result.repairFailure},{"deadline_ms",request.liveInput ? liveRepairMs : 3000},
             {"retry_limit",request.liveInput ? QJsonValue(int(liveRetryLimit)) : QJsonValue(QJsonValue::Null)},
             {"repaired_packets",frameCount(result.repairedPackets)},{"repaired_rejections",frameCount(result.repairedRejections)},
@@ -2365,7 +2417,7 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
     }
     if (request.carrierTrial) {
         json.insert("carrier_trial",result.carrierTrialSamples);
-        json.insert("sink_muted",!request.headlessAudio);
+        json.insert("sink_muted",!request.headlessAudio && !request.liveInput);
     }
     if (request.controls) {
         json.insert(QStringLiteral("session_start_us"), request.mediaStartUs);

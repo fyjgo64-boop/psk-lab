@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="668" viewBox="0 0 1320 668" role="img" aria-labelledby="title desc">
+<title id="title">解除强干扰后，锁相环、窗口和声卡的恢复时序</title>
+<desc id="desc">每行对应一种衰落、速度和调制组合。以恢复到 37 dB 为零时刻，标记重锁，以及画面和非零音频越过补发成功前解码边界的时间。这些时延包含播放器缓冲。</desc>
+<rect x="0" y="0" width="1320" height="668" fill="#ffffff"/>
+<g font-family="Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="46" fill="#112943" font-size="28" font-weight="700" text-anchor="start">解除强干扰后，哪一刻能确认新画面和新声音？</text>
+<text x="36" y="78" fill="#445e75" font-size="17" font-weight="400" text-anchor="start">直播间 8178490   /   720p30   /   闭环同步   /   16 MS/s   /   以恢复到 37 dB、保留 +12 kHz 频偏为零时刻</text>
+<path d="M44 106l8 8-8 8-8-8Z" fill="#17469d"/>
+<text x="60" y="120" fill="#17469d" font-size="16" font-weight="600" text-anchor="start">观察到重新锁定</text>
+<rect x="239" y="108" width="12" height="12" fill="#be4a13"/>
+<text x="261" y="120" fill="#be4a13" font-size="16" font-weight="600" text-anchor="start">新画面在 DXGI 呈现统计中出现</text>
+<circle cx="579" cy="114" r="7" fill="#007568"/>
+<text x="595" y="120" fill="#007568" font-size="16" font-weight="600" text-anchor="start">声卡播放位置越过新非零音频</text>
+<text x="1276" y="120" fill="#445e75" font-size="16" font-weight="400" text-anchor="end">时间单位为毫秒</text>
+<rect x="21" y="139" width="1278" height="41" fill="#e9eff5"/>
+<text x="36" y="166" fill="#112943" font-size="16" font-weight="600" text-anchor="start">链路</text>
+<text x="143" y="166" fill="#112943" font-size="16" font-weight="600" text-anchor="start">信道</text>
+<text x="207" y="166" fill="#112943" font-size="16" font-weight="600" text-anchor="start">km/h</text>
+<text x="1020" y="166" fill="#17469d" font-size="16" font-weight="600" text-anchor="middle">重锁</text>
+<text x="1124" y="166" fill="#be4a13" font-size="16" font-weight="600" text-anchor="middle">画面</text>
+<text x="1230" y="166" fill="#007568" font-size="16" font-weight="600" text-anchor="middle">声音</text>
+<rect x="21" y="228" width="1278" height="48" fill="#f5f8fb"/>
+<rect x="21" y="324" width="1278" height="48" fill="#f5f8fb"/>
+<rect x="21" y="420" width="1278" height="48" fill="#f5f8fb"/>
+<rect x="21" y="516" width="1278" height="48" fill="#f5f8fb"/>
+<text x="293.0" y="166" fill="#445e75" font-size="15" font-weight="500" text-anchor="middle">0</text>
+<path d="M293.0 180L293.0 564" stroke="#8c9fb3" stroke-width="1" fill="none"/>
+<text x="423.2" y="166" fill="#445e75" font-size="15" font-weight="500" text-anchor="middle">250</text>
+<path d="M423.2 180L423.2 564" stroke="#d4dfe8" stroke-width="1" fill="none"/>
+<text x="553.4" y="166" fill="#445e75" font-size="15" font-weight="500" text-anchor="middle">500</text>
+<path d="M553.4 180L553.4 564" stroke="#d4dfe8" stroke-width="1" fill="none"/>
+<text x="683.6" y="166" fill="#445e75" font-size="15" font-weight="500" text-anchor="middle">750</text>
+<path d="M683.6 180L683.6 564" stroke="#d4dfe8" stroke-width="1" fill="none"/>
+<text x="813.8" y="166" fill="#445e75" font-size="15" font-weight="500" text-anchor="middle">1000</text>
+<path d="M813.8 180L813.8 564" stroke="#d4dfe8" stroke-width="1" fill="none"/>
+<text x="944.0" y="166" fill="#445e75" font-size="15" font-weight="500" text-anchor="middle">1250</text>
+<path d="M944.0 180L944.0 564" stroke="#d4dfe8" stroke-width="1" fill="none"/>
+<path d="M978 140L978 564" stroke="#d4dfe8" stroke-width="1" fill="none"/>
+<path d="M21 372L1299 372" stroke="#b9cad9" stroke-width="1.6" fill="none"/>
+<text x="36" y="210" fill="#112943" font-size="15" font-weight="600" text-anchor="start">BPSK</text>
+<text x="143" y="210" fill="#112943" font-size="16" font-weight="400" text-anchor="start">瑞利</text>
+<text x="227" y="210" fill="#112943" font-size="17" font-weight="500" text-anchor="middle">3</text>
+<path d="M293 204L926.3 204" stroke="#a9bdce" stroke-width="2" fill="none"/>
+<path d="M309.7 196l8 8-8 8-8-8Z" fill="#17469d"/>
+<text x="1020" y="210" fill="#17469d" font-size="18" font-weight="600" text-anchor="middle">32</text>
+<rect x="459.9" y="198" width="12" height="12" fill="#be4a13"/>
+<text x="1124" y="210" fill="#be4a13" font-size="18" font-weight="600" text-anchor="middle">332</text>
+<circle cx="926.3" cy="204" r="7" fill="#007568"/>
+<text x="1230" y="210" fill="#007568" font-size="18" font-weight="600" text-anchor="middle">1216</text>
+<text x="36" y="258" fill="#112943" font-size="15" font-weight="600" text-anchor="start">BPSK</text>
+<text x="143" y="258" fill="#112943" font-size="16" font-weight="400" text-anchor="start">瑞利</text>
+<text x="227" y="258" fill="#112943" font-size="17" font-weight="500" text-anchor="middle">36</text>
+<path d="M293 252L873.7 252" stroke="#a9bdce" stroke-width="2" fill="none"/>
+<path d="M309.1 244l8 8-8 8-8-8Z" fill="#17469d"/>
+<text x="1020" y="258" fill="#17469d" font-size="18" font-weight="600" text-anchor="middle">31</text>
+<rect x="408.3" y="246" width="12" height="12" fill="#be4a13"/>
+<text x="1124" y="258" fill="#be4a13" font-size="18" font-weight="600" text-anchor="middle">233</text>
+<circle cx="873.7" cy="252" r="7" fill="#007568"/>
+<text x="1230" y="258" fill="#007568" font-size="18" font-weight="600" text-anchor="middle">1115</text>
+<text x="36" y="306" fill="#112943" font-size="15" font-weight="600" text-anchor="start">BPSK</text>
+<text x="143" y="306" fill="#112943" font-size="16" font-weight="400" text-anchor="start">莱斯</text>
+<text x="227" y="306" fill="#112943" font-size="17" font-weight="500" text-anchor="middle">3</text>
+<path d="M293 300L812.2 300" stroke="#a9bdce" stroke-width="2" fill="none"/>
+<path d="M314.9 292l8 8-8 8-8-8Z" fill="#17469d"/>
+<text x="1020" y="306" fill="#17469d" font-size="18" font-weight="600" text-anchor="middle">42</text>
+<rect x="336.5" y="294" width="12" height="12" fill="#be4a13"/>
+<text x="1124" y="306" fill="#be4a13" font-size="18" font-weight="600" text-anchor="middle">95</text>
+<circle cx="812.2" cy="300" r="7" fill="#007568"/>
+<text x="1230" y="306" fill="#007568" font-size="18" font-weight="600" text-anchor="middle">997</text>
+<text x="36" y="354" fill="#112943" font-size="15" font-weight="600" text-anchor="start">BPSK</text>
+<text x="143" y="354" fill="#112943" font-size="16" font-weight="400" text-anchor="start">莱斯</text>
+<text x="227" y="354" fill="#112943" font-size="17" font-weight="500" text-anchor="middle">36</text>
+<path d="M293 348L862.8 348" stroke="#a9bdce" stroke-width="2" fill="none"/>
+<path d="M303.9 340l8 8-8 8-8-8Z" fill="#17469d"/>
+<text x="1020" y="354" fill="#17469d" font-size="18" font-weight="600" text-anchor="middle">21</text>
+<rect x="387.5" y="342" width="12" height="12" fill="#be4a13"/>
+<text x="1124" y="354" fill="#be4a13" font-size="18" font-weight="600" text-anchor="middle">193</text>
+<circle cx="862.8" cy="348" r="7" fill="#007568"/>
+<text x="1230" y="354" fill="#007568" font-size="18" font-weight="600" text-anchor="middle">1094</text>
+<text x="36" y="402" fill="#112943" font-size="15" font-weight="600" text-anchor="start">自适应 OFDM</text>
+<text x="143" y="402" fill="#112943" font-size="16" font-weight="400" text-anchor="start">瑞利</text>
+<text x="227" y="402" fill="#112943" font-size="17" font-weight="500" text-anchor="middle">3</text>
+<path d="M293 396L885.7 396" stroke="#a9bdce" stroke-width="2" fill="none"/>
+<path d="M303.9 388l8 8-8 8-8-8Z" fill="#17469d"/>
+<text x="1020" y="402" fill="#17469d" font-size="18" font-weight="600" text-anchor="middle">21</text>
+<rect x="411.0" y="390" width="12" height="12" fill="#be4a13"/>
+<text x="1124" y="402" fill="#be4a13" font-size="18" font-weight="600" text-anchor="middle">238</text>
+<circle cx="885.7" cy="396" r="7" fill="#007568"/>
+<text x="1230" y="402" fill="#007568" font-size="18" font-weight="600" text-anchor="middle">1138</text>
+<text x="36" y="450" fill="#112943" font-size="15" font-weight="600" text-anchor="start">自适应 OFDM</text>
+<text x="143" y="450" fill="#112943" font-size="16" font-weight="400" text-anchor="start">瑞利</text>
+<text x="227" y="450" fill="#112943" font-size="17" font-weight="500" text-anchor="middle">36</text>
+<path d="M293 444L874.7 444" stroke="#a9bdce" stroke-width="2" fill="none"/>
+<path d="M315.4 436l8 8-8 8-8-8Z" fill="#17469d"/>
+<text x="1020" y="450" fill="#17469d" font-size="18" font-weight="600" text-anchor="middle">43</text>
+<rect x="412.0" y="438" width="12" height="12" fill="#be4a13"/>
+<text x="1124" y="450" fill="#be4a13" font-size="18" font-weight="600" text-anchor="middle">240</text>
+<circle cx="874.7" cy="444" r="7" fill="#007568"/>
+<text x="1230" y="450" fill="#007568" font-size="18" font-weight="600" text-anchor="middle">1117</text>
+<text x="36" y="498" fill="#112943" font-size="15" font-weight="600" text-anchor="start">自适应 OFDM</text>
+<text x="143" y="498" fill="#112943" font-size="16" font-weight="400" text-anchor="start">莱斯</text>
+<text x="227" y="498" fill="#112943" font-size="17" font-weight="500" text-anchor="middle">3</text>
+<path d="M293 492L792.4 492" stroke="#a9bdce" stroke-width="2" fill="none"/>
+<path d="M310.2 484l8 8-8 8-8-8Z" fill="#17469d"/>
+<text x="1020" y="498" fill="#17469d" font-size="18" font-weight="600" text-anchor="middle">33</text>
+<rect x="338.0" y="486" width="12" height="12" fill="#be4a13"/>
+<text x="1124" y="498" fill="#be4a13" font-size="18" font-weight="600" text-anchor="middle">98</text>
+<circle cx="792.4" cy="492" r="7" fill="#007568"/>
+<text x="1230" y="498" fill="#007568" font-size="18" font-weight="600" text-anchor="middle">959</text>
+<text x="36" y="546" fill="#112943" font-size="15" font-weight="600" text-anchor="start">自适应 OFDM</text>
+<text x="143" y="546" fill="#112943" font-size="16" font-weight="400" text-anchor="start">莱斯</text>
+<text x="227" y="546" fill="#112943" font-size="17" font-weight="500" text-anchor="middle">36</text>
+<path d="M293 540L873.7 540" stroke="#a9bdce" stroke-width="2" fill="none"/>
+<path d="M304.5 532l8 8-8 8-8-8Z" fill="#17469d"/>
+<text x="1020" y="546" fill="#17469d" font-size="18" font-weight="600" text-anchor="middle">22</text>
+<rect x="411.5" y="534" width="12" height="12" fill="#be4a13"/>
+<text x="1124" y="546" fill="#be4a13" font-size="18" font-weight="600" text-anchor="middle">239</text>
+<circle cx="873.7" cy="540" r="7" fill="#007568"/>
+<text x="1230" y="546" fill="#007568" font-size="18" font-weight="600" text-anchor="middle">1115</text>
+<path d="M21 564L1299 564" stroke="#d4dfe8" stroke-width="1" fill="none"/>
+<text x="35" y="602" fill="#112943" font-size="17" font-weight="600" text-anchor="start">读图时把到达时间与停顿时间分开。新内容要排在已有的音画缓冲之后，等待期间播放器可以继续输出旧缓冲。</text>
+<text x="35" y="637" fill="#445e75" font-size="16" font-weight="400" text-anchor="start">是否卡顿另查同期的 DXGI 提交间隔和声卡欠载。重锁时间取应用首次观察到重锁且补发包已处理的时刻。</text>
+</g></svg>

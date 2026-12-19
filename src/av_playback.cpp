@@ -49,6 +49,7 @@ void PlaybackStarvation::refilled(qint64 atUs)
 
 AvPlayback::AvPlayback(const StreamRequest& request)
     : headless_(request.headlessAudio), carrierTrial_(request.carrierTrial),
+      muteCaptureTrial_(request.carrierTrial && !request.liveInput),
       requestedOutput_(request.outputDeviceName), testOutputRestart_(request.testOutputRestart), controls_(request.controls),
       deviceClockCapture_(request.capture && request.capture->usesDeviceClock()),
       filePlayback_(!request.liveInput && !request.capture),
@@ -107,7 +108,7 @@ bool AvPlayback::prepareOutput()
         sink_ = std::make_unique<QAudioSink>(output, format);
         // Use the actual device clock without feeding a live microphone back
         // to the room. Never change the system or another session's volume.
-        if (carrierTrial_) sink_->setVolume(0.0f);
+        if (muteCaptureTrial_) sink_->setVolume(0.0f);
         sink_->setBufferFrameCount(sinkBufferFrames_);
         QObject::connect(sink_.get(), &QAudioSink::stateChanged, sink_.get(), [this](QtAudio::State state) {
             if (state == QtAudio::ActiveState) {

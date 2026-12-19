@@ -49,6 +49,7 @@ private:
 
     const bool headless_;
     const bool carrierTrial_;
+    const bool muteCaptureTrial_;
     QString requestedOutput_;
     bool changeOutput_ = false;
     QString currentOutput_;

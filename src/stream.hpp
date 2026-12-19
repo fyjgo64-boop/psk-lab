@@ -271,6 +271,7 @@ struct StreamResult {
     MediaResult media;
     qint64 mediaDurationUs = 0;
     double airtimeSeconds = 0;
+    qint64 retryIdleNs = 0; // Channel evolution during backoff, separate from occupied airtime.
     struct BitrateChange {
         int nextKbps = 0;
         double airKbps = 0;
