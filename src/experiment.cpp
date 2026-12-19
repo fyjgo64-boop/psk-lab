@@ -199,6 +199,8 @@ QJsonObject configJson(const psk::LinkConfig& c)
     if (c.radio.model != psk::Fading::none || c.carrier.mode!=psk::SyncMode::ideal)
         config.insert("radio", radioJson(c.radio));
     if (c.carrier.mode != psk::SyncMode::ideal) config.insert("carrier",carrierJson(c.carrier));
+    if (c.mode==psk::PhysicalLink::adaptiveOfdm && c.radio.model!=psk::Fading::none)
+        config.insert("mobile_loading",c.mobileLoading);
     return config;
 }
 
@@ -234,6 +236,8 @@ psk::LinkConfig parseConfig(const QJsonObject& obj)
         || c.echoSamples < 1 || c.echoSamples > 80 || c.fadeDepth < 0 || c.fadeDepth > .9)
         throw std::invalid_argument("Invalid recorded link");
     c.mode = static_cast<psk::PhysicalLink>(mode);
+    if (c.mode==psk::PhysicalLink::adaptiveOfdm && c.radio.model!=psk::Fading::none)
+        c.mobileLoading=obj.value("mobile_loading").toBool(false);
     c.modulation = static_cast<psk::Psk>(order);
     c.backend = static_cast<psk::Backend>(backend);
     c.fec = obj.value("fec").toBool();
@@ -445,7 +449,9 @@ void Recorder::State::run()
             retain(std::move(row),false);
         } else {
             write(row);
-            if (k == "packet" && mapping) {
+            // The reference decoder consumes the original media bytes once.
+            // Retries are still recorded with their own radio time and IQ.
+            if (k == "packet" && mapping && !row.meta.contains("retry_of")) {
                 const auto bytes = row.bytes.left(row.meta.value("n").toInt());
                 mapping = reader.read(bytes, [&](AvTrack track, qint64 pts, QByteArrayView) {
                     const int index = track == AvTrack::video ? txIndex++ : -1;
@@ -569,7 +575,7 @@ std::shared_ptr<psk::PacketIq> Recorder::taps() const
 
 void Recorder::packet(const psk::LinkConfig& link, quint64 revision, quint32 sequence, bool last,
                       const QByteArray& bytes, const psk::Delivery& frame, const std::shared_ptr<psk::PacketIq>& iq,
-                      double delayMs, qint64 queuedBytes, qint64 sentUs)
+                      double delayMs, qint64 queuedBytes, qint64 sentUs, qint64 retryOf)
 {
     if (s->limited) return;
     const auto us = s->now();
@@ -585,12 +591,15 @@ void Recorder::packet(const psk::LinkConfig& link, quint64 revision, quint32 seq
         body.append(reinterpret_cast<const char*>(frame.payload.data()), frame.payload.size());
     const auto air0 = s->air;
     s->air += frame.samples * 1e6 / link.sampleRate;
-    s->push({{{"k","packet"},{"us",us},{"id",qint64(sequence)},{"revision",number(revision)},{"link",configJson(link)},
-        {"last",last},{"n",bytes.size()},{"tx",s->txOffset},{"rx",s->rxOffset},{"sample",s->sampleOffset},
+    const auto tx=retryOf>=0 ? s->txOffset-bytes.size() : s->txOffset;
+    QJsonObject meta{{"k","packet"},{"us",us},{"id",qint64(sequence)},{"revision",number(revision)},{"link",configJson(link)},
+        {"last",last},{"n",bytes.size()},{"tx",tx},{"rx",s->rxOffset},{"sample",s->sampleOffset},
         {"sent_us",sentUs>=0 ? sentUs : std::max<qint64>(0,us-qRound64(delayMs*1000))},
-        {"air0",air0},{"air",s->air},{"delay_ms",delayMs},{"queued",queuedBytes},{"result",verdict(frame,last)}},body,{}});
+        {"air0",air0},{"air",s->air},{"delay_ms",delayMs},{"queued",queuedBytes},{"result",verdict(frame,last)}};
+    if (retryOf>=0) meta.insert("retry_of",retryOf);
+    s->push({std::move(meta),body,{}});
     s->sampleOffset += frame.samples;
-    s->txOffset += bytes.size();
+    if (retryOf<0) s->txOffset += bytes.size();
     s->rxOffset += body.size()-bytes.size();
     if (iq) {
         QJsonArray counts;
@@ -684,6 +693,8 @@ void Recorder::finish(const MediaResult& media, const StreamResult* result)
             {"cancelled",media.cancelled},{"tx_bytes",s->txOffset},{"rx_bytes",s->rxOffset}};
         if (result) {
             s->summary.insert("presented",number(result->presentedFrames));
+            s->summary.insert("retries",number(result->retryAttempts));
+            s->summary.insert("repaired_packets",number(result->repairedPackets));
             s->summary.insert("preview_drops",number(result->previewDroppedFrames));
             s->summary.insert("max_gap_ms",result->presentationGapMaxMs);
             s->summary.insert("realtime_failures",result->realtimeFailures);

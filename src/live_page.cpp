@@ -950,6 +950,7 @@ void LivePage::start()
     updateDuration();
     baseOutput_ = file.absoluteFilePath();
     nextMediaUs_ = 0;
+    restartedAfterGap_ = false;
     auto previousSegments = std::move(segments_);
     segments_ = {};
     previousSettings_.reset();
@@ -1171,6 +1172,7 @@ void LivePage::poll()
             auto message = QStringLiteral("连续收发中 · 第 %1 段 · %2 %3 kbit/s").arg(segments_.size() + 1)
                 .arg(request_.autoBitrateLimitKbps ? QStringLiteral("自动码率") : QStringLiteral("手动码率"))
                 .arg(request_.bitrateKbps);
+            if (restartedAfterGap_) message += QStringLiteral(" · 前段有缺口，已重新接入直播");
             if (request_.cameraInput) {
                 const auto size = streamCanvasSize(request_.media.videoHeight);
                 message += QStringLiteral(" · 摄像头实际编码 %1×%2 @ %3 fps")
@@ -1221,18 +1223,23 @@ void LivePage::finish(StreamResult result)
     if (request_.media.experiment) request_.media.experiment->finish(result.media,&result);
     result_ = std::move(result);
     segments_.append(streamReport(request_, result_));
-    if (result_.media.written) nextMediaUs_ = request_.mediaStartUs + result_.mediaDurationUs;
+    // Never concatenate data after an unrecoverable hole. A fresh URL
+    // segment supplies its own container header and decodable first frame.
+    // One restart per session avoids polling a persistently bad link.
+    const bool restartLive = request_.liveInput && !result_.repairFailure.isEmpty() && !stop_
+        && !restartedAfterGap_ && !result_.durationReached && segmentHasVideo_;
+    if (result_.media.written || restartLive) nextMediaUs_ = request_.mediaStartUs + result_.mediaDurationUs;
     const bool automaticChange = result_.recovered && result_.bitrateChange.nextKbps && (!stop_ || pendingRollover_);
     if (automaticChange) adaptiveBitrateKbps_ = result_.bitrateChange.nextKbps;
     const bool naturalEnd = result_.recovered && !result_.stopped && !result_.bitrateChange.nextKbps;
-    const bool changedSettings = (pendingRollover_ || automaticChange) && !naturalEnd && !result_.durationReached;
+    const bool changedSettings = (pendingRollover_ || automaticChange || restartLive) && !naturalEnd && !result_.durationReached;
     const bool rollback = !changedSettings && !result_.durationReached && previousSettings_ && !segmentHasVideo_
         && (!result_.recovered || !result_.audio.error.isEmpty() || !result_.previewError.isEmpty());
     if (changedSettings || rollback) {
         pendingRollover_ = true;
         const auto backup = rollback ? *previousSettings_ : activeSettings_;
         const auto why = result_.media.message;
-        QTimer::singleShot(0, this, [this, session = controls_, backup, rollback, why] {
+        QTimer::singleShot(0, this, [this, session = controls_, backup, rollback, restartLive, why] {
             if (controls_ != session || !pendingRollover_) return;
             pendingRollover_ = false;
             const auto endUs = controls_->endUs.load();
@@ -1250,6 +1257,10 @@ void LivePage::finish(StreamResult result)
             }
             QString error;
             if (startSegment(settings, error)) {
+                if (restartLive) {
+                    restartedAfterGap_ = true;
+                    state_->setText(why + QStringLiteral(" 正在从新片段重新接入直播…"));
+                }
                 if (rollback) status_(QStringLiteral("切换失败，已恢复上一组设置。%1").arg(why));
                 return;
             }
@@ -1299,9 +1310,12 @@ void LivePage::endSession(const QString& error)
         return item.toObject().value(QStringLiteral("written")).toBool();
     });
     if (segments_.size() > 1) state_->setText(state_->text() + QStringLiteral(" 已保存 %1 段接收文件。").arg(saved));
+    if (restartedAfterGap_) state_->setText(state_->text() + QStringLiteral(" 前段存在未补回的缺口，完整性结论仅适用于当前片段。"));
     if (!error.isEmpty()) state_->setText(state_->text() + u'\n' + error);
     showStats(result_);
-    status_(media.written && error.isEmpty() ? QStringLiteral("连续流恢复完成") : QStringLiteral("连续流未完成"));
+    if (restartedAfterGap_ && media.written && error.isEmpty())
+        status_(QStringLiteral("直播已重新接入，前段存在缺口"));
+    else status_(media.written && error.isEmpty() ? QStringLiteral("连续流恢复完成") : QStringLiteral("连续流未完成"));
 }
 
 void LivePage::startQuality()
@@ -1322,6 +1336,7 @@ QJsonObject LivePage::runReport() const
 {
     auto report = segments_.isEmpty() ? streamReport(request_, result_) : segments_.last().toObject();
     if (segments_.size() > 1) report.insert(QStringLiteral("segments"), segments_);
+    if (restartedAfterGap_) report.insert("live_restart_after_gap",true);
     if (quality_.error.isEmpty() && !quality_.segments.isEmpty()) {
         report.insert("quality", QJsonObject{{"segments", quality_.segments}, {"frames", quality_.frames},
             {"ssim", quality_.ssim}, {"psnr_db", quality_.infinitePsnr ? QJsonValue(QStringLiteral("inf")) : QJsonValue(quality_.psnr)}});
@@ -1400,7 +1415,7 @@ void LivePage::showStats(const StreamResult& stats)
                << QStringLiteral("%1 / %2").arg(audio.underruns).arg(audio.droppedSamples)
                << (audio.syncSamples ? QStringLiteral("%1 ms").arg(audio.syncP95Ms, 0, 'f', 0) : QStringLiteral("—"));
     }
-    if (request_.cameraInput) {
+    if (request_.cameraInput || request_.liveInput) {
         labels << QStringLiteral("重传次数 / 补回分组") << QStringLiteral("最长补包等待 / 接收积压峰值");
         values << QStringLiteral("%1 / %2").arg(stats.retryAttempts).arg(stats.repairedPackets)
                << QStringLiteral("%1 ms / %2 KiB").arg(stats.recoveryMaxMs,0,'f',1)

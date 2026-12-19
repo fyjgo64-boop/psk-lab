@@ -85,6 +85,7 @@ struct SignalSnapshot {
     // interpolation anchors, never counted as payload decisions.
     std::vector<ReceiverClock> receiverClock;
     std::vector<ObservedTone> tones;
+    double mobileMarginDb = 0;
     CarrierReport carrier;
     CarrierHistory carrierHistory;
     // Constant within a persistence window. Excludes noise draws and packet time.

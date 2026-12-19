@@ -217,6 +217,7 @@ private:
     std::optional<PipelineSettings> previousSettings_;
     std::optional<int> adaptiveBitrateKbps_;
     bool pendingRollover_ = false;
+    bool restartedAfterGap_ = false;
     bool restoringSettings_ = false;
     bool segmentHasVideo_ = false;
     std::vector<QWidget*> sourceControls_;

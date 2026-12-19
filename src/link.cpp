@@ -26,6 +26,7 @@ struct Burst {
     std::size_t samples;
     std::array<std::size_t, 6> tones{};
     CarrierReport carrier;
+    double mobileMarginDb = 0;
 };
 
 void appendBits(Bits& bits, unsigned word, int width)
@@ -309,8 +310,8 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
         if(sync.mode!=SyncMode::ideal) {
             const auto ref=anchor ? Complex(1.,0.) : pskSymbol(word,config.modulation);
             const double err=std::arg(symbol*std::conj(ref));
-            const double quality=std::clamp(1.-std::abs(symbol-ref),0.,1.);
-            detector.update(k+1,err,(coarse+omega)*scale,coarse*at/rate+std::arg(gain)+phi,quality,tau,16);
+            detector.updatePsk(k+1,err,(coarse+omega)*scale,coarse*at/rate+std::arg(gain)+phi,
+                               std::abs(symbol),tau,16);
             if(closed) {
                 const bool slipped=anchor && std::abs(err)>.35 && std::abs(symbol)>.4;
                 if(!slipped) omega=std::clamp(omega+sync.ki*err,-1.45,1.45);
@@ -513,11 +514,15 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     Signal bins(fftSize);
     Signal gains(fftSize);
     double idlePower = 0;
+    std::array<double,2> trainingPower{};
     for (int i = 0; i < repeats; ++i) {
         toFrequency(preamble, i * symbolSamples, bins);
         for (std::size_t bin = 0; bin < trainingBins.size(); ++bin) {
             if (trainingBins[bin] == Complex{}) idlePower += std::norm(bins[bin]);
-            else gains[bin] += bins[bin];
+            else {
+                gains[bin] += bins[bin];
+                trainingPower[i/2] += std::norm(bins[bin]);
+            }
         }
     }
     const double noisePower = std::max(1e-12, idlePower / (repeats * (fftSize - usedTones)));
@@ -533,6 +538,7 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         for(auto& g:gains) g*=common;
     }
     std::array<int, fftSize> allocation{};
+    std::array<double, fftSize> snrs{};
     std::size_t bitsPerBlock = 0;
     Burst burst{{}, 0};
     const double scale=config.sampleRate/(2*pi);
@@ -549,14 +555,52 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
             // common complex gain error from this block's four noisy pilots.
             const double penalty = adaptive ? (1.0 + 1.0 / repeats)
                 * (1.0 + gainPower / std::max(1e-12, pilotEnergy)) : 1.0;
-            const double snr = 10 * std::log10(std::max(1e-10, gainPower / (noisePower * penalty)));
-            const int width = adaptive ? chooseWidth(snr - 1) : bitsPerSymbol(config.modulation);
-            allocation[bin] = width;
-            bitsPerBlock += width;
-            const auto index = std::find(widths.begin(), widths.end(), width) - widths.begin();
-            ++burst.tones[index];
-            if (observation) observation->tones.push_back({tone, 1 << width, snr});
+            snrs[bin] = 10 * std::log10(std::max(1e-10, gainPower / (noisePower * penalty)));
         }
+    });
+    const std::size_t feedback = adaptive ? (usedTones - 4) * 3 * rate : 0;
+    const auto allocate = [&](double margin) {
+        bitsPerBlock = 0;
+        forTones([&](int tone,int bin) {
+            if (pilot(tone)) return;
+            allocation[bin] = adaptive ? chooseWidth(snrs[bin] - 1 - margin) : bitsPerSymbol(config.modulation);
+            bitsPerBlock += allocation[bin];
+        });
+    };
+    allocate(0);
+    if (adaptive && config.mobileLoading && config.radio.dopplerHz()>0) {
+        // The loading feedback goes out *before* the data. Estimate radial
+        // decline from the two halves of the four received training blocks.
+        // Reject changes smaller than two standard errors of that difference.
+        const auto rms = [&](double power) {
+            return std::sqrt(std::max(0.,power/(2*usedTones)-noisePower));
+        };
+        const double early=rms(trainingPower[0]), late=rms(trainingPower[1]);
+        const double amplitude=std::max(1.e-9,.5*(early+late));
+        const double decline=std::max(0.,early-late-2*std::sqrt(noisePower/(2*usedTones)))/(2*symbolSamples);
+        // One RMS diffuse-field change per sample (short-lag isotropic
+        // scattering). This is a design margin, not a future channel sample.
+        const double k=config.radio.model==Fading::rician ? std::pow(10.,config.radio.kDb/10) : 0;
+        const double change=2*pi*config.radio.dopplerHz()/(config.sampleRate*std::sqrt(2*(1+k)));
+        const double slope=std::max(change,std::min(decline,2*change));
+        // A lower order lengthens the burst. Iterate to the first stable
+        // allocation. Capacity strictly decreases on every non-final pass.
+        for (;;) {
+            const auto capacity=bitsPerBlock;
+            const auto blocks=(bits.size()+capacity-1)/capacity;
+            const double age=double(preamble.size()/2+feedback+blocks*symbolSamples);
+            burst.mobileMarginDb=-20*std::log10(std::max(.001,1.-age*slope/amplitude));
+            allocate(burst.mobileMarginDb);
+            if (bitsPerBlock==capacity) break;
+        }
+    }
+    if (observation) observation->mobileMarginDb=burst.mobileMarginDb;
+    forTones([&](int tone,int bin) {
+        if (pilot(tone)) return;
+        const int width=allocation[bin];
+        const auto index=std::find(widths.begin(),widths.end(),width)-widths.begin();
+        ++burst.tones[index];
+        if (observation) observation->tones.push_back({tone,1<<width,snrs[bin]});
     });
 
     Bits whitened;
@@ -592,7 +636,6 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     }
     if (observation) observation->addSignal(SignalNode::transmitted, time);
     if (iq) iq->append(0, time);
-    const std::size_t feedback = adaptive ? (usedTones - 4) * 3 * rate : 0;
     const auto offset=preamble.size()+feedback;
     time = channel(std::move(time), config, seed, fading, oscillator, offset+8*symbolSamples,offset,noise);
     if(iq) iq->append(1,time);
@@ -624,7 +667,8 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         if(impaired) {
             const double err=std::arg(pilotCorrection);
             const double quality=std::min(1.,std::abs(pilotCorrection)/std::sqrt(std::max(1.e-20,pilotEnergy*pilotPower)));
-            detector.update(block+1,err,step*scale,angle,quality,timing);
+            const double pilotAmplitude=std::sqrt(pilotPower/std::max(1.e-20,pilotEnergy));
+            detector.update(block+1,err,step*scale,angle,quality,pilotAmplitude,timing);
             if(closed) {
                 // Pilot phase slope estimates sampling displacement separately
                 // from the common rotation. Slow tracking limits pilot jitter.
@@ -705,6 +749,7 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
     result.bitErrors = countErrors(sent, burst.decoded, config.backend);
     result.samples = burst.samples;
     result.tones = burst.tones;
+    result.mobileMarginDb=burst.mobileMarginDb;
     parseFrame(result, burst.decoded, sequence, config.fec);
     result.gpuBytes = devicePeak();
     if (snapshot) {

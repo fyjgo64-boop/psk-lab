@@ -5,6 +5,7 @@
 #include "window.hpp"
 #include "signal_panel.hpp"
 #include "bilibili_live.hpp"
+#include "experiment.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -533,10 +534,11 @@ int checkRuntimeLog(Window& window)
     return 8;
 }
 
-int checkCarrierControls(Window& window,const QString& directory,const QString& video)
+int checkCarrierControls(Window& window,const QString& directory,const QString& video,bool testGap)
 {
     const QDir out(directory);
-    const bool remote=isBilibiliLiveLink(video);
+    if (testGap && (QUrl(video).scheme()!="http" || QUrl(video).host()!="127.0.0.1")) return 2;
+    const bool remote=testGap || isBilibiliLiveLink(video);
     if((!remote && !QFileInfo(video).isFile()) || directory.isEmpty() || out.exists()
        || !QDir().mkpath(directory) || !waitFor([&]{return window.hasRun();})) return 2;
     window.selectPage(3);
@@ -552,7 +554,8 @@ int checkCarrierControls(Window& window,const QString& directory,const QString& 
     control<QSpinBox>(*page,"liveSeconds")->setValue(15);
     control<QCheckBox>(*page,"liveAutoBitrate")->setChecked(false);
     control<QCheckBox>(*page,"liveAudio")->setChecked(false);
-    control<QCheckBox>(*page,"liveHardwareInput")->setChecked(true);
+    control<QCheckBox>(*page,"liveHardwareInput")->setChecked(!testGap);
+    if (testGap) control<QComboBox>(*page,"livePreviewMode")->setCurrentIndex(2);
     auto* mode=control<QComboBox>(*page,"carrierMode");
     auto* jump=control<QDoubleSpinBox>(*page,"carrierJump");
     auto* hz=control<QDoubleSpinBox>(*page,"carrierHz");
@@ -579,6 +582,25 @@ int checkCarrierControls(Window& window,const QString& directory,const QString& 
     };
     control<QPushButton>(*page,"liveStart")->click();
     if(!advance(45) || !mode->isEnabled() || hz->isEnabled()) return fail(3);
+    if (testGap) {
+        // Fail after a working picture. Restore the channel as soon as
+        // the new URL segment starts, without pressing Stop or Start.
+        auto* snr=control<QDoubleSpinBox>(*page,"liveSnr");
+        snr->setValue(-8);
+        if (!waitFor([&]{return page->runReport().value("live_restart_after_gap").toBool();},10000))
+            return fail(21);
+        snr->setValue(37);
+        if (!advance(45) || !waitFor([&]{return !page->running();},30000) || !report()) return fail(22);
+        const auto parts=page->runReport().value("segments").toArray();
+        if (parts.size()!=2) return fail(23);
+        const auto first=parts.at(0).toObject(), second=parts.at(1).toObject();
+        if (first.value("written").toBool() || QFileInfo::exists(first.value("output").toString())
+            || first.value("carrier_recovery").toObject().value("failure")!="retry_limit"
+            || !second.value("written").toBool() || !second.value("recovered").toBool()
+            || second.value("tx_sha256")!=second.value("rx_sha256")
+            || second.value("presented_frames").toInt()<45) return fail(23);
+        return 0;
+    }
     // Keep this open-loop baseline at zero offset for uninterrupted playback.
     // A separate negative control applies the same impairments without recovery.
     mode->setCurrentIndex(1);
@@ -631,6 +653,13 @@ int checkCarrierControls(Window& window,const QString& directory,const QString& 
 
 int checkSignalPanel(Window& window, const QString& directory)
 {
+    psk::LinkConfig config;
+    config.mode=psk::PhysicalLink::adaptiveOfdm;
+    config.radio.model=psk::Fading::rayleigh;
+    auto recorded=m8::configJson(config);
+    if (!m8::parseConfig(recorded).mobileLoading) return 14;
+    recorded.remove("mobile_loading");
+    if (m8::parseConfig(recorded).mobileLoading) return 14;
     const QDir output(directory);
     if (directory.isEmpty() || !QDir().mkpath(directory) || !waitFor([&] { return window.hasRun(); })) return 2;
     auto* launch = control<QPushButton>(window, "signalPanelButton");
@@ -690,6 +719,14 @@ int checkSignalPanel(Window& window, const QString& directory)
     if (!save(QStringLiteral("ui-professional"))) return 7;
     view->setCurrentIndex(7);
     if (!save(QStringLiteral("ui-professional-evm"))) return 7;
+    view->setCurrentIndex(8);
+    node->setCurrentIndex(node->findData(105));
+    QApplication::processEvents();
+    auto* events=control<QLabel>(*instrument,"pllEvents");
+    if (node->currentText()!=QStringLiteral("相对幅度") || !events->isVisible()
+        || events->height()<2*events->fontMetrics().lineSpacing() || !events->text().contains(QStringLiteral("低幅度符号 0 / 8"))
+        || !save("ui-pll-amplitude")
+        || !instrument->grab().save(output.filePath("pll-amplitude.png"))) return 14;
     // The actual panel and the course page must report the same receiver
     // samples, even when a 90 degree offset nearly erases the raw I eye.
     view->setCurrentIndex(2);

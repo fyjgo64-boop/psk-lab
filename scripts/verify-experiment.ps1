@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$App,
     [string]$Source,
-    [string]$OutputDir
+    [string]$OutputDir,
+    [string]$RecoveredStream
 )
 $ErrorActionPreference = 'Stop'
 $App = (Get-Item -LiteralPath $App).FullName
@@ -50,12 +51,24 @@ function Read-Experiment([string]$Path) {
             $bytes = $file.ReadBytes($m)
             $counts[$meta.k]++
             if ($meta.k -eq 'packet') {
+                $isRetry = $null -ne $meta.PSObject.Properties['retry_of']
+                $txStart = if ($isRetry) { $tx.Length - $meta.n } else { $tx.Length }
                 if ($meta.link.radio -and [Math]::Abs($meta.link.radio.start_s - $air/1e6) -gt 1e-9) {
                     throw 'Fading clock does not match the packet airtime'
                 }
-                if ($meta.id -ne ($counts.packet - 1) -or $meta.tx -ne $tx.Length -or $meta.rx -ne $rx.Length -or
+                if ($meta.id -ne ($counts.packet - 1) -or $meta.tx -ne $txStart -or $meta.rx -ne $rx.Length -or
                     $meta.air0 -ne $air -or $meta.sent_us -gt $meta.us -or $meta.air -le $air) { throw 'Broken packet timeline' }
-                $tx.Write($bytes,0,$meta.n)
+                if ($isRetry) {
+                    $counts.retry++
+                    if ($meta.retry_of -ne $lastOriginal -or $meta.n -ne $lastLength -or $txStart -lt 0 -or
+                        [Convert]::ToBase64String($bytes,0,$meta.n) -ne [Convert]::ToBase64String($tx.GetBuffer(),$txStart,$meta.n)) {
+                        throw 'Retransmission changed the pending payload'
+                    }
+                } else {
+                    $lastOriginal = $meta.id
+                    $lastLength = $meta.n
+                    $tx.Write($bytes,0,$meta.n)
+                }
                 $rx.Write($bytes,$meta.n,($m-$meta.n))
                 $air = $meta.air
             }
@@ -67,6 +80,28 @@ function Read-Experiment([string]$Path) {
             $summary.rx_bytes -ne $rx.Length) { throw "Incomplete experiment $Path" }
         return @{ Count = $counts; Summary = $summary; TX = $tx.ToArray(); RX = $rx.ToArray() }
     } finally { $file.Dispose(); $tx.Dispose(); $rx.Dispose() }
+}
+
+if ($RecoveredStream) {
+    $movie = (Get-Item -LiteralPath $RecoveredStream).FullName
+    $report = Get-Content -LiteralPath "$movie.json" -Raw | ConvertFrom-Json
+    $path = Join-Path (Split-Path -Parent $movie) ([IO.Path]::GetFileName($report.experiment))
+    $result = Read-Experiment $path
+    $digest = (Get-FileHash -LiteralPath $movie -Algorithm SHA256).Hash
+    $repair = $report.carrier_recovery
+    if (!$report.recovered -or !$result.Summary.mapping -or !$result.Count.retry -or
+        $result.Count.retry -ne $repair.retries -or $result.Summary.retries -ne $repair.retries -or
+        $result.Summary.repaired_packets -ne $repair.repaired_packets -or
+        $result.Summary.rejected -ne $repair.repaired_rejections -or
+        $digest -ne $report.tx_sha256 -or $digest -ne $report.rx_sha256 -or
+        $digest -ne [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($result.TX)) -or
+        $digest -ne [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($result.RX))) {
+        throw 'M8 did not preserve the original media and ordered retransmissions.'
+    }
+    Invoke-ExperimentProcess $root @('--experiment-eye-check',$path)
+    [pscustomobject]@{ Packets = $result.Count.packet; Retries = $result.Count.retry
+        TX = $result.TX.Length; RX = $result.RX.Length; IQ = $result.Count.iq }
+    return
 }
 
 if ($Source) {

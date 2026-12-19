@@ -401,10 +401,60 @@ void adaptivePackets()
     const auto bad = transmit(cfg, shortPacket, 587, false);
     require(!bad.valid && bad.payload.empty() && bad.bitErrors && bad.failure != FrameFailure::none,
             "adaptive rejection remains active and reports its cause");
+
+    // Replay two measured preamble times with synthetic payloads. The
+    // receiver must choose from training alone, before seeing any data.
+    cfg.echoGain=0;
+    cfg.sampleSnrDb=37;
+    cfg.carrier.mode=SyncMode::closed;
+    cfg.radio.model=Fading::rayleigh;
+    cfg.radio.speedKmh=36;
+    for (const auto& [seq,t] : {std::pair{224u,.079429},std::pair{410u,.147670}}) {
+        cfg.radio.startSeconds=t;
+        cfg.mobileLoading=false;
+        const auto legacy=transmit(cfg,shortPacket,seq,false);
+        cfg.mobileLoading=true;
+        SignalSnapshot snapshot;
+        PacketObservation obs;
+        obs.replay=&snapshot;
+        const auto mobile=transmit(cfg,shortPacket,seq,false,obs);
+        const auto other=transmit(cfg,std::vector<std::uint8_t>(payloadBytes,0x3d),seq,false);
+        require(mobile.mobileMarginDb>0 && mobile.samples>legacy.samples && mobile.valid
+                && mobile.payload==shortPacket && mobile.tones==other.tones
+                && other.mobileMarginDb==mobile.mobileMarginDb && mobile.mobileMarginDb==snapshot.mobileMarginDb,
+                "mobile loading must allow for a fading packet without using future data");
+        const auto capacity=std::inner_product(widths.begin(),widths.end(),mobile.tones.begin(),std::size_t{0});
+        require(capacity && mobile.samples==536+80*((mobile.wireBits+capacity-1)/capacity),
+                "reduced order must pay the full airtime cost");
+    }
+    cfg.radio.startSeconds=0;
+    const auto strong=transmit(cfg,shortPacket,0,false);
+    require(strong.valid && strong.tones[4]+strong.tones[5]>0, "mobile OFDM retains high-order QAM");
+    cfg.radio.speedKmh=0;
+    const auto still=transmit(cfg,shortPacket,0,false);
+    cfg.mobileLoading=false;
+    const auto previous=transmit(cfg,shortPacket,0,false);
+    require(still.mobileMarginDb==0 && still.tones==previous.tones && still.samples==previous.samples,
+            "static fading keeps training-only loading");
 }
 
 void carrierTests()
 {
+    CarrierSettings settings;
+    settings.mode=SyncMode::closed;
+    CarrierReport lock;
+    LockDetector observer(lock,settings,1,0,true);
+    for(unsigned i=1;i<=24;++i)
+        observer.updatePsk(i,0.,0.,0.,i<=8?1.:i<=16?.1:2.5,0.);
+    require(lock.tracked && !lock.losses && lock.lowAmplitude==8 && lock.observations==24
+            && lock.points[9].quality==1 && lock.points[9].amplitude==.1,
+            "pure amplitude variation has a separate counter, not a phase slip");
+    observer.updatePsk(25,1.,0.,0.,1.,0.);
+    for(unsigned i=26;i<=30;++i) observer.updatePsk(i,0.,0.,0.,1.,0.);
+    CarrierHistory history;
+    history.append(0,lock,true);
+    require(history.losses==1 && history.relocks==1 && history.lowAmplitude==8 && history.observations==30,
+            "phase jump still reports loss and relock after a fade");
     std::vector<std::uint8_t> bytes(payloadBytes);
     for(std::size_t n=0;n<bytes.size();++n) bytes[n]=static_cast<std::uint8_t>(n*47);
     for(auto mode:{PhysicalLink::singleCarrier,PhysicalLink::fixedOfdm,PhysicalLink::adaptiveOfdm}) {

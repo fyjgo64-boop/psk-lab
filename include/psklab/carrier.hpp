@@ -41,6 +41,7 @@ struct CarrierPoint {
     std::size_t symbol;
     LockState state;
     double errorDeg, estimateHz, ncoDeg, quality, timingSamples;
+    double amplitude = 1;
 };
 
 // Transmitter/channel side only. Rate error stretches the sampling grid.
@@ -85,6 +86,7 @@ struct CarrierReport {
     LockState state = LockState::ideal;
     double correlation = 0, coarseHz = 0, lastHz = 0, peakErrorDeg = 0;
     unsigned losses = 0, relocks = 0;
+    unsigned observations = 0, lowAmplitude = 0;
     bool tracked = false;
     bool acquisitionFailed = false;
     std::vector<CarrierPoint> points;
@@ -110,10 +112,20 @@ public:
         }
     }
 
+    // PSK is constant modulus. A radial excursion alone cannot be a
+    // phase slip. A vanishing phasor supplies no phase observation.
+    void updatePsk(std::size_t k,double error,double frequency,double phase,double amplitude,
+                   double timing, unsigned stride=1) {
+        const double alignment=amplitude>1.e-6 ? std::max(0.,std::cos(error)) : 0.;
+        update(k,error,frequency,phase,alignment,amplitude,timing,stride);
+    }
+
     void update(std::size_t k,double error,double frequency,double phase,double quality,
-                double timing=0, unsigned stride=1) {
+                double amplitude,double timing, unsigned stride=1) {
         const auto before=out_.state;
         const double magnitude=std::abs(error);
+        ++out_.observations;
+        if (amplitude<.5) ++out_.lowAmplitude;
         out_.lastHz=frequency;
         out_.peakErrorDeg=std::max(out_.peakErrorDeg,magnitude*180/pi);
         if(out_.settings.mode==SyncMode::closed) {
@@ -136,7 +148,7 @@ public:
         }
         if(capture_ && (k<=48 || k%stride==0 || before!=out_.state) && out_.points.size()<2048)
             out_.points.push_back({k,out_.state,error*180/pi,frequency,
-                std::remainder(phase,2*pi)*180/pi,quality,timing});
+                std::remainder(phase,2*pi)*180/pi,quality,timing,amplitude});
     }
 private:
     CarrierReport& out_;
@@ -156,12 +168,15 @@ struct CarrierEvent {
 // complete out of order and the normal waveform sampler is limited to 4 Hz.
 struct CarrierHistory {
     std::uint64_t packets=0, lockedPackets=0, losses=0, relocks=0, rejected=0;
+    std::uint64_t observations=0, lowAmplitude=0;
     LockState last=LockState::ideal;
     bool wasLocked=false;
     std::vector<CarrierEvent> events;
     void append(std::uint64_t packet,const CarrierReport& result,bool valid) {
         if(!valid) ++rejected;
         ++packets;
+        observations+=result.observations;
+        lowAmplitude+=result.lowAmplitude;
         if(result.tracked) ++lockedPackets;
         const auto event=[&](LockState state,std::size_t symbol,double error,double hz){
             if(!events.empty() && last==state) return;

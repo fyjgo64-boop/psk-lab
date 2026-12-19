@@ -122,6 +122,7 @@ bool writeSignalSnapshot(const QString& filename, const psk::SignalSnapshot& sna
         {"business", signalSourceCode(snapshot.source)}, {"business_label", signalSourceName(snapshot.source)},
         {"mode", QString::fromLatin1(modes[static_cast<int>(snapshot.mode)].code)},
         {"sequence", static_cast<qint64>(snapshot.sequence)}, {"sample_rate_hz", snapshot.sampleRate},
+        {"mobile_margin_db",snapshot.mobileMarginDb},
         {"backend", snapshot.backend == psk::Backend::cuda ? "CUDA" : "CPU"},
         {"includes_audio_track", snapshot.includesAudioTrack},
         {"samples_per_symbol", snapshot.samplesPerSymbol}, {"fft_size", snapshot.fftSize}, {"cyclic_prefix_samples", snapshot.cyclicPrefix},

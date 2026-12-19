@@ -914,6 +914,8 @@ void Page::renderPacket(bool keepScale)
         .arg(n).arg(r.bytes-n).arg(m.value("sample").toInteger()).arg(m.value("air").toDouble()/1000,0,'f',3)
         .arg(m.value("delay_ms").toDouble(),0,'f',2).arg(m.value("queued").toDouble()/1024,0,'f',1)
         .arg(result.value("errors").toInteger()).arg(result.value("bits").toInteger()).arg(result.value("corrections").toInteger());
+    if (m.contains("retry_of"))
+        line += QStringLiteral("\n补发分组 #%1  ·  原始字节偏移 %2").arg(m.value("retry_of").toInteger()).arg(m.value("tx").toInteger());
     if (link.contains("radio") && link.value("radio").toObject().value("model")!="none") {
         const auto radio = link.value("radio").toObject();
         line += QStringLiteral("\n%1  ·  %2 km/h  ·  %3 Hz  ·  t=%4 ms")
@@ -1053,6 +1055,8 @@ void Page::exportData()
             const auto part=a.load(r);
             const int n=part.fields.value("n").toInt(-1);
             if (n<0 || n>part.bytes.size()) {ok=false;break;}
+            // Keep retransmissions in the RF timeline, not in the source file.
+            if (type==1 && part.fields.contains("retry_of")) continue;
             write(type==1?part.bytes.left(n):part.bytes.sliced(n));
         }
     } else if (type==3) {

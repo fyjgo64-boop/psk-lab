@@ -43,7 +43,7 @@ public:
     std::shared_ptr<psk::PacketIq> taps() const;
     void packet(const psk::LinkConfig& link, quint64 revision, quint32 sequence, bool last,
                 const QByteArray& bytes, const psk::Delivery& result, const std::shared_ptr<psk::PacketIq>& iq,
-                double delayMs, qint64 queuedBytes = 0, qint64 sentUs = -1);
+                double delayMs, qint64 queuedBytes = 0, qint64 sentUs = -1, qint64 retryOf = -1);
     qint64 elapsedUs() const;
     void submission(qint64 index, qint64 ptsMs, quint64 count, const QImage& image);
     void pcm(qint64 ptsMs, QByteArrayView samples, bool input = false);

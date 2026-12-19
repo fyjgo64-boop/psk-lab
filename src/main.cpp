@@ -667,6 +667,8 @@ static int runLab(QApplication& app)
     }
     if (arguments.value(1) == "--carrier-ui" && arguments.size()==4)
         return checkCarrierControls(window,arguments.at(2),arguments.at(3));
+    if (arguments.value(1) == "--live-gap-ui" && arguments.size()==4)
+        return checkCarrierControls(window,arguments.at(2),arguments.at(3),true);
     if (arguments.value(1) == QStringLiteral("--spectrum-study-ui")) return checkSpectrumStudy(window, arguments.value(2));
     if (arguments.value(1) == QStringLiteral("--live-controls-ui") && arguments.size() == 4)
         return checkLiveControls(window, arguments.at(2), arguments.at(3));

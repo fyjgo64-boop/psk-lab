@@ -176,8 +176,7 @@ void recover(Run& run, const Signal& training)
             const Complex ideal = pskSymbol(decision, run.config.modulation);
             // A decision-directed Costas loop corrects the residual carrier rotation.
             const double phaseError = std::arg(sample * std::conj(ideal));
-            detector.update(symbol+1,phaseError,speed*baud/(2*pi),phase,
-                std::abs(sample)>1.e-6 ? std::max(0.,std::cos(phaseError)) : 0.,delay);
+            detector.updatePsk(symbol+1,phaseError,speed*baud/(2*pi),phase,std::abs(sample),delay);
             if(training.empty()) continue;
             speed = std::clamp(speed + c.ki * phaseError, -1.45, 1.45);
             phase = std::remainder(phase + speed + c.kp * phaseError, 2 * pi);

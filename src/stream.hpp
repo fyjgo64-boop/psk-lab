@@ -285,10 +285,13 @@ struct StreamResult {
     std::uint64_t retryAttempts = 0;
     std::uint64_t repairedPackets = 0;
     std::uint64_t repairedRejections = 0;
+    QString repairFailure;
     double recoveryMaxMs = 0;
     qsizetype recoveryQueuePeakBytes = 0;
     QJsonArray recoveryEvents;
     QJsonArray recoveryTransitions;
+    double peakMobileMarginDb = 0;
+    unsigned scheduledAhead = 0;
     double wallMs = 0;
     double firstFrameMs = 0;
     double lastFrameMs = 0;

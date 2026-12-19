@@ -81,6 +81,9 @@ def check_snapshot(data, business, mode, sample_rate, frames=None, valid=True):
     assert datetime.fromisoformat(data["captured_at_utc"].replace("Z", "+00:00")).utcoffset() == timedelta(0)
     assert data["capture_id"] > 0 and data["source_captures"] > 0
     assert 0 <= data["bit_errors"] <= data["wire_bits"]
+    assert 0 <= data["mobile_margin_db"] <= 60
+    if mode != "adaptive-ofdm":
+        assert data["mobile_margin_db"] == 0
     if frames is not None:
         assert 0 <= data["sequence"] < frames
         assert data["frame_valid"] is valid
@@ -115,8 +118,19 @@ def check_snapshot(data, business, mode, sample_rate, frames=None, valid=True):
     assert len(decisions) % 36 == 0 and len(decisions) <= 12 * 36
     receiver = waveforms["rx-fft-input"]
     assert receiver["first_sample"] == 16
-    assert receiver["iq"] == waveforms["channel"]["iq"][16:80]
     received = list(map(iq, receiver["iq"]))
+    raw = list(map(iq, waveforms["channel"]["iq"][16:80]))
+    assert len(raw) == len(received) == 64
+    if data["carrier"]["settings"]["mode"] == "closed":
+        # The NCO starts at the first CP sample. Compare the de-rotated
+        # time samples before any per-tone equalizer or pilot correction.
+        first = next(p for p in data["carrier"]["points"] if p["symbol"] == 1)
+        angle = math.radians(first["nco_deg"])
+        step = 2 * math.pi * first["estimate_hz"] / sample_rate
+        raw = [z * cmath.exp(-1j * (angle + step*n)) for n, z in enumerate(raw, 16)]
+        assert all(abs(a-b) < 1e-10 for a, b in zip(raw, received))
+    else:
+        assert received == raw
     sent = list(map(iq, waveforms["tx"]["iq"][16:80]))
     factor = math.sqrt(40) / 64
     for point in (item for item in decisions if item["symbol"] == 0):
@@ -130,7 +144,7 @@ def check_snapshot(data, business, mode, sample_rate, frames=None, valid=True):
         assert math.isclose(stats["evm_percent"], evm([point for point in decisions if point["tone"] == tone], 1), abs_tol=1e-9)
         if mode == "adaptive-ofdm":
             expected = next(order for threshold, order in ((37, 256), (30, 64), (23, 16), (18, 8), (13, 4), (-math.inf, 2))
-                            if stats["snr_db"] >= threshold)
+                            if stats["snr_db"] - data["mobile_margin_db"] >= threshold)
         else:
             expected = data["modulation_order"]
         assert stats["modulation_order"] == expected
@@ -168,6 +182,13 @@ def check_ui(directory):
     assert pro["view"]["node"] == "decision" and pro["modulation_order"] == 4
     assert pro["decisions"][0]["sample_index"] >= 64 * 40 and pro["bit_errors"] == 0
     check_evm_view(load("professional-evm"), pro)
+    pll = load("pll-amplitude")
+    assert pll["capture_id"] == pro["capture_id"] and pll["view"]["field"] == "相对幅度"
+    points = [p for p in pll["carrier"]["points"] if p["symbol"]]
+    assert len(points) == len(pro["decisions"]) == pll["carrier"]["observed_symbols"]
+    assert pll["carrier"]["low_amplitude_symbols"] == sum(p["relative_amplitude"] < .5 for p in points)
+    for point, decision in zip(points, pro["decisions"]):
+        assert math.isclose(point["relative_amplitude"], abs(iq(decision["decision_iq"])), abs_tol=1e-10)
 
     before, after = load("ofdm-before"), load("ofdm-after")
     check_snapshot(after, "text-file", "adaptive-ofdm", 2e6, 1)

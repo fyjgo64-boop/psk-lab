@@ -23,6 +23,7 @@ struct LinkConfig {
     Backend backend = Backend::cpu;
     Radio radio;
     CarrierSettings carrier;
+    bool mobileLoading = true; // Older experiments used training-only OFDM allocation.
 };
 
 enum class FrameFailure { none, header, sequence, crc, length };
@@ -40,6 +41,7 @@ struct Delivery {
     double milliseconds = 0;
     std::size_t gpuBytes = 0;
     CarrierReport carrier;
+    double mobileMarginDb = 0;
 };
 
 Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& payload,

@@ -182,7 +182,7 @@ QJsonObject decision(const psk::Delivery& frame, bool last)
             {"reason", reason},
             {"wire_bits", static_cast<qint64>(frame.wireBits)}, {"bit_errors", static_cast<qint64>(frame.bitErrors)},
             {"syndromes", static_cast<qint64>(frame.correctedWords)}, {"samples", static_cast<qint64>(frame.samples)},
-            {"tone_counts", tones}};
+            {"mobile_margin_db",frame.mobileMarginDb},{"tone_counts", tones}};
 }
 
 } // namespace
@@ -265,10 +265,20 @@ void streamFinished(const StreamRequest& request, const StreamResult& result)
         summary.remove("recent");
         data.insert("system_resources",summary);
     }
+    if (result.retryAttempts || !result.repairFailure.isEmpty()) {
+        data.insert("retry_attempts", static_cast<qint64>(result.retryAttempts));
+        data.insert("repaired_packets", static_cast<qint64>(result.repairedPackets));
+        data.insert("repaired_rejections", static_cast<qint64>(result.repairedRejections));
+        data.insert("max_recovery_ms", result.recoveryMaxMs);
+        data.insert("recovery_queue_peak_bytes", result.recoveryQueuePeakBytes);
+        data.insert("repair_failure",result.repairFailure);
+    }
     if (!failed && timely && result.previewFallback.isEmpty()) {
         // A clean run must also be reachable from its JSONL, without logging any media.
         if (resources.value("incident_windows").toInt()>0)
             record("warning","stream",QStringLiteral("收发完成，系统资源诊断记录了异常时段。"),data);
+        else if (result.repairedPackets)
+            record("info","stream",QStringLiteral("重传补回 %1 个分组，接收流已通过完整性校验。").arg(result.repairedPackets),data);
         else if (request.media.experiment)
             record("info","stream",QStringLiteral("收发完成，可打开关联的 M8 实验。"),data);
         return;
@@ -277,13 +287,6 @@ void streamFinished(const StreamRequest& request, const StreamResult& result)
     const auto pictures = request.replay ? request.replay->capture(data, true) : QJsonArray{};
     data.insert("frames", static_cast<qint64>(media.frames));
     data.insert("rejected", static_cast<qint64>(media.dropped));
-    if (result.retryAttempts) {
-        data.insert("retry_attempts", static_cast<qint64>(result.retryAttempts));
-        data.insert("repaired_packets", static_cast<qint64>(result.repairedPackets));
-        data.insert("repaired_rejections", static_cast<qint64>(result.repairedRejections));
-        data.insert("max_recovery_ms", result.recoveryMaxMs);
-        data.insert("recovery_queue_peak_bytes", result.recoveryQueuePeakBytes);
-    }
     data.insert("encoded", media.encodedFrames);
     data.insert("decoded", media.decodedFrames);
     data.insert("presented", static_cast<qint64>(result.presentedFrames));

@@ -31,7 +31,7 @@ using psk::SignalSource;
 enum class View { time, spectrum, eye, constellation, snr, evm, modulation, decisionEvm, carrier, state };
 constexpr const char* viewCodes[]{"time", "spectrum", "eye", "constellation", "snr", "evm", "modulation", "decision-evm","pll"};
 const QStringList carrierFields{QStringLiteral("鉴相误差"),QStringLiteral("频偏估计"),QStringLiteral("NCO 相位"),
-    QStringLiteral("观测质量"),QStringLiteral("定时偏移")};
+    QStringLiteral("相位观测质量"),QStringLiteral("定时偏移"),QStringLiteral("相对幅度")};
 const QColor teal("#4addcd");
 const QColor blue("#8aa9ff");
 const QColor amber("#f1b777");
@@ -157,7 +157,7 @@ Chart carrierChart(const SignalSnapshot& data,int field)
 {
     const auto& c=data.carrier;
     const QStringList units{QStringLiteral("相位误差 / °"),QStringLiteral("频偏 / Hz"),QStringLiteral("相位 / °"),
-        QStringLiteral("质量"),QStringLiteral("偏移 / 样点")};
+        QStringLiteral("质量"),QStringLiteral("偏移 / 样点"),QStringLiteral("相对幅度")};
     const bool state=field<0;
     Chart chart{state ? QStringLiteral("0 捕获中    1 跟踪    2 失锁    3 重新锁定    5 开环观测")
                       : QStringLiteral("训练相关 %1   粗估 %2 Hz   峰值误差 %3°").arg(c.correlation,0,'f',3)
@@ -170,7 +170,7 @@ Chart carrierChart(const SignalSnapshot& data,int field)
     auto prev=psk::LockState::acquiring;
     for(const auto& p:c.points) {
         if(!state && !p.symbol) continue;
-        const double values[]{p.errorDeg,p.estimateHz,p.ncoDeg,p.quality,p.timingSamples};
+        const double values[]{p.errorDeg,p.estimateHz,p.ncoDeg,p.quality,p.timingSamples,p.amplitude};
         const double v=state?int(p.state):values[field];
         const double x=double(p.symbol);
         if(state && !line.points.isEmpty() && p.state!=prev) line.points.emplace_back(x,int(prev));
@@ -316,6 +316,7 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     lockEvents_=new QLabel;
     lockEvents_->setObjectName("pllEvents");
     lockEvents_->setWordWrap(true);
+    lockEvents_->setMinimumHeight(2*lockEvents_->fontMetrics().lineSpacing()+4);
     lockEvents_->hide();
     layout->addWidget(lockEvents_);
     lockPlot_=new Plot;
@@ -534,6 +535,7 @@ void SignalPanel::redraw(bool keepScale)
     if (snapshot.fftSize) {
         if (!snapshot.modulationOrder) {
             std::map<int, int> allocation;
+            if (snapshot.mobileMarginDb>0) stats.append(QStringLiteral("移动余量 %1 dB").arg(snapshot.mobileMarginDb,0,'f',2));
             for (const auto& tone : snapshot.tones) ++allocation[tone.modulationOrder];
             for (const auto& [order, count] : allocation) stats.append(QStringLiteral("%1 × %2").arg(modulationOrderName(order)).arg(count));
         }
@@ -568,9 +570,10 @@ void SignalPanel::redraw(bool keepScale)
             const auto& ev=history_.events[i];
             tail<<QStringLiteral("%1/%2 %3").arg(ev.packet).arg(ev.symbol).arg(carrierStateLabel(ev.state));
         }
-        lockEvents_->setText(QStringLiteral("%1 · %2   |   累计失锁 %3 次   重新锁定 %4 次   |   快照频偏估计 %5 Hz\n最近事件（分组/符号）   %6")
+        lockEvents_->setText(QStringLiteral("%1 · %2   |   累计失锁 %3 次   重新锁定 %4 次   |   快照频偏估计 %5 Hz\n低幅度符号 %6 / %7   |   最近事件（分组/符号）   %8")
             .arg(carrierModeLabel(c.settings.mode),carrierStateLabel(c.state)).arg(history_.losses).arg(history_.relocks)
-            .arg(c.lastHz,0,'f',2).arg(tail.join(QStringLiteral(" → "))));
+            .arg(c.lastHz,0,'f',2).arg(history_.lowAmplitude).arg(history_.observations).arg(tail.join(QStringLiteral(" → "))));
+        lockEvents_->setToolTip(QStringLiteral("相对幅度低于 0.5 单独统计。单载波取判决输入模长，OFDM 取导频相对训练的均方根幅度。锁相环依据训练相关、相位误差和相位观测质量判断。"));
         if(c.points.empty()) {
             placeholder_->setText(QStringLiteral("理想同步旁路。选择非理想模式并收发，查看真实的鉴相与反馈记录。"));
             contents_->setCurrentWidget(placeholder_);

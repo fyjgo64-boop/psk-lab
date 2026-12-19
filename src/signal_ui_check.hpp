@@ -4,7 +4,7 @@ class QString;
 class Window;
 
 int checkSignalPanel(Window& window, const QString& directory);
-int checkCarrierControls(Window& window,const QString& directory,const QString& input);
+int checkCarrierControls(Window& window,const QString& directory,const QString& input,bool testGap=false);
 int checkRuntimeLog(Window& window);
 int checkReplayCapture(Window& window, const QString& video, const QString& output, int mode);
 int checkReplayImport(Window& window, const QString& path, const QString& screenshot);

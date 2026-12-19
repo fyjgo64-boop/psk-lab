@@ -58,10 +58,12 @@ QJsonObject carrierTrace(const psk::CarrierReport& result)
     QJsonArray points;
     for(const auto& p:result.points)
         points.append(QJsonObject{{"symbol",qint64(p.symbol)},{"state",key(p.state)},{"error_deg",p.errorDeg},
-            {"estimate_hz",p.estimateHz},{"nco_deg",p.ncoDeg},{"quality",p.quality},{"timing_samples",p.timingSamples}});
+            {"estimate_hz",p.estimateHz},{"nco_deg",p.ncoDeg},{"quality",p.quality},{"timing_samples",p.timingSamples},
+            {"relative_amplitude",p.symbol ? QJsonValue(p.amplitude) : QJsonValue(QJsonValue::Null)}});
     return {{"settings",carrierJson(result.settings)},{"state",key(result.state)},
         {"training_correlation",result.correlation},{"coarse_hz",result.coarseHz},{"last_hz",result.lastHz},
         {"tracked",result.tracked},{"acquisition_failed",result.acquisitionFailed},
+        {"low_amplitude_symbols",qint64(result.lowAmplitude)},{"observed_symbols",qint64(result.observations)},
         {"max_abs_error_deg",result.peakErrorDeg},{"losses",int(result.losses)},{"relocks",int(result.relocks)},
         {"points",points}};
 }
@@ -73,6 +75,7 @@ QJsonObject carrierSummary(const psk::CarrierHistory& history)
         events.append(QJsonObject{{"packet",qint64(p.packet)},{"symbol",qint64(p.symbol)},{"state",key(p.state)},
                                  {"error_deg",p.errorDeg},{"estimate_hz",p.hz}});
     return {{"packets",qint64(history.packets)},{"locked_packets",qint64(history.lockedPackets)},
+        {"low_amplitude_symbols",qint64(history.lowAmplitude)},{"observed_symbols",qint64(history.observations)},
         {"rejected",qint64(history.rejected)},{"losses",qint64(history.losses)},{"relocks",qint64(history.relocks)},
         {"state",key(history.last)},{"events",events}};
 }
