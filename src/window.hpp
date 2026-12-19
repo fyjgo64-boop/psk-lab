@@ -3,6 +3,7 @@
 #include "media.hpp"
 #include "plot.hpp"
 #include "psklab/simulation.hpp"
+#include "psklab/eye.hpp"
 
 #include <QFutureWatcher>
 #include <QMainWindow>
@@ -147,6 +148,12 @@ private:
     Plot* response_ = nullptr;
     Plot* constellation_ = nullptr;
     Plot* eye_ = nullptr;
+    QComboBox* eyeStage_ = nullptr;
+    QComboBox* eyeAxis_ = nullptr;
+    QCheckBox* randomEye_ = nullptr;
+    QLabel* eyeStats_ = nullptr;
+    psk::EyeWindow courseEye_;
+    std::uint64_t eyeRound_ = 0;
     Plot* tracking_ = nullptr;
     QWidget* spectrumStudyView_ = nullptr;
     QComboBox* spectrumModel_ = nullptr;

@@ -68,6 +68,7 @@ std::unique_ptr<SignalMonitor::Capture> SignalMonitor::begin(SignalSource source
     capture->generation = generation_;
     capture->snapshot.source = source;
     capture->snapshot.captureId = ++nextId_;
+    capture->snapshot.acquisitionId = slot.firstCaptureId;
     capture->snapshot.capturedAt = std::chrono::system_clock::now();
     return capture;
 }
@@ -112,8 +113,22 @@ void SignalMonitor::observeRun(const Run& run, std::uint64_t sequence,
     auto& data = capture->snapshot;
     data.capturedAt = completed;
     data.sequence = sequence;
+    observePassband(data, run);
+    publish(std::move(capture));
+}
+
+void observePassband(SignalSnapshot& data, const Run& run)
+{
+    const auto& cfg = run.config;
+    const auto& ch = cfg.channel;
+    // Each BCD demonstration and each sweep point has its own reference
+    // frame. Only the random stream deliberately spans multiple bursts.
+    if (!run.recoveredId.empty() || data.source == SignalSource::ber) data.acquisitionId = data.captureId;
+    data.eyeSettings = {double(cfg.filterOrder), double(cfg.filterMethod), double(cfg.courseWindowTarget),
+        cfg.bandwidth, double(ch.noise), ch.ebN0Db, ch.delaySymbols, double(ch.frameDelaySymbols),
+        ch.echoGain, double(ch.echoSamples), ch.fadeDepth, double(!run.recoveredId.empty())};
     data.carrier = run.carrier;
-    data.carrierHistory.append(sequence,run.carrier,run.bitErrors==0);
+    data.carrierHistory.append(data.sequence,run.carrier,run.bitErrors==0);
     data.sampleRate = run.config.sampleRate;
     data.backend = run.config.backend;
     data.samplesPerSymbol = run.samplesPerSymbol;
@@ -142,9 +157,9 @@ void SignalMonitor::observeRun(const Run& run, std::uint64_t sequence,
             for (std::size_t b = 0; b < width; ++b) *word = (*word << 1) | run.received[i * width + b];
         }
         data.decisions.push_back({i, run.decisionSample[i], 0, run.nodes[0][trainingSamples + i * sps],
-                                  run.constellation[i], {}, word});
+                                  run.constellation[i], {}, word, trainingSamples + i * sps + (sps - 1) * .5,
+                                  run.decisionRotation[i]});
     }
-    publish(std::move(capture));
 }
 
 std::shared_ptr<const SignalSnapshot> SignalMonitor::latest(std::optional<SignalSource> source) const

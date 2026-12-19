@@ -92,6 +92,9 @@ function Invoke-VideoCase($Profile, [string]$Source, [int]$Seconds, [string]$Mod
     $arguments = @('--live', $Source, $target, $Profile.codec, $Profile.height, $Profile.fps, $Seconds, $Profile.kbps,
         $Profile.fs, 'preview', 'gpu-input', 'loop', $Mode)
     if ($Instrument) { $arguments += "instrument=$snapshotPath" }
+    if ($Instrument -and $Mode -eq 'single') {
+        $arguments += @('eye','sync=closed','phase-deg=90','cfo-hz=1700')
+    }
     Write-Host "Running $Name for $Seconds s."
     $exit = Invoke-Lab $Name $arguments ([Math]::Max(60, 2 * $Seconds + 30))
     $run = Read-Json "$target.json"
@@ -120,8 +123,13 @@ function Invoke-VideoCase($Profile, [string]$Source, [int]$Seconds, [string]$Mod
             $captured = $snapshot.source_captures
             $rendered = $snapshot.rendered_snapshots
             $graphPaintPeak = $snapshot.view.graph_paint_peak_ms
+            $kind = if ($Mode -eq 'single') { 'eye' } else { 'spectrum' }
             $signalOk = $captured -ge 2 * $Seconds -and $rendered -ge 2 * $Seconds `
-                -and $captured -le 4 * ($run.wall_ms / 1000 + 1) -and $snapshot.view.kind -eq 'spectrum'
+                -and $captured -le 4 * ($run.wall_ms / 1000 + 1) -and $snapshot.view.kind -eq $kind
+            if ($Mode -eq 'single') {
+                $signalOk = $signalOk -and $snapshot.view.centers.Count -gt 512 `
+                    -and $snapshot.view.before_carrier.measurements.windows -gt 0
+            }
         }
     }
     $expected = $Profile.fps * $Seconds
@@ -167,6 +175,9 @@ if ($Coverage) {
     if ($LASTEXITCODE) { throw 'Creating the WAV fixture failed.' }
     $files = @(
         @{ name = 'text'; source = $text; ext = 'txt'; codec = 'raw'; business = 'text-file'; mode = 'single'; snapshotMode = 'single-carrier' }
+        @{ name = 'image-eye'; source = $image; ext = 'png'; codec = 'raw'; business = 'image-file'; mode = 'single'; snapshotMode = 'single-carrier' }
+        @{ name = 'audio-eye'; source = $audio; ext = 'wav'; codec = 'raw'; business = 'audio-file'; mode = 'single'; snapshotMode = 'single-carrier' }
+        @{ name = 'video-eye'; source = $shortSource; ext = 'mp4'; codec = 'hevc'; business = 'video-file'; mode = 'single'; snapshotMode = 'single-carrier' }
         @{ name = 'image'; source = $image; ext = 'png'; codec = 'raw'; business = 'image-file'; mode = 'fixed'; snapshotMode = 'fixed-ofdm' }
         @{ name = 'audio'; source = $audio; ext = 'wav'; codec = 'raw'; business = 'audio-file'; mode = 'adaptive'; snapshotMode = 'adaptive-ofdm' }
         @{ name = 'video-hevc'; source = $shortSource; ext = 'mp4'; codec = 'hevc'; business = 'video-file'; mode = 'fixed'; snapshotMode = 'fixed-ofdm' }
@@ -179,6 +190,7 @@ if ($Coverage) {
         $arguments = @('--transfer', $fixture.source, $target, $fixture.codec, '360', '30', '4',
             $fixture.mode, "instrument=$snapshotPath")
         if ($fixture.rejected) { $arguments += 'poor-channel' }
+        if ($fixture.mode -eq 'single') { $arguments += 'eye' }
         $exit = Invoke-Lab $fixture.name $arguments
         $run = Read-Json "$target.json"
         $observed = Test-Snapshot $snapshotPath $fixture.business $fixture.snapshotMode `
@@ -203,6 +215,7 @@ if ($Coverage) {
     }
     $fileRows | Export-Csv -LiteralPath (Join-Path $output 'file-summary.csv') -Encoding utf8
     Invoke-VideoCase $smoke $shortSource 5 'fixed' $true 'continuous-smoke'
+    Invoke-VideoCase $smoke $shortSource 5 'single' $true 'continuous-eye'
 }
 
 if ($Sustained) {

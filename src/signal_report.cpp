@@ -27,7 +27,8 @@ constexpr Label modes[]{{"passband-psk", "通带 PSK"}, {"single-carrier", "单�
 constexpr Label nodes[]{{"baseband", "数字基带"}, {"tx-low-pass", "发送低通"}, {"tx", "已调发送"},
     {"channel", "信道输出"}, {"rx-band-pass", "接收带通"}, {"mixer", "相干解调"}, {"rx-low-pass", "接收低通"},
     {"rx-matched", "接收匹配滤波"}, {"rx-fft-input", "去 CP 后 FFT 输入"}, {"fft-before", "FFT 均衡前"},
-    {"fft-after", "均衡后判决"}, {"decision", "判决输入"}, {"data-tones", "数据子载波"}};
+    {"fft-after", "均衡后判决"}, {"decision", "判决输入"}, {"data-tones", "数据子载波"},
+    {"rx-before-carrier", "匹配滤波 · 粗频偏校正前"}};
 
 QJsonArray iq(psk::Complex sample)
 {
@@ -102,6 +103,10 @@ bool writeSignalSnapshot(const QString& filename, const psk::SignalSnapshot& sna
             {"tone", point.tone}, {"tx_iq", iq(point.sent)}, {"decision_iq", iq(point.received)},
             {"decision_word", point.word ? QJsonValue(static_cast<int>(*point.word)) : QJsonValue(QJsonValue::Null)}};
         if (snapshot.fftSize) row.insert(QStringLiteral("fft_before_iq"), iq(point.beforeEqualization));
+        else {
+            row.insert("nominal_sample", point.nominalSample);
+            row.insert("correction_iq", iq(point.correction));
+        }
         decisions.append(row);
     }
     QJsonArray tones;
@@ -110,7 +115,7 @@ bool writeSignalSnapshot(const QString& filename, const psk::SignalSnapshot& sna
             {"snr_db", tone.snrDb}, {"evm_percent", numeric(snapshot.evm(tone.index))},
             {"modulation_order", tone.modulationOrder}, {"modulation", modulationOrderName(tone.modulationOrder)}});
     }
-    const QJsonObject report{
+    QJsonObject report{
         {"schema", "psklab-signal-snapshot-v1"}, {"version", QCoreApplication::applicationVersion()},
         {"captured_at_utc", signalTimestamp(snapshot)}, {"capture_id", static_cast<qint64>(snapshot.captureId)},
         {"source_captures", static_cast<qint64>(snapshot.sourceCaptures)}, {"rendered_snapshots", static_cast<qint64>(rendered)},
@@ -130,6 +135,12 @@ bool writeSignalSnapshot(const QString& filename, const psk::SignalSnapshot& sna
         {"eye_unavailable_reason", snapshot.fftSize ? QStringLiteral("OFDM uses parallel subcarriers. Inspect the FFT bins and equalized decisions.") : QString{}},
         {"carrier",carrierTrace(snapshot.carrier)},{"carrier_history",carrierSummary(snapshot.carrierHistory)},
         {"signals", waveforms}, {"decisions", decisions}, {"data_tones", tones}, {"view", view}};
+    if (!snapshot.receiverClock.empty()) {
+        QJsonArray clock;
+        for (const auto& state : snapshot.receiverClock)
+            clock.append(QJsonArray{state.sampleIndex, state.correction.real(), state.correction.imag()});
+        report.insert("receiver_clock_sample_i_q", clock);
+    }
     QSaveFile file(filename);
     const auto data = QJsonDocument(report).toJson(QJsonDocument::Compact);
     return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();

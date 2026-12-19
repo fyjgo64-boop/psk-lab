@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QImage>
 #include <QPointF>
 #include <QRectF>
 #include <QString>
@@ -28,6 +29,7 @@ public:
                  QVector<Trace> traces, std::optional<QRectF> domain = {}, bool logLabels = false,
                  bool keepScale = false);
     void resetScale();
+    void setDensity(QImage image) { density_ = std::move(image); update(); }
     QRectF visibleDomain() const { return view_; }
     void enableRealtimeDrawing() { realtimeDrawing_ = true; }
     double peakPaintMs() const { return peakPaintMs_; }
@@ -49,6 +51,7 @@ private:
     QString xLabel_;
     QString yLabel_;
     QVector<Trace> traces_;
+    QImage density_;
     QRectF domain_;
     QRectF view_;
     std::optional<QPointF> cursor_;

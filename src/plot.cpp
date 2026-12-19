@@ -91,6 +91,7 @@ void Plot::setPlot(const QString& title, const QString& subtitle, const QString&
     xLabel_ = xLabel;
     yLabel_ = yLabel;
     traces_ = std::move(traces);
+    density_ = {};
     const auto next = domain ? *domain : dataExtent(traces_);
     if (keepScale && !domain_.isEmpty() && !view_.isEmpty()) {
         const double xRatio = next.width() / domain_.width();
@@ -196,6 +197,11 @@ void Plot::paintEvent(QPaintEvent*)
 
     p.save();
     p.setClipRect(plot.adjusted(-1, -1, 1, 1));
+    if (!density_.isNull()) {
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(QRectF(toScreen({domain_.left(), domain_.bottom()}, plot),
+                           toScreen({domain_.right(), domain_.top()}, plot)), density_);
+    }
     if (realtimeDrawing_) p.setRenderHint(QPainter::Antialiasing, false);
     for (const auto& trace : traces_) {
         p.setPen(QPen(trace.color, trace.dotOnly || realtimeDrawing_ ? 1 : 1.6, trace.pen));

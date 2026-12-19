@@ -72,6 +72,7 @@ struct Run {
     Signal constellation;
     Complex decisionGain{};
     std::vector<double> decisionSample;
+    Signal decisionRotation; // Receiver NCO phasor used before updating the loop.
     SyncResult sync;
     CarrierReport carrier;
     std::string recoveredId;

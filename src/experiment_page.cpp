@@ -10,6 +10,7 @@
 #endif
 #include "plot.hpp"
 #include "signal_panel.hpp"
+#include "eye_plot.hpp"
 #include "window.hpp"
 
 #include <QApplication>
@@ -296,7 +297,10 @@ private:
     QComboBox* sync_ = combo({QStringLiteral("收发时刻"),QStringLiteral("码流同 PTS"),QStringLiteral("原片同 PTS"),
                               QStringLiteral("帧与分组联动")},"m8Sync");
     QComboBox* plotMode_ = combo({QStringLiteral("频谱与星座"),QStringLiteral("收发波形"),QStringLiteral("收发频谱"),
-        QStringLiteral("均衡与判决"),QStringLiteral("信道与载波"),QStringLiteral("眼图与 EVM"),QStringLiteral("锁相环 · PLL")},"m8Plot");
+        QStringLiteral("均衡与判决"),QStringLiteral("信道与载波"),QStringLiteral("眼图与 EVM"),QStringLiteral("锁相环 · PLL"),
+        QStringLiteral("同步前后眼图")},"m8Plot");
+    QComboBox* eyeAxis_ = combo({"I","Q"},"m8EyeAxis");
+    QLabel* eyeStats_ = label({},"m8EyeStats");
     QComboBox* mode_ = combo(modes,"m8Mode");
     QComboBox* psk_ = combo({"BPSK","QPSK","8PSK"},"m8Psk");
     QComboBox* backend_ = combo({"CPU","CUDA"},"m8Backend");
@@ -387,8 +391,15 @@ Page::Page(QWidget* parent) : QWidget(parent)
     graphs->addWidget(tx_,1);
     graphs->addWidget(rx_,1);
     content->addLayout(graphs,4);
+    eyeStats_->setWordWrap(true);
+    eyeStats_->setToolTip(eyeHelp());
+    eyeStats_->hide();
+    content->addWidget(eyeStats_);
     auto* selector = new QHBoxLayout;
     selector->addWidget(plotMode_);
+    selector->addWidget(eyeAxis_);
+    eyeAxis_->hide();
+    connect(eyeAxis_,&QComboBox::currentIndexChanged,this,[this]{refreshPlots(false);});
     selector->addWidget(sound_);
     sound_->setObjectName("m8Sound");
     sound_->setToolTip(QStringLiteral("1 倍速播放接收端解码的 PCM，按当前画面时间戳定位。"));
@@ -835,6 +846,8 @@ void Page::showTime(qint64 us,int pinned)
     if (i<0) {
         detail_->setText(QStringLiteral("尚无分组判决"));
         status_->setText(QStringLiteral("正在等待首包"));
+        eyeStats_->hide();
+        eyeAxis_->hide();
         for (auto* plot : {tx_,rx_}) plot->setPlot({}, {}, {}, {}, {});
         iq_->clear();
         return;
@@ -913,6 +926,8 @@ void Page::renderPacket(bool keepScale)
     trial_=calculate(*archive_,r,override_);
     if (!trial_.error.isEmpty()) {
         status_->setText(trial_.error);
+        eyeStats_->hide();
+        eyeAxis_->hide();
         for (auto* plot : {tx_,rx_}) plot->setPlot({}, {}, {}, {}, {});
         iq_->clear();
         return;
@@ -938,6 +953,10 @@ void Page::refreshPlots(bool keepScale)
     const auto& snap=trial_.snapshot;
     const auto& link=trial_.link;
     const bool single=link.mode==psk::PhysicalLink::singleCarrier;
+    const bool eyes=single && (plotMode_->currentIndex()==5 || plotMode_->currentIndex()==7);
+    eyeStats_->setVisible(eyes);
+    eyeAxis_->setVisible(eyes);
+    for(auto* p : {tx_,rx_}) p->setToolTip({});
     const auto draw=[&](Plot* p,int view,N node,const QString& title){
         drawRecordedSignal(*p,snap,view,node,title,keepScale);
     };
@@ -971,11 +990,25 @@ void Page::refreshPlots(bool keepScale)
         draw(tx_,9,N::decision,QStringLiteral("锁相环状态"));
         draw(rx_,8,N::decision,QStringLiteral("鉴相误差"));
         break;
-    default:
-        if (single) draw(tx_,2,N::rxMatched,QStringLiteral("匹配滤波眼图"));
-        else draw(tx_,4,N::dataTones,QStringLiteral("OFDM 子载波信噪比"));
-        draw(rx_,7,N::decision,QStringLiteral("判决 EVM"));
+    default: {
+        if (!single) {
+            draw(tx_,4,N::dataTones,QStringLiteral("OFDM 子载波信噪比"));
+            draw(rx_,7,N::decision,QStringLiteral("判决 EVM"));
+            break;
+        }
+        const bool compare = plotMode_->currentIndex()==7;
+        psk::EyeWindow eye;
+        eye.update(snap,psk::EyeStage::decision,eyeAxis_->currentIndex()==1,true,false);
+        drawEye(compare ? *rx_ : *tx_,eye,keepScale);
+        QString summary = eyeSummary(eye);
+        if (compare) {
+            eye.update(snap,psk::EyeStage::timed,eyeAxis_->currentIndex()==1,true,false);
+            drawEye(*tx_,eye,keepScale);
+            summary = QStringLiteral("校正前   %1\n判决端   %2").arg(eyeSummary(eye),summary);
+        } else draw(rx_,7,N::decision,QStringLiteral("判决 EVM"));
+        eyeStats_->setText(summary);
         break;
+    }
     }
 }
 
@@ -1245,12 +1278,43 @@ int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot
         return ready();
     };
     auto& main=static_cast<Window&>(window);
-    if (!wait([&]{return main.hasRun();},10000) || QFileInfo::exists(screenshot)) return 2;
+    const bool eyesOnly=screenshot.isEmpty();
+    if (!wait([&]{return main.hasRun();},10000) || (!eyesOnly && QFileInfo::exists(screenshot))) return 2;
     main.selectPage(4);
     auto* page=pageOf(main);
-    if (!open(main,path) || !wait([&]{return page->importComplete();},15000) || !page->ready()) return 3;
+    if (!open(main,path) || !wait([&]{return page->importComplete();},eyesOnly ? 120000 : 15000) || !page->ready()) return 3;
     const auto& a=page->archive();
     if (page->current()<0 || !page->trial().matches) return 4;
+    // Exercise the real replay controls. An eye-only check never writes an
+    // image, payload or I/Q file, including for camera and live recordings.
+    auto* plot=page->findChild<QComboBox*>("m8Plot");
+    const int startPacket=page->current();
+    plot->setCurrentIndex(7);
+    for (int mode=0; mode<3; ++mode) {
+        const int position = mode * int(a.packets.size()-1) / 2;
+        page->setPacket(position);
+        page->findChild<QComboBox*>("m8Mode")->setCurrentIndex(0);
+        page->findChild<QComboBox*>("m8Psk")->setCurrentIndex(mode);
+        page->findChild<QComboBox*>("carrierMode")->setCurrentIndex(mode);
+        page->findChild<QDoubleSpinBox*>("carrierPhase")->setValue(90);
+        page->findChild<QPushButton*>("m8Apply")->click();
+        const auto& trial=page->trial();
+        auto* stats=page->findChild<QLabel*>("m8EyeStats");
+        if (trial.link.mode!=psk::PhysicalLink::singleCarrier || int(trial.link.carrier.mode)!=mode
+            || trial.snapshot.decisions.empty() || stats->isHidden()) return 26;
+        for (int axis : {0,1}) {
+            page->findChild<QComboBox*>("m8EyeAxis")->setCurrentIndex(axis);
+            psk::EyeWindow eye;
+            eye.update(trial.snapshot,psk::EyeStage::decision,axis==1,true,false);
+            if (!eye.measure().windows || !stats->text().contains(eyeSummary(eye))) return 27;
+            for (const auto& line:eye.traces()) if (!line.samples.empty()
+                && std::abs(line.samples[eye.pointsPerSymbol()]-line.center)>1e-9) return 28;
+        }
+        page->findChild<QPushButton*>("m8Original")->click();
+    }
+    page->setPacket(startPacket);
+    if (!page->trial().matches) return 29;
+    if (eyesOnly) return 0;
     auto* tabs=page->findChild<QTabWidget*>("m8DetailsTabs");
     if (!tabs || tabs->isTabVisible(1)==a.resources.isEmpty()) return 14;
     if (!a.resources.isEmpty()) {
@@ -1269,7 +1333,6 @@ int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot
     const int initial=page->current();
     if (a.header.value("source")!="file" && (!page->bothImages() || a.videoBlocks.isEmpty())) return 5;
     if (page->trial().hasIq && !page->trial().equalIq) return 6;
-    auto* plot=page->findChild<QComboBox*>("m8Plot");
     const auto carrier=page->trial().link.carrier;
     if (carrier.mode==psk::SyncMode::closed) {
         plot->setCurrentIndex(6);
@@ -1281,7 +1344,7 @@ int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot
         if (!(page->trial().link.carrier==carrier) || !page->trial().matches
             || (page->trial().hasIq && !page->trial().equalIq)) return 16;
     }
-    for (int i=6;i>=0;--i) {plot->setCurrentIndex(i);QApplication::processEvents();}
+    for (int i=7;i>=0;--i) {plot->setCurrentIndex(i);QApplication::processEvents();}
     const auto original=page->trial().link.sampleSnrDb;
     page->findChild<QDoubleSpinBox*>("m8Snr")->setValue(original<0?37:-8);
     page->findChild<QPushButton*>("m8Apply")->click();

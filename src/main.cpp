@@ -10,6 +10,7 @@
 #include "signal_panel.hpp"
 #include "signal_report.hpp"
 #include "signal_ui_check.hpp"
+#include "eye_plot.hpp"
 
 #ifdef PSKLAB_QT_MULTIMEDIA
 #include "camera_capture.hpp"
@@ -32,6 +33,7 @@ int checkMicrophoneCapture();
 #include <QSaveFile>
 #include <QScreen>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <QtConcurrentRun>
 
 #include <algorithm>
@@ -135,7 +137,16 @@ int fileExperiment(const QStringList& arguments)
         if(snapshot) {
             auto copy=*snapshot;
             copy.carrierHistory=result.carrierHistory;
-            if(!writeSignalSnapshot(instrumentFile,copy)) return 3;
+            QJsonObject view;
+            if (options.contains("eye") && copy.samplesPerSymbol) {
+                psk::EyeWindow eye;
+                eye.update(copy,psk::EyeStage::decision,false,true,false);
+                view=exportEye(eye);
+                view.insert("kind","eye");
+                eye.update(copy,psk::EyeStage::timed,false,true,false);
+                view.insert("before_carrier",exportEye(eye));
+            }
+            if(!writeSignalSnapshot(instrumentFile,copy,0,view)) return 3;
         } else if(result.written) return 3;
     }
     return result.written && (request.codec == VideoCodec::passthrough || result.decoded) ? 0 : 1;
@@ -352,7 +363,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     if (request.media.instrument) {
         instrument = std::make_unique<SignalPanel>(request.media.instrument, QFileInfo(instrumentFile).absolutePath(), &display);
         instrument->findChild<QComboBox*>(QStringLiteral("signalView"))->setCurrentIndex(
-            request.media.link.carrier.mode==psk::SyncMode::ideal ? 1 : 8);
+            flag("eye") ? 2 : request.media.link.carrier.mode==psk::SyncMode::ideal ? 1 : 8);
         if (fullscreen) {
             const auto available = display.screen()->availableGeometry();
             instrument->move(available.right() - instrument->width() - 24, available.bottom() - instrument->height() - 24);
@@ -634,6 +645,8 @@ static int runLab(QApplication& app)
     }
     if (arguments.value(1) == "--experiment-ui-check" && arguments.size() == 4)
         return m8::checkWorkspace(window,arguments.at(2),arguments.at(3));
+    if (arguments.value(1) == "--experiment-eye-check" && arguments.size() == 3)
+        return m8::checkWorkspace(window,arguments.at(2),{});
     if (arguments.value(1) == "--experiment-sync-check" && (arguments.size() == 4 || arguments.size() == 5))
         return m8::checkSync(window,arguments.at(2),arguments.at(3),arguments.value(4));
     if (arguments.value(1) == "--experiment" && arguments.size() == 3) {
@@ -647,7 +660,11 @@ static int runLab(QApplication& app)
     if (arguments.value(1) == QStringLiteral("--replay-ui-check") && arguments.size() == 4)
         return checkReplayImport(window, arguments.at(2), arguments.at(3));
     if (arguments.value(1) == QStringLiteral("--runtime-log-ui")) return checkRuntimeLog(window);
-    if (arguments.value(1) == QStringLiteral("--instrument-ui")) return checkSignalPanel(window, arguments.value(2));
+    if (arguments.value(1) == QStringLiteral("--instrument-ui")) {
+        if (arguments.size()>2) return checkSignalPanel(window, arguments.at(2));
+        QTemporaryDir dir(QCoreApplication::applicationDirPath()+"/instrument-test-XXXXXX");
+        return dir.isValid() ? checkSignalPanel(window,dir.path()) : 2;
+    }
     if (arguments.value(1) == "--carrier-ui" && arguments.size()==4)
         return checkCarrierControls(window,arguments.at(2),arguments.at(3));
     if (arguments.value(1) == QStringLiteral("--spectrum-study-ui")) return checkSpectrumStudy(window, arguments.value(2));

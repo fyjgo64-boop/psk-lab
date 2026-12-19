@@ -19,6 +19,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -689,6 +690,51 @@ int checkSignalPanel(Window& window, const QString& directory)
     if (!save(QStringLiteral("ui-professional"))) return 7;
     view->setCurrentIndex(7);
     if (!save(QStringLiteral("ui-professional-evm"))) return 7;
+    // The actual panel and the course page must report the same receiver
+    // samples, even when a 90 degree offset nearly erases the raw I eye.
+    view->setCurrentIndex(2);
+    auto* axis = control<QComboBox>(*instrument, "eyeAxis");
+    axis->setCurrentIndex(1);
+    if (!save("ui-professional-q")) return 11;
+    axis->setCurrentIndex(0);
+    modulation->setCurrentIndex(modulation->findData(2));
+    control<QCheckBox>(window,"courseNoise")->setChecked(false);
+    control<QPushButton>(window,"courseSyncView")->click();
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        control<QDoubleSpinBox>(*dialog,"channelPhase")->setValue(90);
+        dialog->accept();
+    });
+    control<QPushButton>(window,"channelSettings")->click();
+    if (!waitFor([&] { return run->isEnabled(); })) return 11;
+    instrument->refresh();
+    const auto readEye = [&](const QString& name) {
+        if (!save(name)) return QJsonObject{};
+        QFile file(output.filePath(name + ".json"));
+        if (!file.open(QIODevice::ReadOnly)) return QJsonObject{};
+        return QJsonDocument::fromJson(file.readAll()).object()["view"].toObject();
+    };
+    const auto rotated = readEye("ui-eye-90");
+    const auto height = [](const QJsonObject& eye) { return eye["measurements"].toObject()["height"].toDouble(-10); };
+    if (std::abs(height(rotated["before_carrier"].toObject()))>.05 || std::abs(height(rotated)-2.00762)>.001
+        || !control<QWidget>(window,"courseEye")->toolTip().contains("2.008")
+        || !instrument->grab().save(output.filePath("eye-90.png"))) return 11;
+    node->setCurrentIndex(3);
+    if (readEye("ui-eye-tx")["stage"]!="transmit") return 11;
+    node->setCurrentIndex(0);
+    auto* random = control<QCheckBox>(window,"courseRandomEye");
+    control<QCheckBox>(window,"courseNoise")->setChecked(true);
+    random->setChecked(true);
+    if (!waitFor([&] { return plot->property("eyeCenters").toInt()>=144; },5000)) return 12;
+    freeze->click();
+    const auto live = readEye("ui-eye-live");
+    if (live["centers"].toArray().size()<144 || !window.grab().save(output.filePath("eye-course.png"))
+        || !instrument->grab().save(output.filePath("eye-live.png"))) return 12;
+    random->setChecked(false);
+    if (!waitFor([&] { return run->isEnabled(); }) || readEye("ui-eye-frozen")["traces"]!=live["traces"]) return 12;
+    control<QPushButton>(*instrument,"eyeClear")->click();
+    if (readEye("ui-eye-cleared")["centers"].toArray().size()!=48) return 12;
+    freeze->click();
     view->setCurrentIndex(3);
 
     QTemporaryDir media(output.filePath(QStringLiteral("instrument-ui-XXXXXX")));
@@ -713,8 +759,20 @@ int checkSignalPanel(Window& window, const QString& directory)
         start->click();
         return waitFor([&] { return start->isEnabled(); }) && QFileInfo::exists(recovered);
     };
-    if (!transfer(QStringLiteral("received.txt"))) return 8;
+    auto* link=control<QComboBox>(window,"transferLink");
+    link->setCurrentIndex(static_cast<int>(psk::PhysicalLink::singleCarrier));
+    if (!transfer("single.txt")) return 13;
     selectSource(psk::SignalSource::textFile);
+    view->setCurrentIndex(2);
+    const auto expanded=readEye("ui-eye-single");
+    if (expanded["points_per_symbol"].toInt()!=32 || expanded["traces"].toArray().size()<=32
+        || !instrument->grab().save(output.filePath("eye-single.png"))) return 13;
+    control<QCheckBox>(*instrument,"eyeReconstruct")->setChecked(false);
+    if (readEye("ui-eye-native")["points_per_symbol"].toInt()!=2) return 13;
+    view->setCurrentIndex(3);
+    link->setCurrentIndex(static_cast<int>(psk::PhysicalLink::adaptiveOfdm));
+    if (!transfer(QStringLiteral("received.txt"))) return 8;
+    instrument->refresh();
     node->setCurrentIndex(node->findData(static_cast<int>(psk::SignalNode::fftBefore)));
     if (!save(QStringLiteral("ui-ofdm-before"))) return 9;
     node->setCurrentIndex(node->findData(static_cast<int>(psk::SignalNode::fftAfter)));

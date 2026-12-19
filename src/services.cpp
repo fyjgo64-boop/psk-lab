@@ -1,6 +1,7 @@
 #include "services.hpp"
 #include "diagnostics.hpp"
 #include "psklab/resources.hpp"
+#include "psklab/eye.hpp"
 
 #include <QBuffer>
 #include <limits>
@@ -642,6 +643,15 @@ int checkServices(const QString& movie, const QString& destination)
     input.seconds=1;
     const auto transfer=run();
     if (!transfer.last.fileDone || transfer.receivedFile!=original || transfer.last.flow[bulk].complete!=4) return 14;
+    input.monitor->clear(psk::SignalSource::multiplex);
+    opt.link.mode=psk::PhysicalLink::singleCarrier;
+    const auto single=run();
+    const auto tapped=input.monitor->latest(psk::SignalSource::multiplex);
+    if (!tapped || !single.last.fileDone || single.receivedFile!=original) return 17;
+    psk::EyeWindow eye;
+    eye.update(*tapped,psk::EyeStage::decision,false,true,false);
+    if (eye.traces().empty() || !eye.measure().height || !eye.measure().decisionMargin) return 18;
+    opt.link.mode=psk::PhysicalLink::adaptiveOfdm;
     opt.link.sampleSnrDb=-10;
     const auto damaged=run();
     if (!damaged.last.error.isEmpty() || damaged.last.fileDone || !damaged.receivedFile.isEmpty() ||

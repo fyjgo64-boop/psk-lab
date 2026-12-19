@@ -168,6 +168,7 @@ void recover(Run& run, const Signal& training)
         const unsigned decision = pskDecision(sample, run.config.modulation);
         run.constellation.push_back(sample);
         run.decisionSample.push_back(time);
+        run.decisionRotation.push_back(rotation);
         for (int b = width - 1; b >= 0 && run.received.size() < run.sent.size(); --b) {
             run.received.push_back(static_cast<std::uint8_t>((decision >> b) & 1));
         }

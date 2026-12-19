@@ -1,6 +1,7 @@
 #include "psklab/simulation.hpp"
 #include "psklab/link.hpp"
 #include "psklab/resources.hpp"
+#include "psklab/eye.hpp"
 
 #include <algorithm>
 #include <iomanip>
@@ -597,6 +598,127 @@ void linkObservations()
     std::cout << "Real signal taps, FFT bins, modulation, acquisition and freeze checks passed.\n";
 }
 
+void eyeTests()
+{
+    EyeWindow eye;
+    const auto checkCenters = [](const EyeWindow& w) {
+        for (const auto& trace : w.traces()) if (!trace.samples.empty())
+            require(std::abs(trace.samples[w.pointsPerSymbol()] - trace.center) < 1e-10,
+                    "eye centre differs from the receiver decision");
+    };
+    Configuration c;
+    c.channel.noise = false;
+    c.carrier.mode = SyncMode::closed;
+    for (double hz : {0., 5., -4.}) {
+        c.channel.phaseDegrees = 90;
+        c.channel.frequencyHz = hz;
+        const auto run = simulate(c);
+        SignalSnapshot s;
+        observePassband(s, run);
+        eye.update(s, EyeStage::timed, false, true, false);
+        const auto pre = eye.measure();
+        require(pre.height && (hz != 0. || std::abs(*pre.height) < .1), "uncorrected 90 degree I eye");
+        eye.update(s, EyeStage::decision, false, true, false);
+        const auto post = eye.measure();
+        std::cout << "PLL 90 deg, " << hz << " Hz: eye " << *pre.height << " -> "
+                  << post.height.value_or(-99) << ", slicer " << run.eyeOpening << ", errors " << run.bitErrors << '\n';
+        require(post.height && *post.height > 1.8 && std::abs(*post.height - run.eyeOpening) < 1e-10
+             && run.bitErrors == 0 && post.windows && post.jitter && post.width && post.margin && post.bestOffset,
+                "closed-loop I eye and its measurements");
+        checkCenters(eye);
+        eye.update(s, EyeStage::decision, true, true, false);
+        checkCenters(eye);
+        require(!eye.measure().height, "no BPSK Q polarity labels");
+    }
+    c = {};
+    c.channel.noise = false;
+    SignalSnapshot oneLevel;
+    observePassband(oneLevel, simulate(c, Bits(32, 1)));
+    eye.update(oneLevel, EyeStage::decision, false, true, false);
+    require(!eye.measure().height && !eye.measure().width && !eye.measure().jitter, "no made-up missing levels");
+    // A symmetric piecewise-linear eye with transitions exactly at half a UI.
+    SignalSnapshot fixture;
+    fixture.samplesPerSymbol = 2;
+    fixture.addSignal(SignalNode::rxLowPass, {1.,0.,-1.,0.,1.,0.,-1.,0.,1.});
+    for (unsigned i = 1; i <= 3; ++i) {
+        const double sign = i % 2 ? -1. : 1.;
+        fixture.decisions.push_back({i, 2.*i, 0, sign, sign, {}, {}, 2.*i, 1.});
+    }
+    eye.update(fixture, EyeStage::decision, false, false, false);
+    const auto ideal = eye.measure();
+    require(ideal.height == 2. && ideal.margin == 1. && ideal.width == 1. && ideal.bestOffset == 0.
+            && ideal.crossing == .5 && ideal.jitter == 0. && ideal.crossings == 3, "analytical eye aperture");
+    fixture.waveforms.front().samples[3]=.25;
+    fixture.waveforms.front().samples[5]=-.25;
+    eye.update(fixture,EyeStage::decision,false,false,false);
+    const auto skew=eye.measure();
+    require(skew.crossing && skew.jitter && std::abs(*skew.crossing - 13./30)<1e-9
+            && std::abs(*skew.jitter-std::sqrt(2.)/30)<1e-9, "asymmetric crossings and RMS jitter");
+    fixture.modulationOrder = 8;
+    for (auto& d : fixture.decisions) {
+        d.sent = pskSymbol(0,Psk::psk8);
+        d.received = d.sent * std::polar(1.,pi/4);
+    }
+    eye.update(fixture, EyeStage::decision, false, false, false);
+    require(eye.measure().decisionMargin && std::abs(*eye.measure().decisionMargin+std::sin(pi/8))<1e-10,
+            "an 8PSK sector error need not invert I polarity");
+    std::uint64_t id = 0;
+    for (const auto mode : {SyncMode::ideal, SyncMode::open, SyncMode::closed}) {
+        for (const auto mod : {Psk::bpsk, Psk::qpsk, Psk::psk8}) {
+            LinkConfig cfg;
+            cfg.mode = PhysicalLink::singleCarrier;
+            cfg.modulation = mod;
+            cfg.carrier.mode = mode;
+            cfg.carrier.hz = 1700;
+            cfg.carrier.phaseDeg = 90;
+            cfg.carrier.clockPpm = 40;
+            cfg.sampleSnrDb = 37;
+            SignalSnapshot s;
+            const auto packet = transmit(cfg, std::vector<std::uint8_t>(1024, 0x69), 7, true,
+                                         {nullptr, SignalSource::videoFile, false, &s});
+            require(mode == SyncMode::open || packet.valid, "single carrier eye test delivery");
+            s.source = SignalSource::videoFile;
+            s.captureId = ++id;
+            for (bool q : {false,true}) {
+                EyeWindow native;
+                native.update(s, EyeStage::decision, q, false, false);
+                eye.update(s, EyeStage::decision, q, true, true);
+                require(eye.traces().size() == s.decisions.size() && eye.pointsPerSymbol() == 32,
+                        "one complete capture on parameter change");
+                checkCenters(eye);
+                for (std::size_t k = 0; k < eye.traces().size(); ++k) {
+                    const auto& a = native.traces()[k].samples;
+                    const auto& b = eye.traces()[k].samples;
+                    require(a.size() == 5 && b.size() == 65, "bandlimited reconstruction grid");
+                    for (int i=0; i<5; ++i) require(a[i] == b[i*16], "reconstruction preserved samples");
+                }
+            }
+            if (mode == SyncMode::closed) {
+                eye.update(s, EyeStage::input, false, true, false);
+                require(eye.tap() == SignalNode::rxBeforeCarrier, "raw eye must precede coarse CFO correction");
+            }
+            for (int src = int(SignalSource::textFile); src <= int(SignalSource::multiplex); ++src) {
+                s.source = SignalSource(src);
+                s.captureId = ++id;
+                eye.update(s, EyeStage::decision, false, true, true);
+                eye.update(s, EyeStage::decision, false, true, true);
+                require(eye.traces().size() == s.decisions.size(), "no duplicate or cross-source eye data");
+                s.captureId = ++id;
+                eye.update(s, EyeStage::decision, false, true, true);
+                require(eye.traces().size() == EyeWindow::capacity, "live eye accumulation");
+                ++s.acquisitionId;
+                s.captureId = ++id;
+                eye.update(s, EyeStage::decision, false, true, true);
+                require(eye.traces().size() == s.decisions.size(), "new acquisition clears previous eye");
+            }
+        }
+    }
+    fixture.fftSize = 64;
+    eye.update(fixture, EyeStage::decision, false, false, true);
+    require(eye.traces().empty() && !eye.measure().height, "no OFDM time-domain eye");
+    std::cout << "Carrier-corrected eyes, timing, persistence and receiver samples verified.\n";
+}
+
 void csvCompare()
 {
     std::vector<std::uint8_t> bytes(payloadBytes);
@@ -773,6 +895,7 @@ int main(int argc, char** argv)
             packetLink();
             carrierTests();
             linkObservations();
+            eyeTests();
             cudaParity();
             std::cout << "All checks passed.\n";
         }

@@ -2,7 +2,9 @@
 #include "plot.hpp"
 #include "signal_report.hpp"
 #include "carrier_report.hpp"
+#include "eye_plot.hpp"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
@@ -79,26 +81,6 @@ Chart spectrumChart(const psk::ObservedSignal& signal, double rate)
     for (std::size_t i = 0; i < spectrum.hz.size(); ++i) {
         const double amplitude = spectrum.amplitude[i] * windowed.size() / windowSum;
         chart.traces.front().points.emplace_back(spectrum.hz[i], 20 * std::log10(std::max(1e-8, amplitude)));
-    }
-    return chart;
-}
-
-Chart eyeChart(const SignalSnapshot& data, const psk::ObservedSignal& signal)
-{
-    Chart chart{QStringLiteral("I 分量 · 0 为实际判决时刻 · 每码元 %1 个样点").arg(data.samplesPerSymbol),
-        QStringLiteral("相对判决时刻（码元周期）"), QStringLiteral("I 幅度"), {}};
-    const auto first = static_cast<qint64>(signal.firstSample);
-    const auto last = first + static_cast<qint64>(signal.samples.size()) - 1;
-    for (const auto& decision : data.decisions) {
-        const auto begin = static_cast<qint64>(std::ceil(decision.sampleIndex - data.samplesPerSymbol));
-        const auto end = static_cast<qint64>(std::floor(decision.sampleIndex + data.samplesPerSymbol));
-        if (begin < first || end > last) continue;
-        Trace line{{}, QColor(74, 221, 205, 105), {}};
-        for (auto i = begin; i <= end; ++i) {
-            line.points.emplace_back((i - decision.sampleIndex) / data.samplesPerSymbol, signal.samples[i - first].real());
-        }
-        chart.traces.append(std::move(line));
-        if (chart.traces.size() == 32) break;
     }
     return chart;
 }
@@ -216,7 +198,7 @@ Chart chartFor(const SignalSnapshot& data, View view, SignalNode node)
     if (!signal) return {};
     if (view == View::time) return timeChart(*signal, data.sampleRate);
     if (view == View::spectrum) return spectrumChart(*signal, data.sampleRate);
-    return eyeChart(data, *signal);
+    return {};
 }
 
 QString eyeReason()
@@ -294,6 +276,43 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     measurements_->setWordWrap(true);
     layout->addWidget(details_);
     layout->addWidget(measurements_);
+    eyeBar_ = new QWidget;
+    auto* eyes = new QHBoxLayout(eyeBar_);
+    eyes->setContentsMargins(0,0,0,0);
+    eyeAxis_ = new QComboBox;
+    eyeAxis_->setObjectName("eyeAxis");
+    eyeAxis_->addItems({"I","Q"});
+    eyeReconstruct_ = new QCheckBox(QStringLiteral("窗化 sinc 重建"));
+    eyeReconstruct_->setObjectName("eyeReconstruct");
+    eyeReconstruct_->setChecked(true);
+    eyeReconstruct_->setToolTip(QStringLiteral("关闭后显示接收机定时网格上的 2 点/T。重建保留全部网格值。"));
+    eyePersist_ = new QCheckBox(QStringLiteral("余辉累积"));
+    eyePersist_->setObjectName("eyePersist");
+    eyePersist_->setChecked(true);
+    eyeCompare_ = new QCheckBox(QStringLiteral("同步前后对照"));
+    eyeCompare_->setObjectName("eyeCompare");
+    eyeCompare_->setChecked(true);
+    auto* clearEye = new QPushButton(QStringLiteral("清除余辉"));
+    clearEye->setObjectName("eyeClear");
+    clearEye->setAutoDefault(false);
+    eyes->addWidget(new QLabel(QStringLiteral("分量")));
+    eyes->addWidget(eyeAxis_);
+    eyes->addWidget(eyeCompare_);
+    eyes->addWidget(eyeReconstruct_);
+    eyes->addWidget(eyePersist_);
+    eyes->addWidget(clearEye);
+    eyes->addStretch();
+    auto* help = new QLabel(QStringLiteral("橙点为中心值 · 悬停看测量定义"));
+    help->setObjectName("muted");
+    help->setToolTip(eyeHelp());
+    eyes->addWidget(help);
+    layout->addWidget(eyeBar_);
+    eyeStats_ = new QLabel;
+    eyeStats_->setObjectName("eyeStats");
+    eyeStats_->setToolTip(eyeHelp());
+    eyeStats_->setWordWrap(true);
+    eyeStats_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(eyeStats_);
     lockEvents_=new QLabel;
     lockEvents_->setObjectName("pllEvents");
     lockEvents_->setWordWrap(true);
@@ -315,7 +334,13 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     plot_->setObjectName(QStringLiteral("signalPlot"));
     plot_->enableRealtimeDrawing();
     contents_->addWidget(plot_);
-    layout->addWidget(contents_, 1);
+    auto* graphs = new QHBoxLayout;
+    beforePlot_ = new Plot;
+    beforePlot_->setObjectName("eyeBeforePlot");
+    beforePlot_->enableRealtimeDrawing();
+    graphs->addWidget(beforePlot_,1);
+    graphs->addWidget(contents_,1);
+    layout->addLayout(graphs, 1);
 
     auto* controls = new QHBoxLayout;
     auto* scaleHint = new QLabel(QStringLiteral("滚轮缩放坐标，双击复位"));
@@ -352,6 +377,13 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     connect(node_, &QComboBox::currentIndexChanged, this, [this] { redraw(false); });
     connect(reset, &QPushButton::clicked, plot_, &Plot::resetScale);
     connect(reset, &QPushButton::clicked, lockPlot_, &Plot::resetScale);
+    connect(reset, &QPushButton::clicked, beforePlot_, &Plot::resetScale);
+    connect(eyeAxis_, &QComboBox::currentIndexChanged, this, [this] { redraw(false); });
+    for (auto* toggle : {eyeReconstruct_, eyePersist_, eyeCompare_})
+        connect(toggle, &QCheckBox::toggled, this, [this] { redraw(false); });
+    connect(clearEye, &QPushButton::clicked, this, [this] {
+        eye_.clear(); before_.clear(); redraw(false);
+    });
     connect(freeze_, &QPushButton::toggled, this, &SignalPanel::setFrozen);
     connect(export_, &QPushButton::clicked, this, [this] {
         const auto name = QStringLiteral("signal-%1-%2.json").arg(signalSourceCode(snapshot_->source)).arg(snapshot_->captureId);
@@ -372,6 +404,13 @@ void SignalPanel::showEvent(QShowEvent* event)
 void SignalPanel::hideEvent(QHideEvent* event)
 {
     timer_->stop();
+    if (!freeze_->isChecked()) {
+        eye_.clear();
+        before_.clear();
+        snapshot_.reset();
+        updateNodes();
+        redraw(false);
+    }
     monitor_->setActive(false);
     QDialog::hideEvent(event);
 }
@@ -407,7 +446,11 @@ void SignalPanel::refresh()
     const auto previousNode = node_->currentData();
     snapshot_ = std::move(next);
     if (snapshot_ && !sameSnapshot) ++rendered_;
-    if (!sameLink) updateNodes();
+    if (!sameLink) {
+        eye_.clear();
+        before_.clear();
+        updateNodes();
+    }
     redraw(sameLink && node_->currentData() == previousNode);
 }
 
@@ -415,6 +458,7 @@ void SignalPanel::updateNodes()
 {
     const QSignalBlocker block(node_);
     const auto previous = node_->currentData();
+    const auto previousEye = node_->currentData(Qt::UserRole+1);
     node_->clear();
     node_->setEnabled(false);
     if (!snapshot_) return;
@@ -432,7 +476,10 @@ void SignalPanel::updateNodes()
     if (view == View::time || view == View::spectrum) {
         for (const auto& signal : snapshot_->waveforms) add(signal.node);
     } else if (view == View::eye && snapshot_->samplesPerSymbol) {
-        add(snapshot_->mode == psk::SignalMode::passbandPsk ? SignalNode::rxLowPass : SignalNode::rxMatched);
+        addEyeStages(*node_);
+        node_->setCurrentIndex(previousEye.toInt());
+        node_->setEnabled(true);
+        return;
     } else if (view == View::constellation) {
         if (snapshot_->fftSize) {
             add(SignalNode::fftBefore);
@@ -451,6 +498,17 @@ void SignalPanel::updateNodes()
 
 void SignalPanel::redraw(bool keepScale)
 {
+    const bool eye = snapshot_ && view_->currentIndex()==int(View::eye)
+        && snapshot_->samplesPerSymbol>0 && node_->currentIndex()>=0;
+    plot_->setToolTip({});
+    const bool decision = eye && node_->currentIndex()==int(psk::EyeStage::decision);
+    const bool compare = decision && eyeCompare_->isChecked();
+    eyeBar_->setVisible(eye);
+    eyeStats_->setVisible(eye);
+    beforePlot_->setVisible(compare);
+    eyeCompare_->setEnabled(decision);
+    eyeReconstruct_->setVisible(eye && snapshot_->samplesPerSymbol==2);
+    if (!eye) { eye_.clear(); before_.clear(); }
     const bool pll=snapshot_ && view_->currentIndex()==int(View::carrier);
     lockPlot_->setVisible(pll && !snapshot_->carrier.points.empty());
     lockEvents_->setVisible(pll);
@@ -482,6 +540,26 @@ void SignalPanel::redraw(bool keepScale)
         stats.append(QStringLiteral("FFT %1 / CP %2").arg(snapshot.fftSize).arg(snapshot.cyclicPrefix));
     }
     measurements_->setText(stats.join(QStringLiteral("   /   ")));
+
+    if (eye) {
+        const auto stage = static_cast<psk::EyeStage>(node_->currentIndex());
+        const auto observe = [&](psk::EyeWindow& window, psk::EyeStage point) {
+            window.update(snapshot,point,eyeAxis_->currentIndex()==1,eyeReconstruct_->isChecked(),eyePersist_->isChecked());
+        };
+        observe(eye_, stage);
+        contents_->setCurrentWidget(plot_);
+        drawEye(*plot_,eye_,keepScale,eyePersist_->isChecked());
+        QString summary = eyeSummary(eye_);
+        if (decision) {
+            observe(before_,psk::EyeStage::timed);
+            if (compare) {
+                drawEye(*beforePlot_,before_,keepScale,eyePersist_->isChecked());
+                summary = QStringLiteral("校正前   %1\n判决端   %2").arg(eyeSummary(before_),summary);
+            }
+        } else before_.clear();
+        eyeStats_->setText(summary);
+        return;
+    }
 
     if(pll) {
         const auto& c=snapshot.carrier;
@@ -537,6 +615,15 @@ bool SignalPanel::exportSnapshot(const QString& filename) const
     QJsonObject display{{"kind", QString::fromLatin1(viewCodes[view_->currentIndex()])}, {"frozen", freeze_->isChecked()}};
     if(view==View::carrier) {
         display.insert("field",node_->currentText());
+    } else if (view==View::eye && snapshot_->samplesPerSymbol && node_->currentIndex()>=0) {
+        const auto details=exportEye(eye_);
+        for (auto it=details.begin(); it!=details.end(); ++it) display.insert(it.key(),it.value());
+        display.insert("persistence",eyePersist_->isChecked());
+        if (eye_.stage()==psk::EyeStage::decision && eyeCompare_->isChecked())
+            display.insert("before_carrier",exportEye(before_));
+        display.insert("graph_paint_peak_ms",std::max(plot_->peakPaintMs(),beforePlot_->peakPaintMs()));
+        const auto domain=plot_->visibleDomain();
+        display.insert("visible_domain",QJsonArray{domain.left(),domain.right(),domain.top(),domain.bottom()});
     } else if (node_->currentIndex() >= 0) {
         const auto node = static_cast<SignalNode>(node_->currentData().toInt());
         const auto chart = chartFor(*snapshot_, view, node);

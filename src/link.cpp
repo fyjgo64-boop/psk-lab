@@ -254,6 +254,7 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
     auto received = alignedFir(noisy, pulse, config.backend);
     double coarse=0;
     if(closed) {
+        if (observation) observation->addSignal(SignalNode::rxBeforeCarrier, received);
         double last=0,slope=0,denominator=0,unwrapped=0;
         for(int k=0;k<training;++k) {
             const auto i=(guard+k)*rate;
@@ -303,6 +304,7 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
         const double at=sampleIndex+tau;
         const auto rotation=std::polar(1.,-phi);
         const auto symbol = closed ? interpolate(received,at)*rotation/gain : received[sampleIndex]/gain;
+        if (observation && data < observed + 5) observation->receiverClock.push_back({at,rotation/gain});
         const auto word = pskDecision(symbol, config.modulation);
         if(sync.mode!=SyncMode::ideal) {
             const auto ref=anchor ? Complex(1.,0.) : pskSymbol(word,config.modulation);
@@ -324,7 +326,8 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
         if(anchor) continue;
         appendBits(burst.decoded, word, width);
         if (data++ < observed)
-            observation->decisions.push_back({k, at, 0, time[sampleIndex], symbol, {}, word});
+            observation->decisions.push_back({k, at, 0, time[sampleIndex], symbol, {}, word,
+                double(sampleIndex), rotation / gain});
     }
     burst.decoded.resize(bits.size());
     return burst;
@@ -705,6 +708,9 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
     parseFrame(result, burst.decoded, sequence, config.fec);
     result.gpuBytes = devicePeak();
     if (snapshot) {
+        if (single) snapshot->eyeSettings = {config.sampleSnrDb, config.echoGain, double(config.echoSamples),
+            config.fadeDepth, double(config.fec), double(config.radio.model), config.radio.carrierMHz,
+            config.radio.speedKmh, config.radio.kDb};
         snapshot->carrier=result.carrier;
         snapshot->mode = single ? SignalMode::singleCarrier : config.mode == PhysicalLink::adaptiveOfdm
             ? SignalMode::adaptiveOfdm : SignalMode::fixedOfdm;

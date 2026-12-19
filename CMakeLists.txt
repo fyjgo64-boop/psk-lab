@@ -9,7 +9,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(PSKLAB_CUDA "Build the CUDA signal processing backend" ON)
 option(PSKLAB_GUI "Build the Qt desktop application" ON)
 
-add_library(psk_core src/dsp.cpp src/simulation.cpp src/link.cpp src/radio.cpp src/observation.cpp src/resources.cpp)
+add_library(psk_core src/dsp.cpp src/simulation.cpp src/link.cpp src/radio.cpp src/observation.cpp src/eye.cpp src/resources.cpp)
 target_include_directories(psk_core PUBLIC include)
 if(MSVC)
     if(CMAKE_CL_SHOWINCLUDES_PREFIX MATCHES "^娉ㄦ剰")
@@ -43,7 +43,7 @@ if(PSKLAB_GUI)
         src/stream.cpp src/bilibili_live.cpp src/live_page.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
         src/native_preview.cpp src/experiment.cpp src/experiment_page.cpp src/radio_controls.cpp src/carrier_report.cpp
         src/services.cpp src/services_page.cpp src/system_probe.cpp src/resource_trace.cpp src/resource_panel.cpp src/resource_check.cpp
-        src/signal_panel.cpp src/signal_report.cpp src/signal_ui_check.cpp
+        src/signal_panel.cpp src/signal_report.cpp src/signal_ui_check.cpp src/eye_plot.cpp
     )
     target_link_libraries(PSKLab PRIVATE psk_core Qt6::Widgets Qt6::Concurrent Qt6::Network)
     if(WIN32)
@@ -80,6 +80,8 @@ if(BUILD_TESTING)
     add_test(NAME dsp_and_link COMMAND psklab_check)
     if(PSKLAB_GUI)
         add_test(NAME spectrum_study_ui COMMAND PSKLab --spectrum-study-ui)
+        add_test(NAME eye_instrument_ui COMMAND PSKLab --instrument-ui)
+        set_tests_properties(eye_instrument_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45)
         set_tests_properties(spectrum_study_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
         add_test(NAME bilibili_live_resolver COMMAND PSKLab --test-bilibili-live)
         set_tests_properties(bilibili_live_resolver PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

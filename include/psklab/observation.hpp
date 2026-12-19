@@ -21,7 +21,7 @@ enum class SignalSource {
 
 enum class SignalNode {
     baseband, txLowPass, transmitted, channel, rxBandPass, mixed, rxLowPass, rxMatched, rxFftInput,
-    fftBefore, fftAfter, decision, dataTones
+    fftBefore, fftAfter, decision, dataTones, rxBeforeCarrier
 };
 
 enum class SignalMode { passbandPsk, singleCarrier, fixedOfdm, adaptiveOfdm };
@@ -45,12 +45,19 @@ struct ObservedDecision {
     Complex received;
     Complex beforeEqualization;
     std::optional<unsigned> word;
+    double nominalSample = 0; // TX clock, including guards and tracking pilots.
+    Complex correction = 1.; // Exact residual NCO and gain applied to the RX tap.
 };
 
 struct ObservedTone {
     int index;
     int modulationOrder;
     double snrDb;
+};
+
+struct ReceiverClock {
+    double sampleIndex;
+    Complex correction;
 };
 
 struct SignalSnapshot {
@@ -74,14 +81,22 @@ struct SignalSnapshot {
     std::optional<Complex> evmReferenceGain;
     std::vector<ObservedSignal> waveforms;
     std::vector<ObservedDecision> decisions;
+    // Packet clock states include the intervening tracking pilots. They are
+    // interpolation anchors, never counted as payload decisions.
+    std::vector<ReceiverClock> receiverClock;
     std::vector<ObservedTone> tones;
     CarrierReport carrier;
     CarrierHistory carrierHistory;
+    // Constant within a persistence window. Excludes noise draws and packet time.
+    std::vector<double> eyeSettings;
+    std::uint64_t acquisitionId = 0;
 
     void addSignal(SignalNode node, const Signal& input, std::size_t first = 0,
                    std::size_t count = observationSamples);
     std::optional<double> evm(int tone = 0) const;
 };
+
+void observePassband(SignalSnapshot& data, const Run& run);
 
 class SignalMonitor {
 public:

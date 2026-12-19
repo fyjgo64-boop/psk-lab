@@ -28,6 +28,53 @@ def evm(points, gain):
     return 100 * math.sqrt(error / sum(abs(ideal) ** 2 for ideal in reference))
 
 
+def check_eye(data, view):
+    signals = {row["node"]: row for row in data["signals"]}
+    raw = signals[view["source_node"]]
+    samples = list(map(iq, raw["iq"]))
+    points = {row["symbol"]: row for row in data["decisions"]}
+    axis = 0 if view["component"] == "I" else 1
+    centers = view["centers"]
+    assert centers and len(centers) <= 1024
+    assert len({(p["capture_id"], p["symbol"]) for p in centers}) == len(centers)
+    current = [p for p in centers if p["capture_id"] == data["capture_id"]]
+    assert current
+    for p in current:
+        d = points[p["symbol"]]
+        at = p["sample_index"] - raw["first_sample"]
+        i = math.floor(at)
+        z = samples[i] + (samples[min(i+1, len(samples)-1)]-samples[i]) * (at-i)
+        if view["stage"] == "decision":
+            z *= iq(d["correction_iq"])
+            assert abs(z - iq(d["decision_iq"])) < 1e-9
+            relative = z * iq(d["tx_iq"]).conjugate()
+            angle = math.pi/data["modulation_order"]
+            margin = relative.real*math.sin(angle) - abs(relative.imag)*math.cos(angle)
+            assert abs(p["decision_margin"]-margin) < 1e-9
+        assert abs(p["value"] - (z.imag if axis else z.real)) < 1e-9
+    r = view["points_per_symbol"]
+    for line in view["traces"]:
+        assert len(line["xy"]) == 2*r+1
+        assert line["xy"][r][0] == 0 and abs(line["xy"][r][1]-line["value"]) < 1e-9
+    pos = [p["value"] for p in centers if p["reference"] > 1e-10]
+    neg = [p["value"] for p in centers if p["reference"] < -1e-10]
+    m = view["measurements"]
+    assert m["windows"] == len(view["traces"])
+    if view["stage"] == "decision":
+        assert abs(m["psk_margin"] - min(p["decision_margin"] for p in centers)) < 1e-9
+    if pos and neg:
+        assert abs(m["height"] - (min(pos)-max(neg))) < 1e-9
+        assert abs(m["zero_margin"] - min(min(pos),-max(neg))) < 1e-9
+    else:
+        assert m["height"] is None
+    if "before_carrier" in view:
+        before = view["before_carrier"]
+        assert before["stage"] == "before-carrier"
+        assert [(p["capture_id"], p["sample_index"]) for p in centers] == [
+            (p["capture_id"], p["sample_index"]) for p in before["centers"]]
+        check_eye(data, before)
+
+
 def check_snapshot(data, business, mode, sample_rate, frames=None, valid=True):
     assert data["schema"] == "psklab-signal-snapshot-v1"
     assert (data["business"], data["mode"], data["sample_rate_hz"]) == (business, mode, sample_rate)
@@ -51,7 +98,9 @@ def check_snapshot(data, business, mode, sample_rate, frames=None, valid=True):
     if not mode.endswith("ofdm"):
         node = "rx-low-pass" if mode == "passband-psk" else "rx-matched"
         assert node in waveforms and data["eye_available"] and not data["data_tones"]
-        if mode == "single-carrier":
+        if data.get("view", {}).get("kind") == "eye":
+            check_eye(data, data["view"])
+        if mode == "single-carrier" and data["carrier"]["settings"]["mode"] == "ideal":
             trace = waveforms[node]
             observed = [iq(trace["iq"][int(point["sample_index"]) - trace["first_sample"]]) for point in decisions]
             gain = observed[0] / iq(decisions[0]["decision_iq"])
@@ -102,7 +151,18 @@ def check_ui(directory):
     assert fft["kind"] == "spectrum" and fft["node"] == "tx"
     assert fft["visible_domain"][1] - fft["visible_domain"][0] < 8000
     assert len(fft["traces"][0]["xy"]) == 1024
-    assert eye["view"]["node"] == "rx-low-pass" and len(eye["view"]["traces"]) > 1
+    assert eye["view"]["node"] == "decision" and len(eye["view"]["traces"]) == 14
+    for case in ("psk-eye", "professional-q", "eye-90", "eye-tx", "eye-live", "eye-cleared", "eye-single", "eye-native"):
+        item = load(case)
+        check_eye(item, item["view"])
+    a = load("eye-90")["view"]
+    assert abs(a["before_carrier"]["measurements"]["height"]) < .05 and a["measurements"]["height"] > 2
+    assert len(load("eye-live")["view"]["centers"]) >= 144
+    assert load("eye-live")["view"]["traces"] == load("eye-frozen")["view"]["traces"]
+    native = load("eye-native")["view"]["traces"]
+    expanded = load("eye-single")["view"]["traces"]
+    assert len(expanded) == len(native) > 32
+    assert all(a["xy"][::16] == b["xy"] for a,b in zip(expanded,native))
     pro = load("professional")
     check_snapshot(pro, "professional-psk", "passband-psk", 8000)
     assert pro["view"]["node"] == "decision" and pro["modulation_order"] == 4

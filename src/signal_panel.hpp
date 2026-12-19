@@ -1,12 +1,13 @@
 #pragma once
 
-#include "psklab/observation.hpp"
+#include "psklab/eye.hpp"
 
 #include <QDialog>
 #include <functional>
 
 class QLabel;
 class QComboBox;
+class QCheckBox;
 class QPushButton;
 class QStackedWidget;
 class QTimer;
@@ -43,6 +44,14 @@ private:
     QLabel* placeholder_;
     QStackedWidget* contents_;
     Plot* plot_;
+    QWidget* eyeBar_;
+    QComboBox* eyeAxis_;
+    QCheckBox* eyeReconstruct_;
+    QCheckBox* eyePersist_;
+    QCheckBox* eyeCompare_;
+    QLabel* eyeStats_;
+    Plot* beforePlot_;
+    psk::EyeWindow eye_, before_;
     Plot* lockPlot_;
     QLabel* lockEvents_;
     psk::CarrierHistory history_;

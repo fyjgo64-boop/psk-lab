@@ -4,6 +4,7 @@
 #include "diagnostics.hpp"
 #include "live_page.hpp"
 #include "signal_panel.hpp"
+#include "eye_plot.hpp"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -337,6 +338,7 @@ QWidget* Window::buildParameters()
     divider->setFixedHeight(1);
     stack->addWidget(divider);
     noise_ = new QCheckBox(QStringLiteral("高斯白噪声"));
+    noise_->setObjectName("courseNoise");
     noise_->setChecked(true);
     stack->addWidget(noise_);
     auto* channelForm = new QFormLayout;
@@ -424,7 +426,7 @@ QWidget* Window::buildLab()
     connect(snapshot, &QPushButton::clicked, this, &Window::saveCharts);
 
     auto* metrics = row(10);
-    const QStringList metricNames{QStringLiteral("发送学号"), QStringLiteral("恢复学号"),
+    const QStringList metricNames{QStringLiteral("发送内容"), QStringLiteral("恢复内容"),
                                   QStringLiteral("位错误 / 总位数"), QStringLiteral("每码元采样数")};
     const std::array<QLabel**, 4> values{&txMetric_, &rxMetric_, &errorMetric_, &lengthMetric_};
     for (std::size_t i = 0; i < values.size(); ++i) {
@@ -446,7 +448,9 @@ QWidget* Window::buildLab()
     auto* filterView = choice(views, QStringLiteral("滤波器响应"), 1);
     filterView->setProperty("view", QStringLiteral("filters"));
     selectors->addWidget(filterView);
-    selectors->addWidget(choice(views, QStringLiteral("星座与同步"), 2));
+    auto* syncView = choice(views, QStringLiteral("星座与同步"), 2);
+    syncView->setObjectName("courseSyncView");
+    selectors->addWidget(syncView);
     auto* spectrumView = choice(views, QStringLiteral("频谱辨析"), 3);
     spectrumView->setObjectName(QStringLiteral("courseSpectrumStudy"));
     selectors->addWidget(spectrumView);
@@ -507,16 +511,50 @@ QWidget* Window::buildLab()
     syncStatus_->setWordWrap(true);
     auto* syncControls = row(12);
     syncControls->addWidget(syncStatus_, 1);
+    randomEye_ = new QCheckBox(QStringLiteral("连续随机码"));
+    randomEye_->setObjectName("courseRandomEye");
+    randomEye_->setToolTip(QStringLiteral("每 250 ms 仿真一帧 48 个随机码元，逐帧更新噪声。取消后恢复学号。"));
+    syncControls->addWidget(randomEye_);
+    eyeStage_ = new QComboBox;
+    eyeStage_->setObjectName("courseEyeStage");
+    addEyeStages(*eyeStage_);
+    syncControls->addWidget(eyeStage_);
+    eyeAxis_ = new QComboBox;
+    eyeAxis_->setObjectName("courseEyeAxis");
+    eyeAxis_->addItems({"I","Q"});
+    syncControls->addWidget(eyeAxis_);
     acquisitionView_ = new QCheckBox(QStringLiteral("显示前导相关曲线"));
     syncControls->addWidget(acquisitionView_);
     syncLayout->addLayout(syncControls);
     connect(acquisitionView_, &QCheckBox::toggled, this, &Window::updateSync);
+    connect(eyeStage_, &QComboBox::currentIndexChanged, this, &Window::updateSync);
+    connect(eyeAxis_, &QComboBox::currentIndexChanged, this, &Window::updateSync);
+    auto* timer = new QTimer(this);
+    timer->setInterval(int(psk::observationInterval.count()));
+    connect(timer, &QTimer::timeout, this, [this] {
+        if (page_==0 && !runWatcher_.isRunning() && runButton_->isEnabled()) startRun();
+    });
+    connect(randomEye_, &QCheckBox::toggled, this, [this,timer](bool on) {
+        eyeRound_ = 0;
+        courseEye_.clear();
+        id_->setEnabled(!on);
+        if (on) timer->start(); else timer->stop();
+        syncChanged();
+    });
+    connect(labViews_, &QStackedWidget::currentChanged, this, [this](int i) {
+        if (i!=2) randomEye_->setChecked(false);
+    });
     auto* paired = row();
     constellation_ = new Plot;
     eye_ = new Plot;
+    eye_->setObjectName("courseEye");
     paired->addWidget(constellation_, 1);
     paired->addWidget(eye_, 1);
     syncLayout->addLayout(paired, 1);
+    eyeStats_ = label({}, "muted");
+    eyeStats_->setWordWrap(true);
+    eyeStats_->setToolTip(eyeHelp());
+    syncLayout->addWidget(eyeStats_);
     tracking_ = new Plot;
     syncLayout->addWidget(tracking_, 1);
     labViews_->addWidget(sync);
@@ -548,10 +586,10 @@ QWidget* Window::buildLab()
     auto* bits = new QHBoxLayout(bitBar);
     bits->setContentsMargins(13, 7, 13, 7);
     bits->setSpacing(11);
-    bits->addWidget(label(QStringLiteral("发送 BCD"), "muted"));
+    bits->addWidget(label(QStringLiteral("发送位"), "muted"));
     txBits_ = label(QStringLiteral("—"), "bits");
     bits->addWidget(txBits_, 1);
-    bits->addWidget(label(QStringLiteral("接收 BCD"), "muted"));
+    bits->addWidget(label(QStringLiteral("接收位"), "muted"));
     rxBits_ = label(QStringLiteral("—"), "bits");
     bits->addWidget(rxBits_, 1);
     column->addWidget(bitBar);
@@ -667,7 +705,7 @@ psk::Configuration Window::configuration() const
 void Window::syncChanged()
 {
     markChanged();
-    if (page_ == 0 && id_->hasAcceptableInput()) {
+    if (page_ == 0 && (randomEye_->isChecked() || id_->hasAcceptableInput())) {
         if (!runButton_->isEnabled()) repeatRun_ = true;
         else startRun();
     } else if (page_ == 1) {
@@ -687,7 +725,8 @@ void Window::markChanged()
 void Window::startRun()
 {
     if (runWatcher_.isRunning()) return;
-    if (!id_->hasAcceptableInput()) {
+    const bool random = randomEye_->isChecked();
+    if (!random && !id_->hasAcceptableInput()) {
         setStatus(QStringLiteral("请输入四位数字作为学号。"));
         id_->setFocus();
         return;
@@ -696,11 +735,14 @@ void Window::startRun()
     dirty_ = false;
     runButton_->setEnabled(false);
     setStatus(QStringLiteral("正在运行通带链路…"));
-    const auto config = configuration();
-    runWatcher_.setFuture(QtConcurrent::run([config] {
+    auto config = configuration();
+    if (random) config.channel.seed += eyeRound_++;
+    runWatcher_.setFuture(QtConcurrent::run([config,random] {
         Observations result;
         try {
-            result.run = psk::simulate(config);
+            const auto payload = random ? psk::randomBits(48 * psk::bitsPerSymbol(config.modulation),
+                                                           config.channel.seed ^ 0x1a0427) : psk::Bits{};
+            result.run = psk::simulate(config,payload);
             result.courseWaveforms = {psk::reconstructedSymbols(result.run), psk::channelNoise(result.run)};
             for (int i = 0; i < static_cast<int>(result.spectrum.size()); ++i) {
                 result.spectrum[i] = psk::spectrum(result.waveform(i), config.sampleRate, iqPlot(config, i), config.backend);
@@ -736,12 +778,18 @@ void Window::showRun()
     lastRunCompleted_ = std::chrono::system_clock::now();
     instrument_->observeRun(run, ++runSequence_, lastRunCompleted_);
     const auto& config = run.config;
-    txMetric_->setText(QString::fromStdString(config.studentId));
-    rxMetric_->setText(QString::fromStdString(run.recoveredId));
+    const bool random = run.recoveredId.empty();
+    txMetric_->setText(random ? QStringLiteral("随机 %1 位").arg(run.sent.size()) : QString::fromStdString(config.studentId));
+    rxMetric_->setText(random ? QStringLiteral("判决 %1 位").arg(run.received.size()) : QString::fromStdString(run.recoveredId));
     errorMetric_->setText(QStringLiteral("%1 / %2").arg(run.bitErrors).arg(run.sent.size()));
     lengthMetric_->setText(QString::number(run.samplesPerSymbol));
-    txBits_->setText(asBits(run.sent));
-    rxBits_->setText(asBits(run.received));
+    const auto displayBits = [](QLabel* dest,const psk::Bits& bits) {
+        const auto full = asBits(bits);
+        dest->setToolTip(full);
+        dest->setText(bits.size() > 16 ? full.left(20) + QStringLiteral("…") : full);
+    };
+    displayBits(txBits_,run.sent);
+    displayBits(rxBits_,run.received);
     subtitle_->setText(QStringLiteral("%1   /   %2 Hz 采样   /   %3 阶 FIR   /   %4")
         .arg(modulationName(config.modulation)).arg(config.sampleRate).arg(config.filterOrder)
         .arg(config.backend == psk::Backend::cuda ? QStringLiteral("CUDA") : QStringLiteral("CPU")));
@@ -887,23 +935,14 @@ void Window::updateSync()
         .arg(samples.size()).arg(run.evmPercent, 0, 'f', 1),
         QStringLiteral("同相 I"), QStringLiteral("正交 Q"), {{QStringLiteral("理想"), blue, ideal, Qt::DashLine, true, true},
             {QStringLiteral("接收"), teal, received, Qt::SolidLine, true, true}}, QRectF(-limit, -limit, 2 * limit, 2 * limit));
-    QVector<Trace> eyes;
-    QColor overlay = teal;
-    overlay.setAlpha(87);
-    const auto& base = run.nodes[6];
-    for (const double center : run.decisionSample) {
-        QVector<QPointF> points;
-        const int sps = run.samplesPerSymbol;
-        if (center - sps < 0 || center + sps >= static_cast<double>(base.size() - 1)) continue;
-        for (int n = -sps; n <= sps; ++n) {
-            points.emplace_back(static_cast<double>(n) / sps, psk::interpolate(base, center + n).real());
-        }
-        eyes.push_back({{}, overlay, std::move(points)});
-    }
-    const QString eyeNote = run.eyeAvailable ? QStringLiteral("接收 I · 判决眼高 %1").arg(run.eyeOpening, 0, 'f', 3)
-                                             : QStringLiteral("接收低通 I 分量 · 两倍码元周期");
-    eye_->setPlot(QStringLiteral("眼图"), eyeNote, QStringLiteral("相对判决中心 / T"),
-        QStringLiteral("幅度"), std::move(eyes));
+    psk::SignalSnapshot snapshot;
+    snapshot.captureId = snapshot.sequence = runSequence_;
+    psk::observePassband(snapshot, run);
+    const bool live = run.recoveredId.empty();
+    courseEye_.update(snapshot,static_cast<psk::EyeStage>(eyeStage_->currentIndex()),
+                      eyeAxis_->currentIndex()==1,false,live);
+    drawEye(*eye_,courseEye_,live);
+    eyeStats_->setText(eyeSummary(courseEye_));
     const auto& lock = run.sync;
     if (run.config.recoverSync) {
         syncStatus_->setText(QStringLiteral("%1   /   相关 %2   /   门限时刻 %3 ms   /   帧偏移 %4 T   /   频偏 %5 Hz   /   定时 %6 T")
