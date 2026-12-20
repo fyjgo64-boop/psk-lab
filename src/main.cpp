@@ -3,6 +3,7 @@
 #include "diagnostics.hpp"
 #include "experiment.hpp"
 #include "live_page.hpp"
+#include "native_preview.hpp"
 #include "av_container.hpp"
 #include "av_playback.hpp"
 #include "bilibili_live.hpp"
@@ -203,6 +204,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     const auto instrumentFile = optionValue(options, QStringLiteral("instrument"));
     const auto paintTrace = optionValue(options, QStringLiteral("display-trace"));
     const auto nativeTrace = optionValue(options, QStringLiteral("native-trace"));
+    const bool desktopStamp = flag("desktop-stamp");
     if (!nativeTrace.isEmpty()) request.previewDecodeTrace = nativeTrace + QStringLiteral(".decode.csv");
     const bool forceNative = flag("preview-native") || !nativeTrace.isEmpty();
     const bool economy = flag("preview-economy") || !paintTrace.isEmpty();
@@ -235,6 +237,8 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         || (fullscreen && (!windows || !viewSizeOption.isEmpty()))
         || (!captureOption.isEmpty() && (!captureIndexOk || captureIndex < 0 || cameraInput || request.metricsOnly))
         || (request.previewMarkers && !forceNative)
+        || (desktopStamp && (!windows || !liveTrial || nativeTrace.isEmpty() || request.previewMarkers
+            || request.media.videoSeconds * request.media.videoFps > 65535))
         || ((request.headlessAudio || request.avTiming) && (!request.audio || !flag("preview")))
         || (request.metricsOnly && ((!cameraInput && !syntheticInput && !liveTrial) || !request.audio || !instrumentFile.isEmpty()
             || (!request.carrierTrial && !(request.media.videoSeconds > 0 && request.media.videoSeconds <= 10))))) return 2;
@@ -364,6 +368,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         result.media.message = result.previewFallback;
         return save(result);
     }
+    if (desktopStamp) request.nativePreview->enableDesktopStamp();
     std::unique_ptr<SignalPanel> instrument;
     if (request.media.instrument) {
         instrument = std::make_unique<SignalPanel>(request.media.instrument, QFileInfo(instrumentFile).absolutePath(), &display);

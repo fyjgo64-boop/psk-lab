@@ -1,0 +1,69 @@
+trial,id,pts_ms,call_ms,return_ms,dxgi_stat_at_call,dxgi_observed,pm_event_ms,pm_mode,pm_status,pm_display_ms,desktop_ms
+original-A,5734,191267,191097.8194,191097.8669,5733,1,,,,,
+original-A,5735,191300,191129.129,191129.1774,5734,1,,,,,
+original-A,5736,191333,191168.1299,191168.197,5735,0,,,,,
+original-A,5737,191367,191198.7619,191198.8251,5735,1,,,,,
+original-A,5738,191400,191235.8536,191235.9381,5737,1,,,,,
+original-A,5739,191433,191268.8498,191268.9192,5738,1,,,,,
+original-A,5740,191467,191297.7228,191297.7812,5739,1,,,,,
+original-A,5746,191667,191499.3214,191499.3781,5745,1,,,,,
+original-A,5747,191700,191527.6856,191527.7321,5745,0,,,,,
+original-A,5807,193700,193528.2848,193528.331,5746,0,,,,,
+original-A,5808,193733,193567.8365,193567.8791,5746,1,,,,,
+original-B,1,167,0.0,0.8471,0,1,,,,,
+original-B,2,200,30.477,30.891,1,1,,,,,
+original-B,3,233,69.981,70.1101,2,0,,,,,
+original-B,4,267,99.9712,100.1203,2,1,,,,,
+original-B,5,300,129.0202,129.0724,4,1,,,,,
+original-B,6,333,169.0692,169.1223,5,1,,,,,
+baseline,1,167,0.0,2.0189,0,1,,,missing,,
+baseline,2,200,29.757,30.2332,1,1,29.7592,Composed: Flip,dropped,,
+baseline,3,233,69.5505,69.6732,2,1,69.5524,Composed: Flip,dropped,,
+baseline,4,267,99.0838,99.1253,3,1,99.0855,Hardware Composed: Independent Flip,displayed,100.1391,
+baseline,5,300,129.9825,130.0339,4,1,129.9858,Hardware Composed: Independent Flip,displayed,133.4492,
+baseline,6,333,170.1746,170.2267,5,1,170.1765,Hardware Composed: Independent Flip,displayed,172.399,
+partial-cover,323,10900,10728.2291,10728.2772,322,1,10728.2311,Hardware Composed: Independent Flip,displayed,10730.4745,10731.1588
+partial-cover,324,10933,10769.2908,10769.3487,323,1,10769.2934,Hardware Composed: Independent Flip,displayed,10774.9373,
+partial-cover,325,10967,10798.9583,10799.0241,324,1,10798.9609,Hardware Composed: Independent Flip,displayed,10802.6782,
+partial-cover,420,14133,13968.1845,13968.2324,419,1,13968.1866,Hardware Composed: Independent Flip,displayed,13973.6226,
+partial-cover,496,16667,16498.972,16499.0245,495,1,16498.9746,Hardware Composed: Independent Flip,displayed,16500.2042,
+partial-cover,497,16700,16527.4753,16527.5195,496,1,16527.4777,Hardware Composed: Independent Flip,displayed,16533.5431,16536.3941
+partial-cover,498,16733,16567.3673,16567.4164,497,1,16567.3691,Hardware Composed: Independent Flip,displayed,16572.5162,16573.1631
+full-cover,310,10467,10297.3622,10297.4184,309,1,10297.3645,Hardware Composed: Independent Flip,displayed,10300.8403,10301.5499
+full-cover,311,10500,10327.3529,10327.4029,310,1,10327.3559,Hardware Composed: Independent Flip,displayed,10328.4751,10329.2031
+full-cover,312,10533,10367.2294,10367.2916,311,1,10367.2316,Hardware Composed: Independent Flip,displayed,10372.9503,
+full-cover,313,10567,10398.5995,10398.651,312,0,,,missing,,
+full-cover,314,10600,10428.1116,10428.1586,312,0,,,missing,,
+full-cover,400,13467,13300.8195,13300.8898,399,1,,,missing,,
+full-cover,600,20133,19968.7217,19968.7707,599,0,,,missing,,
+full-cover,658,22067,21898.4653,21898.522,644,0,,,missing,,
+full-cover,659,22100,21929.1307,21929.1903,644,0,,,missing,,
+full-cover,660,22133,21968.3882,21968.4439,644,0,21968.391,Composed: Flip,dropped,,21993.2777
+full-cover,661,22167,21998.5565,21998.6053,644,1,21998.5584,Composed: Flip,dropped,,22002.4825
+full-cover,662,22200,22028.5955,22028.64,661,1,22028.5973,Composed: Flip,dropped,,22035.6245
+full-cover,663,22233,22068.9245,22069.001,662,1,22068.9277,Hardware Composed: Independent Flip,displayed,22073.4835,22074.203
+full-cover,664,22267,22100.0739,22100.1245,663,1,22100.0762,Hardware Composed: Independent Flip,displayed,22101.1967,22102.0281
+formal,1,167,0.0,0.9727,0,1,,,missing,,4.8131
+formal,2,200,29.717,30.156,1,1,29.7189,Composed: Flip,dropped,,36.9662
+formal,3,233,70.1052,70.2261,2,1,70.1075,Composed: Flip,dropped,,75.6905
+formal,4,267,98.5876,98.6392,3,1,98.5899,Hardware Composed: Independent Flip,displayed,102.2451,104.782
+formal,5,300,128.4229,128.4916,4,1,128.4265,Hardware Composed: Independent Flip,displayed,129.9882,130.6915
+formal,6,333,169.0434,169.1063,5,1,169.0456,Hardware Composed: Independent Flip,displayed,174.3658,175.0041
+formal,5734,191267,191098.9122,191098.9662,5733,1,191098.9144,Hardware Composed: Independent Flip,displayed,191103.3432,191104.1059
+formal,5735,191300,191129.2894,191129.34,5734,1,191129.2918,Hardware Composed: Independent Flip,displayed,191131.0547,191131.7535
+formal,5736,191333,191169.6409,191169.7092,5735,1,191169.6444,Hardware Composed: Independent Flip,displayed,191175.6201,191176.341
+formal,5737,191367,191200.1723,191200.2239,5736,1,191200.1744,Hardware Composed: Independent Flip,displayed,191203.3218,191203.9691
+formal,5738,191400,191229.9486,191230.0023,5737,1,191229.951,Hardware Composed: Independent Flip,displayed,191231.0201,191231.706
+formal,9295,309967,309799.2344,309799.3135,9294,1,309799.2366,Hardware Composed: Independent Flip,displayed,309802.2152,309802.8328
+fixed,1,167,0.0,1.0233,0,1,,,missing,,10.0062
+fixed,2,200,28.9067,29.4338,0,1,28.9079,Composed: Flip,dropped,,36.1528
+fixed,3,233,69.3029,69.4309,2,1,69.3048,Composed: Flip,dropped,,74.6471
+fixed,4,267,98.2474,98.3075,3,1,98.2496,Hardware Composed: Independent Flip,displayed,101.2607,101.9133
+fixed,5,300,127.9225,127.98,4,1,127.9248,Hardware Composed: Independent Flip,displayed,128.9928,129.5752
+fixed,6,333,168.1779,168.2253,5,1,168.1799,Hardware Composed: Independent Flip,displayed,173.4448,174.1221
+fixed,5734,191267,191099.4697,191099.5109,5733,1,191099.4716,Hardware Composed: Independent Flip,displayed,191102.3521,191102.7779
+fixed,5735,191300,191128.1161,191128.1549,5734,1,191128.1181,Hardware Composed: Independent Flip,displayed,191130.0834,191130.7425
+fixed,5736,191333,191169.4677,191169.5167,5735,1,191169.4693,Hardware Composed: Independent Flip,displayed,191174.6246,191175.1956
+fixed,5737,191367,191198.6788,191198.7187,5736,1,191198.6803,Hardware Composed: Independent Flip,displayed,191202.3957,191203.3635
+fixed,5738,191400,191228.1831,191228.2251,5737,1,191228.1846,Hardware Composed: Independent Flip,displayed,191230.027,191230.6267
+fixed,9295,309967,309797.929,309797.9992,9294,1,309797.9315,Hardware Composed: Independent Flip,displayed,309801.2535,309801.8727

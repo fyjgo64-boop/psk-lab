@@ -23,7 +23,7 @@ def records(path):
         yield from csv.DictReader(f)
 
 
-def video_clock(target, run, restored, boundary):
+def video_clock(target, run, restored, boundary, presentmon=False, write=False):
     """Reconcile every submit with the decoder and the sound device, by index and PTS."""
     trace = target.with_suffix(".native.csv")
     frames = run["presented_frames"]
@@ -31,7 +31,7 @@ def video_clock(target, run, restored, boundary):
     frequency = renderer["qpc_frequency"]
     times = records(Path(str(target) + ".av-timing.csv"))
     decode = records(Path(str(trace) + ".decode.csv"))
-    submit = records(trace)
+    submit = list(records(trace))
     last_pts = last_clock = last_qpc = -1
     gaps, nearby = [], []
     counts = {}
@@ -61,11 +61,16 @@ def video_clock(target, run, restored, boundary):
     require(len(counts) == frames and last_pts == run["video_last_pts_ms"] and nearby, "incomplete trace")
     # DWM statistics can skip intermediate presents. Never equate their count to physical scans.
     seen = {int(row["present_count"]) for row in records(Path(str(trace) + ".dxgi.csv"))}
-    require(seen and seen <= counts.keys(), "missing DXGI presentation statistics")
-    first_new = min((counts[c] for c in seen if counts[c] > boundary), default=None)
-    require(first_new is not None, "no post-repair present in DXGI statistics")
+    require(seen <= counts.keys(), "invalid DXGI presentation statistics")
+    observed, extra = seen, {}
+    if presentmon:
+        from live_presentmon import evidence
+        require(renderer.get("desktop_stamp"), "missing diagnostic desktop stamp")
+        extra, observed = evidence(target, submit, seen, frequency, write)
+    first_new = min((counts[c] for c in observed if counts[c] > boundary), default=None)
+    require(first_new is not None, "no post-repair present observed")
     return (dict(window_s=round((last_qpc-first)/frequency, 3), dxgi_observed=len(seen),
-                 gap_ms=round(max(gaps), 2), gap_near_ms=round(max(nearby), 2)), first_new)
+                 gap_ms=round(max(gaps), 2), gap_near_ms=round(max(nearby), 2), **extra), first_new)
 
 
 def new_signal_frame(seq, boundary):
@@ -82,7 +87,7 @@ def new_signal_frame(seq, boundary):
     raise ValueError("no new nonzero audio after recovery")
 
 
-def audit(target, minimum_s=300):
+def audit(target, minimum_s=300, presentmon=False, write=False):
     run = json.loads(Path(str(target) + ".json").read_text("utf-8-sig"))
     a, hist = run["audio"], run["carrier_history"]
     native, renderer = run["preview_decoder"], run["preview_renderer"]
@@ -163,7 +168,7 @@ def audit(target, minimum_s=300):
     pcm = max(good["decoded_pcm"], event["decoded_pcm"])
     after = [s for s in seq if s["stage"] == 5 and s["packets"] > event["accepted"]
              and s["relocked"] > good["relocked"]]
-    timing, first_new = video_clock(target, run, restored["ms"], video)
+    timing, first_new = video_clock(target, run, restored["ms"], video, presentmon, write)
     first_signal = new_signal_frame(seq, pcm)
     picture = next((s for s in after if s["video"] >= first_new and s["decoded"] >= first_new), None)
     audible = next((s for s in after if s["processed"] >= first_signal), None)
@@ -211,6 +216,8 @@ def write_summary(folder, results):
     folder.mkdir(parents=True)
     trials, stages = [], []
     for key in PROFILES:
+        if key not in results:
+            continue
         target, row = results[key]
         trials.append({k: v for k, v in row.items() if k != "failures"})
         stages.extend(stage_rows(target, row))
@@ -221,7 +228,7 @@ def write_summary(folder, results):
             writer.writerows(rows)
 
 
-def run_profile(app, root, mode, model, speed):
+def run_profile(app, root, mode, model, speed, presentmon=None):
     """One live source at a time to avoid sharing the foreground or mixing audio."""
     env = dict(os.environ, TMP=str(root), TEMP=str(root), QT_QPA_PLATFORM="windows",
                PSKLAB_LOG_DIR=str(root / "logs"), CUDA_CACHE_DISABLE="1")
@@ -236,9 +243,13 @@ def run_profile(app, root, mode, model, speed):
                "carrier-trial", "outage-ms=135"]
         print(datetime.now().isoformat(timespec="seconds"), target.stem, flush=True)
         with target.with_suffix(".log").open("xb") as log:
-            process = subprocess.run(cmd, cwd=app.parent, env=env, timeout=410, stdout=log, stderr=log)
+            if presentmon:
+                from live_presentmon import capture
+                returncode = capture(presentmon, target, cmd, app.parent, env, log)
+            else:
+                returncode = subprocess.run(cmd, cwd=app.parent, env=env, timeout=410, stdout=log, stderr=log).returncode
         report = json.loads(Path(str(target) + ".json").read_text("utf-8-sig"))
-        if not process.returncode:
+        if not returncode:
             return target
         if attempt == 2 or report.get("packet_frames") or "403" not in report.get("status", ""):
             raise RuntimeError(f"{target.stem} failed, inspect the local report")
@@ -248,32 +259,44 @@ def run_profile(app, root, mode, model, speed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    run = sub.add_parser("run", help="8 visible, audible 310-second trials, no media recordings")
+    run = sub.add_parser("run", help="visible, audible 310-second trials, no media recordings")
     run.add_argument("app", type=Path)
     run.add_argument("output", type=Path)
-    check = sub.add_parser("audit", help="recheck a complete matrix from the original receiver paths")
-    check.add_argument("targets", type=Path, nargs=8, help="paths ending in .mkv, not .mkv.json")
+    run.add_argument("--presentmon", type=Path, help="PresentMon console executable for ETW + desktop ID checks")
+    check = sub.add_parser("audit", help="recheck the original receiver paths")
+    check.add_argument("targets", type=Path, nargs="+", help="paths ending in .mkv, not .mkv.json")
+    check.add_argument("--presentmon", action="store_true", help="require companion ETW, desktop and visibility logs")
     check.add_argument("--summary-dir", type=Path, help="new D: directory for aggregate CSV files")
+    names = {f"{a}-{b}-{c}": (a, b, c) for a, b, c in PROFILES}
+    for subparser in (run, check):
+        subparser.add_argument("--profile", choices=names, help="one radio profile (default: all eight)")
     args = parser.parse_args()
+    profiles = (names[args.profile],) if args.profile else PROFILES
     if args.cmd == "run":
         app, root = args.app.resolve(strict=True), args.output.resolve()
+        monitor = args.presentmon.resolve(strict=True) if args.presentmon else None
         require(root.drive.upper() == app.drive.upper() == "D:", "use a D: build and new output folder")
         root.mkdir(parents=True)
-        targets = (run_profile(app, root, *profile) for profile in PROFILES)
+        targets = (run_profile(app, root, *profile, presentmon=monitor) for profile in profiles)
         summary = root / "summary"
     else:
         targets = args.targets
+        require(len(targets) == len(profiles), "unexpected number of receiver paths")
         summary = args.summary_dir
     results = {}
     for target in targets:
-        result = audit(target)
+        result = audit(target, presentmon=bool(args.presentmon), write=args.cmd == "run")
         print(json.dumps(result, ensure_ascii=False), flush=True)
         require(result["timely"] and not result["failures"] and not result["underruns"] and result["resume_ms"] < 2500,
                 "playback, underrun or post-repair delivery failed")
-        require(result["dxgi_observed"] == result["frames"],
-                f"{target.stem}: incomplete DXGI evidence, cannot confirm every accepted present")
+        if args.presentmon:
+            from live_presentmon import check_coverage
+            check_coverage(result)
+        else:
+            require(result["dxgi_observed"] == result["frames"],
+                    f"{target.stem}: incomplete DXGI evidence, cannot confirm every accepted present")
         results[(result["link"], result["model"], result["kmh"])] = (target, result)
-    require(set(results) == set(PROFILES), "incomplete or duplicate profiles")
+    require(set(results) == set(profiles), "incomplete, unexpected or duplicate profiles")
     if summary:
         write_summary(summary, results)
 

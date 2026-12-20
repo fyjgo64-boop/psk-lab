@@ -17,6 +17,8 @@ public:
     NativePreview(quintptr window, QSize offscreenSize, bool trace, qint64 captureIndex);
     ~NativePreview();
     bool ready() const;
+    // Diagnostic overlay for the desktop probe. Enable before the first submission.
+    void enableDesktopStamp();
     bool canSubmit();
     bool startPolling(QObject* receiver, std::function<void()> poll);
     void stopPolling();

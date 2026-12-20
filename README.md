@@ -47,6 +47,8 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 
 **如何读结果**　`packet_errors` 统计所有空口拒收，`rf_without_rejections` 表示空口是否全程零拒收，`carrier_recovery` 记录补回量、累计退避 `backoff_ms` 和跨参数变更的恢复事件。`playback_kept_up` 另行检查交付、帧序、时延及音频等条件。参阅[直播短测和五种子对照](docs/data/live-fading/README.md)及[实际窗口和本机声音输出的八组长测](docs/data/live-device/README.md)。
 
+**直播显示复核**　低速莱斯 BPSK 可用 `scripts/verify-live-device.py run` 加 `--profile single-rician-3 --presentmon <控制台程序路径>` 单测。通过进程号和高精度时钟对齐 GPU 提交、DXGI、PresentMon 和桌面读号，分别记录丢弃标志、漏记与遮挡。详见[启动阶段和长缺口的对照实验](docs/data/live-device/presentmon.md)。
+
 `--transfer` 和 `--live` 可加 `fading=rayleigh` 或 `fading=rician rf-mhz=2400 speed-kmh=3 k-db=8`。范围为 100–6000 MHz、0–500 km/h 和 −20–40 dB。K 仅对莱斯有效。
 
 ### M9 无线多业务

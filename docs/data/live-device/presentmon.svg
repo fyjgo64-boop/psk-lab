@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1192" height="706" viewBox="0 0 1192 706" role="img" aria-labelledby="title desc">
+<title id="title">同一帧的 DXGI、PresentMon 和桌面像素记录</title>
+<desc id="desc">每列表示一次视频帧提交。正常窗口的开头数帧与全遮挡撤除时的编号分别来自两场直播。红色表示 PresentMon 的丢弃标记，绿色表示桌面探针实际读到了编号。</desc>
+<rect x="0" y="0" width="1192" height="706" fill="white" rx="0"/>
+<g font-family="Microsoft YaHei UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="33" y="43" font-size="29" text-anchor="start" font-weight="700" fill="#102A44">这一帧在桌面上出现了吗？</text>
+<text x="34" y="75" font-size="17" text-anchor="start" font-weight="400" fill="#465D74">低速莱斯 BPSK  /  直播间 8178490  /  同一列按提交编号对齐  /  时间为各场首帧提交后的毫秒数</text>
+<text x="34" y="117" font-size="21" text-anchor="start" font-weight="700" fill="#102A44">正常窗口启动时</text>
+<text x="35" y="159" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">应用提交时间</text>
+<text x="35" y="195" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">DXGI 统计编号</text>
+<text x="35" y="231" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">PresentMon 判定</text>
+<text x="35" y="267" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">桌面像素读号</text>
+<text x="35" y="303" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">桌面首次读到时间</text>
+<text x="324" y="117" font-size="18" text-anchor="middle" font-weight="600" fill="#102A44">第 1 帧</text>
+<rect x="235" y="136" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="324" y="159" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">0.00</text>
+<rect x="235" y="172" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="324" y="195" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">1</text>
+<rect x="235" y="208" width="178" height="32" fill="#EFF2F5" rx="4"/>
+<text x="324" y="231" font-size="16" text-anchor="middle" font-weight="600" fill="#465D74">无事件</text>
+<rect x="235" y="244" width="178" height="32" fill="#DAF5E9" rx="4"/>
+<text x="324" y="267" font-size="16" text-anchor="middle" font-weight="600" fill="#046452">读到 1</text>
+<rect x="235" y="280" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="324" y="303" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">10.01</text>
+<text x="511" y="117" font-size="18" text-anchor="middle" font-weight="600" fill="#102A44">第 2 帧</text>
+<rect x="422" y="136" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="511" y="159" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">28.91</text>
+<rect x="422" y="172" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="511" y="195" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">2</text>
+<rect x="422" y="208" width="178" height="32" fill="#FDEBE4" rx="4"/>
+<text x="511" y="231" font-size="16" text-anchor="middle" font-weight="600" fill="#A43221">标为丢弃</text>
+<rect x="422" y="244" width="178" height="32" fill="#DAF5E9" rx="4"/>
+<text x="511" y="267" font-size="16" text-anchor="middle" font-weight="600" fill="#046452">读到 2</text>
+<rect x="422" y="280" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="511" y="303" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">36.15</text>
+<text x="698" y="117" font-size="18" text-anchor="middle" font-weight="600" fill="#102A44">第 3 帧</text>
+<rect x="609" y="136" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="698" y="159" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">69.30</text>
+<rect x="609" y="172" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="698" y="195" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">3</text>
+<rect x="609" y="208" width="178" height="32" fill="#FDEBE4" rx="4"/>
+<text x="698" y="231" font-size="16" text-anchor="middle" font-weight="600" fill="#A43221">标为丢弃</text>
+<rect x="609" y="244" width="178" height="32" fill="#DAF5E9" rx="4"/>
+<text x="698" y="267" font-size="16" text-anchor="middle" font-weight="600" fill="#046452">读到 3</text>
+<rect x="609" y="280" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="698" y="303" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">74.65</text>
+<text x="885" y="117" font-size="18" text-anchor="middle" font-weight="600" fill="#102A44">第 4 帧</text>
+<rect x="796" y="136" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="885" y="159" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">98.25</text>
+<rect x="796" y="172" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="885" y="195" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">4</text>
+<rect x="796" y="208" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="885" y="231" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">已显示</text>
+<rect x="796" y="244" width="178" height="32" fill="#DAF5E9" rx="4"/>
+<text x="885" y="267" font-size="16" text-anchor="middle" font-weight="600" fill="#046452">读到 4</text>
+<rect x="796" y="280" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="885" y="303" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">101.91</text>
+<text x="1072" y="117" font-size="18" text-anchor="middle" font-weight="600" fill="#102A44">第 5 帧</text>
+<rect x="983" y="136" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="1072" y="159" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">127.92</text>
+<rect x="983" y="172" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="1072" y="195" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">5</text>
+<rect x="983" y="208" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="1072" y="231" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">已显示</text>
+<rect x="983" y="244" width="178" height="32" fill="#DAF5E9" rx="4"/>
+<text x="1072" y="267" font-size="16" text-anchor="middle" font-weight="600" fill="#046452">读到 5</text>
+<rect x="983" y="280" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="1072" y="303" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">129.58</text>
+<text x="34" y="379" font-size="21" text-anchor="start" font-weight="700" fill="#102A44">完全遮挡解除时</text>
+<text x="35" y="421" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">应用提交时间</text>
+<text x="35" y="457" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">DXGI 统计编号</text>
+<text x="35" y="493" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">PresentMon 判定</text>
+<text x="35" y="529" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">桌面像素读号</text>
+<text x="35" y="565" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">桌面首次读到时间</text>
+<text x="324" y="379" font-size="18" text-anchor="middle" font-weight="600" fill="#102A44">第 659 帧</text>
+<rect x="235" y="398" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="324" y="421" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">21,929.13</text>
+<rect x="235" y="434" width="178" height="32" fill="#EFF2F5" rx="4"/>
+<text x="324" y="457" font-size="16" text-anchor="middle" font-weight="600" fill="#465D74">缺号</text>
+<rect x="235" y="470" width="178" height="32" fill="#EFF2F5" rx="4"/>
+<text x="324" y="493" font-size="16" text-anchor="middle" font-weight="600" fill="#465D74">无事件</text>
+<rect x="235" y="506" width="178" height="32" fill="#EFF2F5" rx="4"/>
+<text x="324" y="529" font-size="16" text-anchor="middle" font-weight="600" fill="#465D74">未读到</text>
+<rect x="235" y="542" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="324" y="565" font-size="16" text-anchor="middle" font-weight="600" fill="#465D74">—</text>
+<text x="511" y="379" font-size="18" text-anchor="middle" font-weight="600" fill="#102A44">第 660 帧</text>
+<rect x="422" y="398" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="511" y="421" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">21,968.39</text>
+<rect x="422" y="434" width="178" height="32" fill="#EFF2F5" rx="4"/>
+<text x="511" y="457" font-size="16" text-anchor="middle" font-weight="600" fill="#465D74">缺号</text>
+<rect x="422" y="470" width="178" height="32" fill="#FDEBE4" rx="4"/>
+<text x="511" y="493" font-size="16" text-anchor="middle" font-weight="600" fill="#A43221">标为丢弃</text>
+<rect x="422" y="506" width="178" height="32" fill="#DAF5E9" rx="4"/>
+<text x="511" y="529" font-size="16" text-anchor="middle" font-weight="600" fill="#046452">读到 660</text>
+<rect x="422" y="542" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="511" y="565" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">21,993.28</text>
+<text x="698" y="379" font-size="18" text-anchor="middle" font-weight="600" fill="#102A44">第 661 帧</text>
+<rect x="609" y="398" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="698" y="421" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">21,998.56</text>
+<rect x="609" y="434" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="698" y="457" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">661</text>
+<rect x="609" y="470" width="178" height="32" fill="#FDEBE4" rx="4"/>
+<text x="698" y="493" font-size="16" text-anchor="middle" font-weight="600" fill="#A43221">标为丢弃</text>
+<rect x="609" y="506" width="178" height="32" fill="#DAF5E9" rx="4"/>
+<text x="698" y="529" font-size="16" text-anchor="middle" font-weight="600" fill="#046452">读到 661</text>
+<rect x="609" y="542" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="698" y="565" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">22,002.48</text>
+<text x="885" y="379" font-size="18" text-anchor="middle" font-weight="600" fill="#102A44">第 662 帧</text>
+<rect x="796" y="398" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="885" y="421" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">22,028.60</text>
+<rect x="796" y="434" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="885" y="457" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">662</text>
+<rect x="796" y="470" width="178" height="32" fill="#FDEBE4" rx="4"/>
+<text x="885" y="493" font-size="16" text-anchor="middle" font-weight="600" fill="#A43221">标为丢弃</text>
+<rect x="796" y="506" width="178" height="32" fill="#DAF5E9" rx="4"/>
+<text x="885" y="529" font-size="16" text-anchor="middle" font-weight="600" fill="#046452">读到 662</text>
+<rect x="796" y="542" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="885" y="565" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">22,035.62</text>
+<text x="1072" y="379" font-size="18" text-anchor="middle" font-weight="600" fill="#102A44">第 663 帧</text>
+<rect x="983" y="398" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="1072" y="421" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">22,068.92</text>
+<rect x="983" y="434" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="1072" y="457" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">663</text>
+<rect x="983" y="470" width="178" height="32" fill="#EAF2FF" rx="4"/>
+<text x="1072" y="493" font-size="16" text-anchor="middle" font-weight="600" fill="#154B93">已显示</text>
+<rect x="983" y="506" width="178" height="32" fill="#DAF5E9" rx="4"/>
+<text x="1072" y="529" font-size="16" text-anchor="middle" font-weight="600" fill="#046452">读到 663</text>
+<rect x="983" y="542" width="178" height="32" fill="#F6F8FA" rx="4"/>
+<text x="1072" y="565" font-size="16" text-anchor="middle" font-weight="600" fill="#102A44">22,074.20</text>
+<rect x="34" y="338" width="1124" height="1" fill="#C9D7E2" rx="0"/>
+<rect x="34" y="603" width="1124" height="1" fill="#C9D7E2" rx="0"/>
+<text x="35" y="642" font-size="18" text-anchor="start" font-weight="600" fill="#102A44">第 660 帧在 DXGI 统计中缺号，PresentMon 标为丢弃。桌面读到了 660，随后依次读到 661、662、663。</text>
+<text x="35" y="678" font-size="16" text-anchor="start" font-weight="400" fill="#465D74">编号条仅在诊断模式绘制。两场旧记录缺少同期桌面编号，无法用新场次替它们逐帧下结论。</text>
+</g></svg>

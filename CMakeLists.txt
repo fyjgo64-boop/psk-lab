@@ -115,7 +115,8 @@ if(BUILD_TESTING)
         endif()
         install(TARGETS psklab_display_probe RUNTIME DESTINATION .)
         install(PROGRAMS scripts/verify-m7.ps1 scripts/display-evidence.ps1 scripts/verify-av.ps1 scripts/verify-av.py
-            scripts/verify-signal.ps1 scripts/verify-signal.py scripts/verify-preview.ps1 scripts/verify-preview.py DESTINATION scripts)
+            scripts/verify-signal.ps1 scripts/verify-signal.py scripts/verify-preview.ps1 scripts/verify-preview.py
+            scripts/verify-live-device.py scripts/live_presentmon.py DESTINATION scripts)
     endif()
 endif()
 

@@ -113,7 +113,7 @@ constexpr char shaders[] = R"(
 cbuffer Video : register(b0) {
     float2 sourceSize, viewSize;
     float yOffset, yGain, cGain, redWeight;
-    float blueWeight, cOffset, pad0, pad1;
+    float blueWeight, cOffset, desktopId, pad1;
 };
 Texture2D<float> luma : register(t0);
 Texture2D<float2> chroma : register(t1);
@@ -138,6 +138,18 @@ float tap(float center, float footprint, uint segments, uint index) {
 }
 
 float4 pixelShader(Vertex input) : SV_Target {
+    // Output-only ID for scripts/display_probe.cpp. Never modify the
+    // compressed stream or mistake this for a marker in the decoded input.
+    if (desktopId > 0 && abs(input.uv.y - 1.0 / 12.0) < 0.0125) {
+        int cell = (int)floor(input.uv.x * 80 - 4);
+        if (cell >= 0 && cell < 32) {
+            uint id = (uint)desktopId;
+            uint checkByte = (id * 73u + (id >> 8) * 29u + 199u) & 255u;
+            uint word = 0xa6000000u | (id << 8) | checkByte;
+            float level = (word >> (31 - cell)) & 1u;
+            return float4(level, level, level, 1);
+        }
+    }
     float2 footprint = sourceSize / viewSize;
     uint2 segments = (uint2)clamp(ceil(footprint), 1, 8);
     float2 center = input.uv * sourceSize;
@@ -174,7 +186,7 @@ ComPtr<ID3DBlob> compileShader(const char* entry, const char* profile)
 struct ScaleConstants {
     float sourceWidth, sourceHeight, viewWidth, viewHeight;
     float yOffset, yGain, cGain, redWeight;
-    float blueWeight, cOffset, reserved[2];
+    float blueWeight, cOffset, desktopId, reserved;
 };
 
 struct FrameTrace {
@@ -207,6 +219,7 @@ struct NativePreview::Impl {
     HWND window;
     QSize offscreen, targetSize, viewSize;
     bool trace;
+    bool desktopStamp = false;
     qint64 captureIndex, capturedIndex = -1;
     int capturedMarker = -1;
     QString error, name;
@@ -230,6 +243,7 @@ struct NativePreview::Impl {
     ComPtr<ID3D11Texture2D> target, capture, replayCopy;
     std::vector<FrameTrace> rows;
     std::vector<DXGI_FRAME_STATISTICS> presentStats;
+    qint64 pendingStatsPolls = 0, pendingStatsMatches = 0, statsAfterSlot = 0;
     std::deque<GpuTiming> timings;
     std::vector<GpuTiming> freeTimings;
     qint64 submitted = 0, dxgiAccepted = 0, dxgiOccluded = 0, targetChanges = 0;
@@ -431,6 +445,22 @@ struct NativePreview::Impl {
         return {};
     }
 
+    void pollPendingPresent()
+    {
+        // A free latency slot only grants permission to submit. DWM may
+        // publish the previous ID later, before the next video PTS is due.
+        // Sample on the existing playback clock without waiting on NVDEC.
+        const std::unique_lock<std::mutex> lock(graphicsAccess, std::try_to_lock);
+        if (!lock || rows.empty()) return;
+        const auto id = rows.back().presentCount;
+        if (!id || (!presentStats.empty() && presentStats.back().PresentCount == id)) return;
+        ++pendingStatsPolls;
+        if (observePresent().PresentCount == id) {
+            ++pendingStatsMatches;
+            if (presentationSlot) ++statsAfterSlot;
+        }
+    }
+
     bool draw(const GpuVideoFrame& frame, qint64 index, qint64 pts, QImage* sample)
     {
         if (!visible()) {
@@ -445,7 +475,7 @@ struct NativePreview::Impl {
         const float kb = frame.matrix == 9 ? 0.0593f : frame.matrix == 5 || frame.matrix == 6 ? 0.114f : 0.0722f;
         const ScaleConstants scale{float(frame.size.width()), float(frame.size.height()), float(viewSize.width()), float(viewSize.height()),
             frame.fullRange ? 0.f : 16.f / 255, frame.fullRange ? 1.f : 255.f / 219, frame.fullRange ? 1.f : 255.f / 224,
-            kr, kb, 128.f / 255, {}};
+            kr, kb, 128.f / 255, desktopStamp ? float(index + 1) : 0.f, 0.f};
         const D3D11_VIEWPORT viewport{float((targetSize.width() - viewSize.width()) / 2),
             float((targetSize.height() - viewSize.height()) / 2), scale.viewWidth, scale.viewHeight, 0.f, 1.f};
         constexpr float black[]{0, 0, 0, 1};
@@ -541,20 +571,17 @@ void NativePreview::stopPolling()
 
 bool NativePreview::canSubmit()
 {
-    if (!ready() || !impl_->frameLatency || impl_->presentationSlot || !impl_->visible()) return true;
+    if (!ready() || !impl_->frameLatency) return true;
+    if (impl_->trace) impl_->pollPendingPresent();
+    if (impl_->presentationSlot || !impl_->visible()) return true;
     const auto status = WaitForSingleObject(impl_->frameLatency, 0);
     if (status == WAIT_TIMEOUT) return false;
-    if (status == WAIT_OBJECT_0) {
-        impl_->presentationSlot = true;
-        if (impl_->trace) {
-            const std::lock_guard<std::mutex> lock(impl_->graphicsAccess);
-            impl_->observePresent();
-        }
-    }
+    if (status == WAIT_OBJECT_0) impl_->presentationSlot = true;
     else impl_->error = QStringLiteral("DXGI 交换链帧等待失败（Win32 %1）。").arg(GetLastError());
     return true;
 }
 QString NativePreview::error() const { return impl_->error; }
+void NativePreview::enableDesktopStamp() { impl_->desktopStamp = true; }
 QSize NativePreview::frameSize(const GpuVideoFrame& frame) { return frame.size; }
 int NativePreview::markerLightness(const GpuVideoFrame& frame) { return frame.flash; }
 
@@ -580,9 +607,12 @@ QJsonObject NativePreview::report()
         {"video_viewport_width", impl_->viewSize.width()}, {"video_viewport_height", impl_->viewSize.height()},
         {"target_format", "B8G8R8A8_UNORM"}, {"target_changes", impl_->targetChanges},
         {"scale", "D3D11 pixel shader area-weighted luma / bilinear chroma"},
+        {"desktop_stamp", impl_->desktopStamp},
         {"playback_wake_clock", impl_->usedHighResolutionTimer ? "windows-high-resolution-waitable-timer" : "qt-precise-timer"},
         {"application_submitted_frames", impl_->submitted}, {"dxgi_accepted_calls", impl_->dxgiAccepted},
         {"dxgi_occluded_calls", impl_->dxgiOccluded}, {"frames_skipped_while_hidden", impl_->skippedHidden},
+        {"dxgi_pending_polls", impl_->pendingStatsPolls}, {"dxgi_pending_matches", impl_->pendingStatsMatches},
+        {"dxgi_matches_after_slot_ready", impl_->statsAfterSlot},
         {"dxgi_statistics_observations", static_cast<qint64>(impl_->presentStats.size())}, {"qpc_frequency", qpcFrequency()},
         {"snapshot_video_index", impl_->capturedIndex}, {"snapshot_marker_id", impl_->capturedMarker}, {"error", error()}};
 }
@@ -1002,6 +1032,7 @@ struct NativeVideoDecoder::Impl {};
 NativePreview::NativePreview(quintptr, QSize, bool, qint64) {}
 NativePreview::~NativePreview() = default;
 bool NativePreview::ready() const { return false; }
+void NativePreview::enableDesktopStamp() {}
 bool NativePreview::canSubmit() { return true; }
 bool NativePreview::startPolling(QObject*, std::function<void()>) { return false; }
 void NativePreview::stopPolling() {}
