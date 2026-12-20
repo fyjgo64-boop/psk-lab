@@ -1,0 +1,97 @@
+\documentclass[11pt,a4paper,oneside]{article}
+\usepackage{fontspec,xeCJK,amsmath,amssymb}
+\usepackage[paper=a4paper,top=22mm,bottom=21mm,left=19mm,right=19mm,headheight=15pt,headsep=8mm,footskip=11mm]{geometry}
+\usepackage[table]{xcolor}
+\usepackage{graphicx,booktabs,array,fancyhdr,tikz}
+\usepackage[unicode,pdfencoding=auto]{hyperref}
+\setmainfont{Cambria}
+\setmonofont{Consolas}[Ligatures=NoCommon]
+\setCJKmainfont{Microsoft YaHei}
+\setCJKmonofont{Microsoft YaHei}
+\XeTeXlinebreaklocale "zh"
+\XeTeXlinebreakskip=0pt plus 1pt
+\setlength\parindent{0pt}
+\setlength\parskip{6pt}
+\setlength\emergencystretch{1.8em}
+\definecolor{ink}{HTML}{142E45}
+\definecolor{ocean}{HTML}{006E68}
+\definecolor{muted}{HTML}{445E72}
+\definecolor{copper}{HTML}{A94112}
+\definecolor{mist}{HTML}{E9F5F2}
+\definecolor{pale}{HTML}{EFF3F7}
+\definecolor{rulegray}{HTML}{C9D9DE}
+\definecolor{sand}{HTML}{FFF2E5}
+\graphicspath{{plots/}}
+\hypersetup{pdftitle={PSK Lab 数字通信系统仿真平台｜全工程原理与答辩},
+ pdfauthor={PSK Lab},pdfsubject={从采样判决到实时无线多业务},colorlinks=true,linkcolor=ocean,urlcolor=ocean,
+ bookmarksopen=true,bookmarksopenlevel=1,pdfstartview=FitH}
+\newcommand{\repo}{https://github.com/fyjgo64-boop/psk-lab/blob/2a6fe56ce4ca3c43c79a1319ab25d0d1e3f3d896/}
+\newcommand{\code}[1]{{\fontsize{10.4}{13}\selectfont\ttfamily\color{ocean}\detokenize{#1}}}
+\renewcommand{\strong}[1]{{\bfseries\color{ocean}#1}}
+\newcommand{\hot}[1]{{\bfseries\color{copper}#1}}
+\newcommand{\unitname}{阅读路线}
+\newcommand{\unit}[2]{\clearpage\renewcommand{\unitname}{#1}\pdfbookmark[0]{#1}{chapter-#2}}
+\newcommand{\go}[2]{\hyperref[#1]{#2\,{\small / \pageref*{#1}}}}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{.35pt}
+\fancyhead[L]{\small\color{ocean}\bfseries PSK LAB\quad\color{muted}数字通信系统仿真平台}
+\fancyhead[R]{\small\color{muted}\unitname}
+\fancyfoot[L]{\small\color{muted}\hyperref[map]{返回导读}\enspace / \enspace\hyperref[route]{答辩路线}\enspace / \enspace\hyperref[indexdata]{实验索引}}
+\fancyfoot[R]{\small\color{muted}全工程原理与答辩\quad\color{ocean}\bfseries \thepage\enspace / \pageref*{indexdata}}
+\newcommand{\topic}[3]{\clearpage\phantomsection\label{#1}\pdfbookmark[1]{#2}{entry-#1}%
+{\fontsize{20.5}{27}\selectfont\bfseries\color{ink}#2\par}
+{\fontsize{11.3}{17}\selectfont\color{ocean}#3\par}\vspace{1mm}}
+\newcommand{\sect}[1]{\par\vspace{2.6mm}{\fontsize{13.2}{19}\selectfont\bfseries\color{ink}#1\par}\nopagebreak}
+\newcommand{\note}[1]{\par{\fontsize{9.8}{15}\selectfont\color{muted}#1\par}}
+\newcommand{\fig}[4][1]{\par\begingroup\centering\includegraphics[width=#1\linewidth,height=#2,keepaspectratio]{#3}\par\endgroup\note{#4}}
+\newcommand{\boxtext}[2]{\par\begingroup\setlength\fboxsep{9pt}\colorbox{#1}{\parbox{\dimexpr\linewidth-18pt\relax}{\fontsize{11.1}{17.5}\selectfont #2}}\par\endgroup}
+\newcommand{\ask}[4]{\par\vfill\begin{minipage}{\linewidth}\boxtext{mist}{\strong{#1}\par\vspace{1mm}#2}
+{\fontsize{9.1}{13}\selectfont\color{muted}查证\quad\href{\repo#3}{\ttfamily\detokenize{#3}}\quad #4\par}\end{minipage}}
+\newcommand{\capline}[1]{\note{\textcolor{copper}{读图}\quad #1}}
+\newenvironment{grid}[1]{\par\smallskip\begingroup\fontsize{10.4}{15.4}\selectfont\renewcommand{\arraystretch}{1.34}
+\setlength{\tabcolsep}{4pt}\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}#1@{}}\toprule}{\bottomrule\end{tabular*}\par\endgroup\smallskip}
+\newcommand{\chain}[4]{\par\smallskip\begingroup\centering
+\begin{tikzpicture}[x=1mm,y=1mm, every node/.style={font=\fontsize{10.4}{14.5}\selectfont,align=center,inner sep=0pt}]
+\foreach \x/\txt in {0/{#1},44/{#2},88/{#3},132/{#4}}{
+\fill[fill=pale,rounded corners=2pt] (\x,0) rectangle ++(37,17);
+\node[text=ink] at (\x+18.5,8.5) {\txt};}
+\foreach \x in {37,81,125}{\draw[->,line width=.9pt,color=ocean] (\x+.5,8.5) -- ++(6,0);}
+\end{tikzpicture}\par\endgroup\smallskip}
+\newcommand{\routeitem}[3]{\par\noindent\hyperref[#1]{\textbf{#2}\ \dotfill\ \pageref*{#1}}\par{\fontsize{10}{14}\selectfont\color{muted}#3\par}\vspace{1mm}}
+\begin{document}
+\fontsize{11.9}{20.5}\selectfont
+\setlength{\abovedisplayskip}{7pt}
+\setlength{\belowdisplayskip}{7pt}
+\setlength{\abovedisplayshortskip}{4pt}
+\setlength{\belowdisplayshortskip}{4pt}
+\color{ink}
+\thispagestyle{empty}
+\pdfbookmark[0]{全工程原理与答辩}{cover}
+{\color{ocean}\rule{19mm}{2.2mm}}\hfill{\bfseries PSK LAB\quad / \quad M0—M9}\par
+\vspace{12mm}
+{\fontsize{18}{25}\selectfont\bfseries 数字通信系统仿真平台\par}
+\vspace{3mm}
+{\fontsize{33}{42}\selectfont\bfseries 全工程原理与答辩\par}
+\vspace{4mm}
+{\fontsize{15}{22}\selectfont\color{ocean}从一位 BCD 的判决，到一场直播的恢复\par}
+\vspace{10mm}
+\fig{81mm}{cover.pdf}{封面实验\quad 输入 3199，采样率 8 kHz，\(E_b/N_0=12\) dB。橙带标出第 15 位，圆点是接收端真实抽样值。}
+\vspace{8mm}
+\boxtext{mist}{\strong{先用纸笔预测}\quad 图中的第 15 位应该判 0。若保持同一组随机数，把信噪比降至 0 dB，它还会判 0 吗？沿\go{bit}{第 15 位推导}可从 640 个采样点算出翻转条件。}
+\vfill
+\noindent{\color{rulegray}\rule{\linewidth}{.7pt}}\par
+{\fontsize{13}{20}\selectfont\bfseries 一条信号如何改变，接收机凭什么作出决定？\par}
+从方框图追到数组，从方程算到读数，再用反例检验结论。可沿正文复习，也可按答辩路线挑选演示。文内页码可跳转，页末文件名链接到对应源码或实验记录。
+\vspace{6mm}
+
+{\color{muted}课程设计研读本\quad / \quad 2026 年 12 月 20 日\hfill 工程基线\enspace \code{2a6fe56}}
+\input{opening}
+\input{software}
+\input{course}
+\input{receiver}
+\input{modem}
+\input{media}
+\input{lab}
+\input{defense}
+\end{document}
