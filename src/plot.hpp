@@ -9,6 +9,7 @@
 #include <QWidget>
 
 #include <optional>
+#include <functional>
 
 struct Trace {
     struct Probe {
@@ -43,10 +44,12 @@ public:
     QRectF visibleDomain() const { return view_; }
     void enableRealtimeDrawing() { realtimeDrawing_ = true; }
     double peakPaintMs() const { return peakPaintMs_; }
+    std::function<void(std::size_t)> probeSelected;
 
 protected:
     void paintEvent(QPaintEvent*) override;
     void mouseMoveEvent(QMouseEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
     void leaveEvent(QEvent*) override;
     void wheelEvent(QWheelEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
@@ -56,6 +59,7 @@ private:
     QPointF toScreen(const QPointF& point, const QRectF& plot) const;
     QPointF toData(const QPointF& point, const QRectF& plot) const;
     bool paintProbe(QPainter& painter, const QRectF& plot) const;
+    const Trace* closestProbe(QPointF position,const QRectF& plot,qsizetype& index) const;
 
     QString title_;
     QString subtitle_;

@@ -12,6 +12,7 @@ class QPushButton;
 class QStackedWidget;
 class QTimer;
 class Plot;
+class VectorScope;
 void drawConstellation(Plot& plot, const psk::SignalSnapshot& signal, psk::SignalNode node,
                        const QString& title, bool keepScale, int order = 0);
 void drawRecordedSignal(Plot& plot, const psk::SignalSnapshot& signal, int view,
@@ -22,6 +23,8 @@ public:
     SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString outputRoot, QWidget* parent = nullptr,
                 std::function<std::optional<psk::SignalSource>()> activeSource = {});
     void refresh();
+    void inspectDecision(psk::SignalSource source, std::uint64_t sequence, std::size_t index);
+    VectorScope* vectors() const { return vectors_; }
     bool exportSnapshot(const QString& filename) const;
 
 protected:
@@ -47,6 +50,7 @@ private:
     QLabel* placeholder_;
     QStackedWidget* contents_;
     Plot* plot_;
+    VectorScope* vectors_;
     QWidget* eyeBar_;
     QComboBox* eyeAxis_;
     QCheckBox* eyeReconstruct_;

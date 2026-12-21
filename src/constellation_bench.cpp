@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 
@@ -24,6 +25,9 @@ void referenceChecks()
         for (auto z : alphabet) {
             unique.emplace(z.real(),z.imag());
             energy += std::norm(z);
+            const double margin=m<=8?std::sin(std::acos(-1.)/m):1/std::sqrt(2.*(m-1)/3);
+            require(std::abs(decisionMargin(z,z,m)-margin)<1e-12,"nominal decision margin");
+            require(decisionMargin(-z,z,m)<0,"opposite decision margin");
             if (m <= 8) require(std::abs(std::abs(z)-1) < 1e-12,"PSK radius");
             else for (double axis : {z.real(),z.imag()}) {
                 const double level = std::abs(axis)*std::sqrt(2.*(m-1)/3);
@@ -43,6 +47,33 @@ void referenceChecks()
             && s.evm().value_or(-1) == 0,"a common rotation must remain visible");
     require(!measureConstellation(s,SignalNode::timedBeforeCarrier).count,"missing tap fallback");
     require(!measureConstellation(s,SignalNode::fftBefore).count,"no FFT on single carrier");
+    const auto test=vectorStats(s);
+    require(test.wrong==4 && std::abs(test.phaseRms-90)<1.e-10 && test.magRms<1.e-10
+        && std::abs(test.evm-100*std::sqrt(2.))<1.e-10,"phase and gain decomposition");
+    s.decisions.front().received={};
+    s.wireBits=7;
+    const auto zero=vectorStats(s);
+    require(!zero.points.front().phase && zero.phases==3 && zero.points.back().validBits==1,"zero phasor and padding");
+    const auto corner=Complex(3,3)/std::sqrt(10.);
+    require(decisionMargin(4.*corner,corner,16)>1,"outer QAM cell clipped");
+}
+
+void checkWindow(const SignalSnapshot& s, std::size_t index, bool cleanClock)
+{
+    const auto node=s.fftSize ? SignalNode::rxOfdmTime : SignalNode::rxMatched;
+    const auto& p=s.decisions.at(index);
+    const auto window=vectorWindow(s,index,node);
+    const auto* tap=s.waveform(node);
+    require(tap && !window.samples.empty() && window.first>=tap->firstSample && window.first<=p.sampleIndex
+        && window.first+window.samples.size()<=tap->firstSample+tap->samples.size()
+        && std::equal(window.samples.begin(),window.samples.end(),tap->samples.begin()+(window.first-tap->firstSample)),
+        "IQ path is not a contiguous tap");
+    if (!s.fftSize) return;
+    require(window.samples.size()==64 && window.first==p.sampleIndex,"wrong OFDM symbol or CP");
+    if (!cleanClock) return;
+    Complex dft{};
+    for (int n=0;n<64;++n) dft+=window.samples[n]*std::polar(1.,-2*std::acos(-1.)*p.tone*n/64);
+    require(std::abs(dft*std::sqrt(40.)/64.-p.beforeEqualization)<1.e-10,"DFT does not reproduce FFT bin");
 }
 
 void phaseStep()
@@ -61,6 +92,13 @@ void phaseStep()
     for (auto sample : after.groups.at(2)) decision += std::abs(sample.value.real());
     std::cout << "90 deg BPSK mean |I| before=" << raw/16 << " after=" << decision/16 << '\n';
     require(raw/16 < .05 && decision/16 > .95 && !data.bitErrors,"90 degree correction");
+    SignalSnapshot sweep;
+    sweep.source=SignalSource::ber;
+    observePassband(sweep,simulate(config,randomBits(4096,53)));
+    for(auto tap:{SignalNode::rxLowPass,SignalNode::channel,SignalNode::txLowPass}) {
+        const auto rawWindow=vectorWindow(sweep,sweep.decisions.size()-1,tap);
+        require(!rawWindow.samples.empty() && rawWindow.first>2048,"late BER decision loses real time samples");
+    }
 }
 
 void packets()
@@ -72,6 +110,10 @@ void packets()
         SignalSnapshot s;
         PacketObservation tap;
         tap.replay = &s;
+        PacketIq iq;
+        iq.mask=0;
+        iq.meter.emplace();
+        tap.iq=&iq;
         const auto delivery = transmit(config,payload,0,true,tap);
         const auto reference = transmit(config,payload,0,true);
         require(delivery.bitErrors == reference.bitErrors && delivery.valid == reference.valid
@@ -100,6 +142,36 @@ void packets()
             }
         }
         require(indices.size()==s.decisions.size(),"filter dropped samples");
+        const auto metrics=vectorStats(s);
+        require(std::abs(metrics.evm-*s.evm())<1.e-9 && metrics.points.size()==indices.size()
+            && std::accumulate(metrics.histogram.begin(),metrics.histogram.end(),0)==int(indices.size()),"vector statistics");
+        for (const auto& x:metrics.points) {
+            const auto& d=s.decisions[x.index];
+            require(x.rx==*d.word && (x.margin<0)==x.wrong(),"margin versus receiver");
+        }
+        const auto check=[&](const SignalSnapshot& frame,std::size_t i) {
+            checkWindow(frame,i,config.carrier.mode!=SyncMode::closed);
+        };
+        check(s,0);
+        check(s,s.decisions.size()-1);
+        const auto meter=*iq.meter;
+        require(meter.count>=s.decisions.size() && meter.energy>0 && meter.peakIndex<meter.count,"packet meter coverage");
+        SignalSnapshot focus;
+        focus.focusDecision=meter.firstWrong.value_or(meter.peakIndex);
+        tap.replay=&focus;
+        const auto repeated=transmit(config,payload,0,true,tap);
+        const auto index=focus.focusDecision-focus.firstDecision;
+        require(repeated.payload==delivery.payload && index<focus.decisions.size() && iq.meter->count==meter.count,
+            "trigger did not reproduce focused packet");
+        const auto selected=vectorStats(focus).points.at(index);
+        require(selected.wrong()==meter.firstWrong.has_value(),"whole packet verdict and cursor disagree");
+        check(focus,index);
+        SignalSnapshot last;
+        last.focusDecision=meter.count-1;
+        tap.replay=&last;
+        transmit(config,payload,0,true,tap);
+        require(last.firstDecision+last.decisions.size()==meter.count,"missing packet tail");
+        check(last,last.decisions.size()-1);
         ++cases;
     };
     LinkConfig config;

@@ -12,6 +12,7 @@ enum class PhysicalLink { singleCarrier, fixedOfdm, adaptiveOfdm };
 
 // Indexed by the Gray word. Unknown orders have no reference alphabet.
 const Signal& constellationAlphabet(int order);
+unsigned constellationWord(Complex sample, int order);
 
 struct LinkConfig {
     PhysicalLink mode = PhysicalLink::fixedOfdm;

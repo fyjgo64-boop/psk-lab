@@ -253,9 +253,13 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
     // Estimate the rotation from the known PSK training after matched filtering.
     // A least-squares phase slope over the training interval rejects pilot noise.
     auto received = alignedFir(noisy, pulse, config.backend);
+    const auto first = observation && observation->focusDecision < symbols
+        ? (observation->focusDecision / observationDecisions) * observationDecisions : 0;
+    const auto firstSample = first ? (guard+training+first+(trackingPilots?first/8:0)-8)*rate : 0;
+    auto* meter = iq && iq->meter ? &*iq->meter : nullptr;
     double coarse=0;
     if(closed) {
-        if (observation) observation->addSignal(SignalNode::rxBeforeCarrier, received);
+        if (observation) observation->addSignal(SignalNode::rxBeforeCarrier, received,firstSample);
         double last=0,slope=0,denominator=0,unwrapped=0;
         for(int k=0;k<training;++k) {
             const auto i=(guard+k)*rate;
@@ -273,13 +277,15 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
     if (iq) {
         iq->append(2, received);
     }
-    const auto observed = observation ? std::min(symbols, observationDecisions) : 0;
+    const auto observed = observation ? std::min(symbols, first+observationDecisions) : 0;
     if (observation) {
+        observation->firstDecision = first;
+        observation->firstBit = first*width;
         observation->samplesPerSymbol = rate;
-        observation->addSignal(SignalNode::transmitted, shaped);
-        observation->addSignal(SignalNode::channel, noisy);
-        observation->addSignal(SignalNode::rxMatched, received);
-        observation->decisions.reserve(observed);
+        observation->addSignal(SignalNode::transmitted, shaped,firstSample);
+        observation->addSignal(SignalNode::channel, noisy,firstSample);
+        observation->addSignal(SignalNode::rxMatched, received,firstSample);
+        observation->decisions.reserve(observed-first);
     }
     Complex gain{};
     double energy=0;
@@ -312,6 +318,10 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
             const double err=std::arg(symbol*std::conj(ref));
             detector.updatePsk(k+1,err,(coarse+omega)*scale,coarse*at/rate+std::arg(gain)+phi,
                                std::abs(symbol),tau,16);
+            if (observation && data>=first && data<observed)
+                observation->vectorCarrier.push_back({k+1,burst.carrier.state,err*180/pi,(coarse+omega)*scale,
+                    std::remainder(coarse*at/rate+std::arg(gain)+phi,2*pi)*180/pi,
+                    std::abs(symbol)>1.e-6 ? std::max(0.,std::cos(err)) : 0.,tau,std::abs(symbol)});
             if(closed) {
                 const bool slipped=anchor && std::abs(err)>.35 && std::abs(symbol)>.4;
                 if(!slipped) omega=std::clamp(omega+sync.ki*err,-1.45,1.45);
@@ -325,10 +335,12 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
             }
         }
         if(anchor) continue;
+        if (meter) meter->observe(time[sampleIndex],symbol,word!=readBits(bits,data*width,width));
         appendBits(burst.decoded, word, width);
-        if (data++ < observed)
+        if (data >= first && data < observed)
             observation->decisions.push_back({k, at, 0, time[sampleIndex], symbol, {}, word,
                 double(sampleIndex), rotation / gain});
+        ++data;
     }
     burst.decoded.resize(bits.size());
     return burst;
@@ -619,8 +631,15 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     Signal time;
     const auto blocks = (bits.size() + bitsPerBlock - 1) / bitsPerBlock;
     time.reserve(blocks * symbolSamples);
-    const auto observed = observation ? std::min(blocks, observationOfdmBlocks) : 0;
-    if (observation) observation->decisions.reserve(observed * (usedTones - 4));
+    constexpr auto dataTones = usedTones-4;
+    const auto first = observation && observation->focusDecision/dataTones < blocks
+        ? observation->focusDecision/dataTones/observationOfdmBlocks*observationOfdmBlocks : 0;
+    const auto observed = observation ? std::min(blocks, first+observationOfdmBlocks) : 0;
+    if (observation) {
+        observation->firstDecision = first*dataTones;
+        observation->firstBit = first*bitsPerBlock;
+        observation->decisions.reserve((observed-first)*dataTones);
+    }
     std::size_t index = 0;
     for (std::size_t block = 0; block < blocks; ++block) {
         std::fill(bins.begin(), bins.end(), Complex{});
@@ -633,7 +652,7 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
                 index += width;
             }
         });
-        if (block < observed) {
+        if (block >= first && block < observed) {
             for (const auto& tone : observation->tones) {
                 const double start = static_cast<double>(block * symbolSamples + prefix);
                 observation->decisions.push_back({block, start, tone.index, bins[toBin(tone.index)], {}, {}, {}});
@@ -641,16 +660,17 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         }
         appendSymbol(time, bins);
     }
-    if (observation) observation->addSignal(SignalNode::transmitted, time);
+    if (observation) observation->addSignal(SignalNode::transmitted, time,first*symbolSamples);
     if (iq) iq->append(0, time);
     const auto offset=preamble.size()+feedback;
     time = channel(std::move(time), config, seed, fading, oscillator, offset+8*symbolSamples,offset,noise);
     if(iq) iq->append(1,time);
-    if(observation) observation->addSignal(SignalNode::channel,time);
+    if(observation) observation->addSignal(SignalNode::channel,time,first*symbolSamples);
     angle+=step*offset;
     double timing=0,clockRate=0;
     burst.decoded.reserve(blocks * bitsPerBlock);
     std::size_t tapped = 0;
+    auto* meter = iq && iq->meter ? &*iq->meter : nullptr;
     for (std::size_t block = 0; block < blocks; ++block) {
         if(closed) {
             auto rot=std::polar(1.,-angle);
@@ -708,8 +728,12 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
                 const Complex gain = gains[bin] * pilotCorrection;
                 const Complex sample = std::abs(gain) > 1e-8 ? bins[bin] / gain : Complex{};
                 const auto word = unmapSymbol(sample, allocation[bin]);
+                if (meter) {
+                    const auto original = readBits(mapped,burst.decoded.size(),allocation[bin]);
+                    meter->observe(symbols[allocation[bin]][original],sample,word!=original);
+                }
                 appendBits(burst.decoded, word, allocation[bin]);
-                if (block < observed) {
+                if (block >= first && block < observed) {
                     auto& point = observation->decisions[tapped++];
                     point.beforeEqualization = bins[bin];
                     point.received = sample;
@@ -719,7 +743,10 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         });
     }
     if(iq) iq->append(2,time,prefix,symbolSamples);
-    if(observation) observation->addSignal(SignalNode::rxFftInput,time,prefix,fftSize);
+    if(observation) {
+        observation->addSignal(SignalNode::rxOfdmTime,time,first*symbolSamples,(observed-first)*symbolSamples);
+        observation->addSignal(SignalNode::rxFftInput,time,first*symbolSamples+prefix,fftSize);
+    }
     burst.decoded.resize(bits.size());
     if (adaptive) scrambleOfdm(burst.decoded);
     // The adaptive allocator uses reliable feedback, charged as 3 BPSK bits per data tone.
@@ -734,6 +761,13 @@ const Signal& constellationAlphabet(int order)
     for (int width : widths)
         if (order == (1 << width)) return symbolTable()[width];
     return symbolTable()[0];
+}
+
+unsigned constellationWord(Complex sample, int order)
+{
+    for (int width : widths)
+        if (order == (1 << width)) return unmapSymbol(sample,width);
+    throw std::invalid_argument("invalid constellation order");
 }
 
 Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& payload,
@@ -754,7 +788,10 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
     const bool single = config.mode == PhysicalLink::singleCarrier;
     auto capture = observation.monitor ? observation.monitor->begin(observation.source) : nullptr;
     auto* snapshot = capture ? &capture->snapshot : observation.replay;
-    if (observation.iq) for (auto& node : observation.iq->nodes) node.clear();
+    if (observation.iq) {
+        for (auto& node : observation.iq->nodes) node.clear();
+        if (observation.iq->meter) observation.iq->meter.emplace();
+    }
     auto burst = single ? singleCarrier(config, sent, seed, fading, snapshot, observation.iq, observation.additiveNoise)
                               : ofdm(config, sent, seed, fading, snapshot, observation.iq, observation.additiveNoise);
     Delivery result;
@@ -767,7 +804,7 @@ Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& pay
     parseFrame(result, burst.decoded, sequence, config.fec);
     result.gpuBytes = devicePeak();
     if (snapshot) {
-        if (single) snapshot->eyeSettings = {config.sampleSnrDb, config.echoGain, double(config.echoSamples),
+        snapshot->eyeSettings = {config.sampleSnrDb, config.echoGain, double(config.echoSamples),
             config.fadeDepth, double(config.fec), double(config.radio.model), config.radio.carrierMHz,
             config.radio.speedKmh, config.radio.kDb};
         snapshot->carrier=result.carrier;

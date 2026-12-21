@@ -4,6 +4,7 @@
 #include "live_page.hpp"
 #include "window.hpp"
 #include "signal_panel.hpp"
+#include "vector_scope.hpp"
 #include "bilibili_live.hpp"
 #include "experiment.hpp"
 
@@ -722,6 +723,33 @@ int checkSignalPanel(Window& window, const QString& directory)
     auto* plot = static_cast<Plot*>(control<QWidget>(*instrument, "signalPlot"));
     auto selectSource = [&](psk::SignalSource value) { source->setCurrentIndex(source->findData(static_cast<int>(value))); };
     const auto save = [&](const QString& name) { return instrument->exportSnapshot(output.filePath(name + QStringLiteral(".json"))); };
+    const auto checkVector=[&](QString name,bool ofdm){
+        auto* scope=instrument->vectors();
+        auto* mode=control<QComboBox>(*scope,"vectorMode");
+        auto* position=control<QSpinBox>(*scope,"vectorIndex");
+        auto* trigger=control<QComboBox>(*scope,"vectorTrigger");
+        trigger->setCurrentIndex(1);
+        control<QDoubleSpinBox>(*scope,"vectorLimit")->setValue(.01);
+        view->setCurrentIndex(9);
+        if(!scope->isVisible() || !scope->current() || !control<QPushButton>(*scope,"vectorLocate")->isEnabled()) return false;
+        position->setValue(std::min(260,position->maximum()));
+        for (int m=0;m<mode->count();++m) {
+            mode->setCurrentIndex(m);
+            QApplication::processEvents();
+            if(!scope->report().value("available").toBool()) return false;
+            if(m==2 || m==(ofdm?7:0) || m==8) {
+                if(!instrument->grab().save(output.filePath(name+QString("-%1.png").arg(m)))) return false;
+            }
+            if(m==2 && !save(name)) return false;
+        }
+        control<QPushButton>(*scope,"vectorMargin")->click();
+        control<QPushButton>(*scope,"vectorPeak")->click();
+        const auto r=scope->report();
+        if(r["linked"].toObject()["decision"].toInt(-1)!=r["peak_index"].toInt()) return false;
+        mode->setCurrentIndex(0);
+        control<QPushButton>(*scope,"vectorLocate")->click();
+        return true;
+    };
 
     selectSource(psk::SignalSource::basicPsk);
     view->setCurrentIndex(0);
@@ -738,6 +766,10 @@ int checkSignalPanel(Window& window, const QString& directory)
     if (plot->visibleDomain() != domain) return 5;
     view->setCurrentIndex(2);
     if (!save(QStringLiteral("ui-psk-eye"))) return 6;
+    view->setCurrentIndex(9);
+    instrument->vectors()->selectDecision(3);
+    if(!save("ui-vector-basic")) return 22;
+    view->setCurrentIndex(2);
 
     auto* modulation = control<QComboBox>(window, "courseModulation");
     modulation->setCurrentIndex(modulation->findData(4));
@@ -759,6 +791,9 @@ int checkSignalPanel(Window& window, const QString& directory)
     instrument->refresh();
     view->setCurrentIndex(3);
     if (!save(QStringLiteral("ui-professional"))) return 7;
+    view->setCurrentIndex(9);
+    instrument->vectors()->selectDecision(3);
+    if(!save("ui-vector-pro")) return 22;
     view->setCurrentIndex(7);
     if (!save(QStringLiteral("ui-professional-evm"))) return 7;
     view->setCurrentIndex(8);
@@ -874,6 +909,10 @@ int checkSignalPanel(Window& window, const QString& directory)
     if (!save("ui-iq-single-before")) return 16;
     node->setCurrentIndex(node->findData(int(psk::SignalNode::decision)));
     if (!save("ui-iq-single-after")) return 16;
+    if (!checkVector("ui-vector-single",false)) return 18;
+    control<QComboBox>(*instrument,"vectorTrigger")->setCurrentIndex(0);
+    view->setCurrentIndex(3);
+    freeze->setChecked(false);
     link->setCurrentIndex(static_cast<int>(psk::PhysicalLink::adaptiveOfdm));
     if (!transfer(QStringLiteral("received.txt"))) return 8;
     instrument->refresh();
@@ -900,6 +939,9 @@ int checkSignalPanel(Window& window, const QString& directory)
     QMouseEvent hover(QEvent::MouseMove,loc,plot->mapToGlobal(loc),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
     QApplication::sendEvent(plot,&hover);
     if (!instrument->grab().save(output.filePath("iq-probe.png"))) return 17;
+    QMouseEvent pick(QEvent::MouseButtonPress,loc,plot->mapToGlobal(loc),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+    QApplication::sendEvent(plot,&pick);
+    if(view->currentIndex()!=9 || !freeze->isChecked()) return 21;
     freeze->click();
     view->setCurrentIndex(2);
     if (!node->currentText().isEmpty() || !save(QStringLiteral("ui-ofdm-eye"))) return 9;
@@ -915,7 +957,50 @@ int checkSignalPanel(Window& window, const QString& directory)
     instrument->close();
     if (!transfer(QStringLiteral("received-while-closed.txt"))) return 10;
     launch->click();
-    return save(QStringLiteral("ui-ofdm-reopened")) ? 0 : 10;
+    if(!save(QStringLiteral("ui-ofdm-reopened"))) return 10;
+    instrument->vectors()->clear();
+    control<QPushButton>(*instrument,"vectorArm")->click();
+    if (!checkVector("ui-vector-ofdm",true)) return 19;
+    control<QComboBox>(*instrument,"vectorMode")->setCurrentIndex(2);
+    control<QComboBox>(*instrument,"vectorTap")->setCurrentIndex(1);
+    const auto original=instrument->vectors()->report();
+    control<QPushButton>(*instrument,"vectorReplay")->click();
+    QApplication::processEvents();
+    auto* replay=static_cast<VectorScope*>(control<QWidget>(window,"m8ClipScope"));
+    if(!replay->isVisible() || replay->report()["linked"]!=original["linked"]
+        || !window.grab().save(output.filePath("vector-m8.png"))) return 20;
+    // Eight actual, consecutive packet simulations. Arm before the only
+    // impaired packet and verify both edges and the marked frame in M8.
+    auto* sourceScope=instrument->vectors();
+    sourceScope->clear();
+    control<QComboBox>(*sourceScope,"vectorTrigger")->setCurrentIndex(5);
+    control<QCheckBox>(*sourceScope,"vectorPersistence")->setChecked(true);
+    const std::vector<std::uint8_t> clipPayload(250,0x75);
+    config={};
+    config.mode=psk::PhysicalLink::singleCarrier;
+    config.modulation=psk::Psk::qpsk;
+    config.carrier.mode=psk::SyncMode::closed;
+    for(unsigned i=0;i<8;++i) {
+        auto frame=std::make_shared<psk::SignalSnapshot>();
+        frame->source=psk::SignalSource::binaryFile;
+        frame->captureId=i+1;
+        config.sampleSnrDb=i==4?-8:37;
+        psk::PacketObservation observe;
+        observe.replay=frame.get();
+        const auto delivered=psk::transmit(config,clipPayload,i,i==7,observe);
+        if(delivered.valid==(i==4)) return 23;
+        sourceScope->accept(frame);
+        if(i==3 && sourceScope->report()["persistence"].toArray().size()!=4) return 24;
+        if(i==4 && sourceScope->report()["persistence"].toArray().size()!=1) return 24;
+    }
+    control<QPushButton>(*sourceScope,"vectorReplay")->click();
+    auto* seek=control<QSlider>(window,"m8ClipSeek");
+    if(seek->maximum()!=7 || seek->value()!=4 || replay->current()->frameValid.value_or(true)) return 25;
+    for(int i:{0,7,4}) {
+        seek->setValue(i);
+        if(replay->current()->sequence!=unsigned(i)) return 25;
+    }
+    return 0;
 }
 
 int checkMediaUi(Window& window, const QString& directory, const QString& video,

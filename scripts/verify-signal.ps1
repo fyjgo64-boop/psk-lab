@@ -188,7 +188,7 @@ if ($Coverage) {
         $target = Join-Path $output "$($fixture.name).$($fixture.ext)"
         $snapshotPath = "$target.signal.json"
         $arguments = @('--transfer', $fixture.source, $target, $fixture.codec, '360', '30', '4',
-            $fixture.mode, "instrument=$snapshotPath")
+            $fixture.mode, "instrument=$snapshotPath", 'vector')
         if ($fixture.rejected) { $arguments += 'poor-channel' }
         if ($fixture.mode -eq 'single') { $arguments += 'eye' }
         $exit = Invoke-Lab $fixture.name $arguments
@@ -214,6 +214,40 @@ if ($Coverage) {
         }
     }
     $fileRows | Export-Csv -LiteralPath (Join-Path $output 'file-summary.csv') -Encoding utf8
+    # Exercise true receiver observations, including simultaneous events in
+    # one packet and a carrier slip that need not destroy the payload.
+    $faultSource = Join-Path $output 'vector-input.txt'
+    [IO.File]::WriteAllText($faultSource, ('位同步 OFDM 10110010 abcdef' * 191))
+    $priorDirectory = $env:PSKLAB_EXPERIMENT_DIR
+    try {
+        foreach ($trial in @(
+            @{ name='slip'; options=@('adaptive','sync=closed','phase-step=65','vector-trigger=loss'); triggers=@('失锁') }
+            @{ name='rotated'; options=@('single','psk=4','sync=open','phase-deg=90','vector-trigger=0.1'); triggers=@('码元误判','EVM 超限','首次拒收') }
+            @{ name='noisy'; options=@('fixed','poor-channel','vector-trigger=reject'); triggers=@('首次拒收') }
+        )) {
+            $name = 'vector-' + $trial.name
+            $env:PSKLAB_EXPERIMENT_DIR = Join-Path $output "$name-m8"
+            $target = Join-Path $output "$name.txt"
+            $snapshotPath = Join-Path $output "$name.json"
+            $arguments = @('--transfer',$faultSource,$target,'raw','360','30','4','experiment','vector',"instrument=$snapshotPath") + $trial.options
+            $exit = Invoke-Lab $name $arguments
+            $expectedExit = if ($trial.name -eq 'slip') { 0 } else { 1 }
+            if ($exit -ne $expectedExit -or (Test-Path -LiteralPath $target) -ne ($exit -eq 0)) { throw "Unexpected delivery in $name." }
+            & $Python $validator vector $snapshotPath
+            if ($LASTEXITCODE) { throw "Vector measurements failed in $name." }
+            $archive = @(Get-ChildItem -LiteralPath $env:PSKLAB_EXPERIMENT_DIR -Filter '*.pskexp')
+            if ($archive.Count -ne 1) { throw "Missing archive in $name." }
+            $report = Join-Path $output "$name-replay.json"
+            $code = Invoke-Lab "$name-replay" @('--experiment-vector-check',$archive[0].FullName,$report)
+            if ($code) { throw "M8 cursor check failed in $name ($code)." }
+            $events = @(Read-Json $report)
+            foreach ($trigger in $trial.triggers) {
+                if ($trigger -notin $events.trigger) { throw "Missing $trigger event in $name." }
+            }
+        }
+    } finally {
+        $env:PSKLAB_EXPERIMENT_DIR = $priorDirectory
+    }
     Invoke-VideoCase $smoke $shortSource 5 'fixed' $true 'continuous-smoke'
     Invoke-VideoCase $smoke $shortSource 5 'single' $true 'continuous-eye'
 }

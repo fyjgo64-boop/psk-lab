@@ -153,15 +153,14 @@ QPointF Plot::toData(const QPointF& point, const QRectF& plot) const
             view_.top() + (plot.bottom() - point.y()) * view_.height() / plot.height()};
 }
 
-bool Plot::paintProbe(QPainter& painter, const QRectF& plot) const
+const Trace* Plot::closestProbe(QPointF position,const QRectF& plot,qsizetype& index) const
 {
     const Trace* selected = nullptr;
-    qsizetype index = 0;
     double best = 9 * 9;
     for (const auto& trace : traces_) {
         for (qsizetype i=0; i<trace.probes.size(); ++i) {
             if (!view_.contains(trace.points[i])) continue;
-            const auto delta = toScreen(trace.points[i],plot) - *cursor_;
+            const auto delta = toScreen(trace.points[i],plot) - position;
             const double distance = QPointF::dotProduct(delta,delta);
             if (distance < best) {
                 best = distance;
@@ -170,6 +169,26 @@ bool Plot::paintProbe(QPainter& painter, const QRectF& plot) const
             }
         }
     }
+    return selected;
+}
+
+void Plot::mousePressEvent(QMouseEvent* event)
+{
+    if(probeSelected && axes_==Axes::iq && event->button()==Qt::LeftButton) {
+        qsizetype i=0;
+        if(const auto* trace=closestProbe(event->position(),graphRect(),i)) {
+            probeSelected(trace->probes[i].decision);
+            event->accept();
+            return;
+        }
+    }
+    QWidget::mousePressEvent(event);
+}
+
+bool Plot::paintProbe(QPainter& painter, const QRectF& plot) const
+{
+    qsizetype index=0;
+    const auto* selected=closestProbe(*cursor_,plot,index);
     if (!selected) return false;
     const auto& probe = selected->probes[index];
     const auto sample = selected->points[index];

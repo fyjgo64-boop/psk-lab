@@ -10,7 +10,7 @@ namespace psk {
 void SignalSnapshot::addSignal(SignalNode node, const Signal& input, std::size_t first, std::size_t count)
 {
     if (first >= input.size()) return;
-    const auto length = std::min({count, observationSamples, input.size() - first});
+    const auto length = std::min(count, input.size() - first);
     const auto begin = input.begin() + static_cast<std::ptrdiff_t>(first);
     waveforms.push_back({node, first, Signal(begin, begin + static_cast<std::ptrdiff_t>(length))});
 }
@@ -159,13 +159,18 @@ void observePassband(SignalSnapshot& data, const Run& run)
     const std::size_t sps = run.samplesPerSymbol;
     const std::size_t trainingSamples = run.trainingSymbols * sps;
     const double firstDecision = run.decisionSample.empty() ? 0 : run.decisionSample.front();
+    const auto count = std::min(observationDecisions, run.constellation.size());
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         const auto& signal = run.nodes[i];
-        const auto first = i <= 2 ? trainingSamples : static_cast<std::size_t>(std::max(0.0, firstDecision - 2 * sps));
-        data.addSignal(nodes[i], signal, signal.size() > observationSamples ? first : 0);
+        const auto first = i <= 2 ? trainingSamples : static_cast<std::size_t>(std::max(0.0, firstDecision - 6 * sps));
+        // A long BER sweep can have 40 raw samples per symbol. Keep enough
+        // actual samples for the last visible decision at the three vector taps.
+        const auto n=nodes[i];
+        const bool path=n==SignalNode::channel || n==SignalNode::txLowPass || n==SignalNode::rxLowPass;
+        const auto length=path ? std::max(observationSamples,(count+14)*sps) : observationSamples;
+        data.addSignal(n, signal, signal.size() > observationSamples ? first : 0,length);
     }
     const auto width = static_cast<std::size_t>(bitsPerSymbol(run.config.modulation));
-    const auto count = std::min(observationDecisions, run.constellation.size());
     data.decisions.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         std::optional<unsigned> word;

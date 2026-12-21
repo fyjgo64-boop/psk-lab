@@ -19,6 +19,8 @@ struct Options {
     Mode mode = Mode::light;
     unsigned iqMask = 7;
     int limitMiB = 1024;
+    unsigned vectorTrigger = 0; // RMS EVM, symbol mismatch, loss of lock, rejection (bits 0..3).
+    double evmLimit = 15;
 };
 QString directory();
 QString latest();
@@ -27,6 +29,7 @@ Options options(QWidget* parent);
 QWidget* workspace(QWidget* parent);
 bool open(QWidget& window, const QString& path, const QString& expectedRun = {});
 int checkWorkspace(QWidget& window, const QString& path, const QString& screenshot);
+int checkVectors(QWidget& window, const QString& path, const QString& report);
 int checkSync(QWidget& window, const QString& log, const QString& report, const QString& sourceFile = {});
 
 QJsonObject radioJson(const psk::Radio& radio);

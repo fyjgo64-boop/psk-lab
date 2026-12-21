@@ -10,6 +10,7 @@
 #endif
 #include "plot.hpp"
 #include "signal_panel.hpp"
+#include "vector_scope.hpp"
 #include "eye_plot.hpp"
 #include "window.hpp"
 
@@ -172,7 +173,7 @@ struct Trial {
 };
 
 Trial calculate(const Archive& archive, const Row& row, const std::optional<psk::LinkConfig>& overrideLink,
-                bool instrument = true)
+                bool instrument = true, qint64 selectedFocus = -1)
 {
     Trial t;
     const auto data = archive.load(row);
@@ -188,6 +189,8 @@ Trial calculate(const Archive& archive, const Row& row, const std::optional<psk:
         const auto* p = reinterpret_cast<const std::uint8_t*>(data.bytes.constData());
         const bool last = m.value("last").toBool();
         psk::PacketObservation observation;
+        const auto focus=selectedFocus>=0?selectedFocus:m.value("vector").toObject().value("focus").toInteger(-1);
+        if (!overrideLink && focus>=0 && focus<65536) t.snapshot.focusDecision=std::size_t(focus);
         if (instrument) observation.replay = &t.snapshot;
         psk::PacketIq iq;
         t.hasIq = archive.iq.contains(row.id);
@@ -298,7 +301,8 @@ private:
                               QStringLiteral("帧与分组联动")},"m8Sync");
     QComboBox* plotMode_ = combo({QStringLiteral("频谱与星座"),QStringLiteral("收发波形"),QStringLiteral("收发频谱"),
         QStringLiteral("均衡与判决"),QStringLiteral("信道与载波"),QStringLiteral("眼图与 EVM"),QStringLiteral("锁相环 · PLL"),
-        QStringLiteral("同步前后眼图")},"m8Plot");
+        QStringLiteral("同步前后眼图"),QStringLiteral("矢量诊断 · 联动")},"m8Plot");
+    VectorScope* vectors_ = nullptr;
     QComboBox* eyeAxis_ = combo({"I","Q"},"m8EyeAxis");
     QLabel* eyeStats_ = label({},"m8EyeStats");
     QComboBox* mode_ = combo(modes,"m8Mode");
@@ -327,6 +331,7 @@ private:
     Plot* rx_ = new Plot;
     Timeline* slider_ = new Timeline;
     std::optional<psk::LinkConfig> override_;
+    qint64 selectedFocus_=-1;
 };
 
 Page::Page(QWidget* parent) : QWidget(parent)
@@ -390,6 +395,11 @@ Page::Page(QWidget* parent) : QWidget(parent)
     rx_->setMinimumSize(160,130);
     graphs->addWidget(tx_,1);
     graphs->addWidget(rx_,1);
+    vectors_=new VectorScope(body_,false);
+    vectors_->setObjectName("m8Vectors");
+    vectors_->pause=[this]{pause();};
+    vectors_->hide();
+    graphs->addWidget(vectors_,1);
     content->addLayout(graphs,4);
     eyeStats_->setWordWrap(true);
     eyeStats_->setToolTip(eyeHelp());
@@ -463,6 +473,21 @@ Page::Page(QWidget* parent) : QWidget(parent)
         pause();
         if (i<0 || !ready()) return;
         const auto us=events_->itemData(i).toLongLong();
+        const auto packet=events_->itemData(i,Qt::UserRole+1);
+        if (packet.isValid()) {
+            const auto& packets=archive_->packets;
+            const auto it=std::lower_bound(packets.begin(),packets.end(),packet.toInt(),[](auto& r,int id){return r.id<id;});
+            if (it!=packets.end() && it->id==packet.toInt()) {
+                override_.reset();
+                batchResult_={};
+                selectedFocus_=events_->itemData(i,Qt::UserRole+2).toLongLong();
+                current_=-1;
+                plotMode_->setCurrentIndex(8);
+                setPacket(int(it-packets.begin()));
+                events_->setCurrentIndex(i);
+                return;
+            }
+        }
         showTime(us);
         if (!resourceHistory_.isEmpty()) {
             const auto sample=resourceHistory_.last().toObject();
@@ -561,9 +586,11 @@ bool Page::importFile(const QString& path,const QString& expectedRun)
     detailTabs_->setTabVisible(1,false);
     sound_->setChecked(false);
     override_.reset();
+    selectedFocus_=-1;
     batchResult_={};
     packet_={};
     trial_={};
+    vectors_->clear();
     events_->clear();
     slider_->marks.clear();
     for (auto* w : {left_,right_}) { w->image={};w->caption.clear();w->note.clear();w->update(); }
@@ -618,8 +645,13 @@ void Page::finishImport()
     slider_->setRange(0,int((end.value("us").toInteger()+999)/1000));
     number_->setRange(a->packets.first().id,a->packets.last().id);
     for (const auto& e : a->events) {
-        const auto name = a->load(e,false).fields.value("name").toString().left(52);
+        const auto fields = a->load(e,false).fields;
+        const auto name = fields.value("name").toString().left(52);
         events_->addItem(stamp(e.us)+"  "+name,e.us);
+        if (fields.contains("vector")) {
+            events_->setItemData(events_->count()-1,fields.value("id").toInt(),Qt::UserRole+1);
+            events_->setItemData(events_->count()-1,fields.value("vector").toObject().value("focus").toInteger(-1),Qt::UserRole+2);
+        }
         slider_->marks.append(int(e.us/1000));
     }
     const auto trigger=end.value("trigger_us").toInteger(-1);
@@ -842,8 +874,10 @@ void Page::showTime(qint64 us,int pinned)
     for (auto* control : {baseline_,apply_,batch_,save_})
         control->setEnabled((i>=0 && !compare_.isRunning()) || (control==batch_ && compare_.isRunning()));
     if (samePacket) return;
+    if(current_>=0 && current_!=i) selectedFocus_=-1;
     current_=i;
     if (i<0) {
+        vectors_->clear();
         detail_->setText(QStringLiteral("尚无分组判决"));
         status_->setText(QStringLiteral("正在等待首包"));
         eyeStats_->hide();
@@ -923,10 +957,15 @@ void Page::renderPacket(bool keepScale)
             .arg(radio.value("speed_kmh").toDouble()).arg(radio.value("max_doppler_hz").toDouble(),0,'f',2)
             .arg(1000*radio.value("start_s").toDouble(),0,'f',3);
     }
+    const auto vector=m.value("vector").toObject();
+    if(!vector.isEmpty()) line+=QStringLiteral("\n录制整包 %1 点 · RMS EVM %2% · 峰值 %3% · 峰值索引 %4")
+        .arg(vector.value("count").toInteger()).arg(vector.value("rms_pct").toDouble(),0,'f',2)
+        .arg(vector.value("peak_pct").toDouble(),0,'f',2).arg(vector.value("peak_index").toInteger());
     detail_->setText(line);
     detail_->setToolTip(QString::fromUtf8(QJsonDocument(m).toJson()));
-    trial_=calculate(*archive_,r,override_);
+    trial_=calculate(*archive_,r,override_,true,selectedFocus_);
     if (!trial_.error.isEmpty()) {
+        vectors_->clear();
         status_->setText(trial_.error);
         eyeStats_->hide();
         eyeAxis_->hide();
@@ -958,6 +997,17 @@ void Page::refreshPlots(bool keepScale)
     const bool eyes=single && (plotMode_->currentIndex()==5 || plotMode_->currentIndex()==7);
     eyeStats_->setVisible(eyes);
     eyeAxis_->setVisible(eyes);
+    const bool vector=plotMode_->currentIndex()==8;
+    vectors_->setVisible(vector);
+    tx_->setVisible(!vector);rx_->setVisible(!vector);
+    if (vector) {
+        auto frame=std::make_shared<psk::SignalSnapshot>(snap);
+        frame->captureId=frame->sequence+1;
+        const bool marked=!override_ && packet_.fields.value("vector").toObject().contains("focus");
+        const auto focus=marked && frame->focusDecision>=frame->firstDecision ? int(frame->focusDecision-frame->firstDecision) : -1;
+        vectors_->accept(std::move(frame),focus);
+        return;
+    }
     for(auto* p : {tx_,rx_}) p->setToolTip({});
     const auto draw=[&](Plot* p,int view,N node,const QString& title){
         drawRecordedSignal(*p,snap,view,node,title,keepScale);
@@ -989,7 +1039,7 @@ void Page::refreshPlots(bool keepScale)
         break;
     }
     case 6:
-        draw(tx_,9,N::decision,QStringLiteral("锁相环状态"));
+        draw(tx_,10,N::decision,QStringLiteral("锁相环状态"));
         draw(rx_,8,N::decision,QStringLiteral("鉴相误差"));
         break;
     default: {
@@ -1049,6 +1099,8 @@ void Page::exportData()
             {"cursor_us",cursor_},{"trial_config",configJson(trial_.link)},{"trial",trial_.result},
             {"same",trial_.matches},{"iq_present",trial_.hasIq},{"iq_equal",trial_.equalIq},{"batch",batchResult_}};
         if (a.iq.contains(packet.id)) report.insert("iq",a.load(a.iq.value(packet.id),false).fields);
+        if (plotMode_->currentIndex()==8 && vectors_->current())
+            report.insert("vector",vectors_->report());
         write(QJsonDocument(report).toJson());
     } else if (type==1 || type==2) {
         for (const auto& r : a.packets) {
@@ -1102,20 +1154,33 @@ QWidget* recordingControls(QWidget* parent)
     auto* nodes=combo({QStringLiteral("全部 I/Q"),QStringLiteral("发送 I/Q"),QStringLiteral("信道 I/Q"),
                        QStringLiteral("接收 I/Q"),QStringLiteral("不存 I/Q")},"m8Nodes");
     auto* limit=new QSpinBox;
+    auto* trigger=combo({"首次拒收","EVM 超限","码元误判","失锁","任一异常"},"m8VectorTrigger");
+    auto* threshold=new QDoubleSpinBox;
+    threshold->setObjectName("m8EvmLimit");
+    threshold->setRange(.01,10000);
+    threshold->setValue(15);
+    threshold->setSuffix(" %");
+    trigger->setToolTip(QStringLiteral("下一次记录逐包检查。首次命中保留前后原始窗口，各类首发事件可从时间轴跳转。误判在纠错前按映射码元比较，含末尾填充。"));
+    threshold->setToolTip(QStringLiteral("整包 RMS EVM 超限阈值，相对本包实际发送符号 RMS。"));
     limit->setObjectName("m8Limit");
     limit->setRange(16,8192);
     limit->setValue(1024);
     limit->setSuffix(" MiB");
     mode->setToolTip(QStringLiteral("对下一次传输或新片段生效。长时同步连续记录收发分组、画面预览和音频，摄像头全尺寸像素只保留短窗口。实验包可能包含隐私。"));
-    nodes->setToolTip(QStringLiteral("标准和长时同步保留首次拒收前后各 100 ms 的 I/Q，无拒收时保留末尾 100 ms。完整模式持续记录至容量限制。"));
+    nodes->setToolTip(QStringLiteral("标准和长时同步保留首次触发前后各 100 ms 的 I/Q，无触发时保留末尾 100 ms。完整模式持续记录至容量限制。"));
     limit->setToolTip(QStringLiteral("单个实验包容量上限。达到上限后不再写入，收发继续。"));
-    nodes->hide();limit->hide();
-    QObject::connect(mode,&QComboBox::currentIndexChanged,widget,[nodes,limit](int i){
+    nodes->hide();limit->hide();trigger->hide();threshold->hide();
+    QObject::connect(trigger,&QComboBox::currentIndexChanged,widget,[=](int i){
+        threshold->setVisible(mode->currentIndex()!=0 && (i==1 || i==4));
+    });
+    QObject::connect(mode,&QComboBox::currentIndexChanged,widget,[=](int i){
         nodes->setVisible(i!=0);limit->setVisible(i!=0);
+        trigger->setVisible(i!=0);
+        threshold->setVisible(i!=0 && (trigger->currentIndex()==1 || trigger->currentIndex()==4));
         if (!limit->property("edited").toBool()) limit->setValue(i==3?6144:1024);
     });
     QObject::connect(limit,&QSpinBox::editingFinished,widget,[limit]{limit->setProperty("edited",true);});
-    h->addWidget(mode);h->addWidget(nodes);h->addWidget(limit);
+    h->addWidget(mode);h->addWidget(nodes);h->addWidget(limit);h->addWidget(trigger);h->addWidget(threshold);
     return widget;
 }
 
@@ -1125,13 +1190,17 @@ Options options(QWidget* parent)
     if (!mode) return {};
     constexpr unsigned masks[]{7,1,2,4,0};
     const auto index=parent->findChild<QComboBox*>("m8Nodes")->currentIndex();
-    return {static_cast<Mode>(mode->currentIndex()),masks[std::clamp(index,0,4)],parent->findChild<QSpinBox*>("m8Limit")->value()};
+    constexpr unsigned flags[]{8,1,2,4,15};
+    const auto trigger=parent->findChild<QComboBox*>("m8VectorTrigger")->currentIndex();
+    return {static_cast<Mode>(mode->currentIndex()),masks[std::clamp(index,0,4)],parent->findChild<QSpinBox*>("m8Limit")->value(),
+            flags[std::clamp(trigger,0,4)],parent->findChild<QDoubleSpinBox*>("m8EvmLimit")->value()};
 }
 
 QWidget* workspace(QWidget* parent) { return new Page(parent); }
 bool open(QWidget& window,const QString& path,const QString& expectedRun)
 {
     auto* page=pageOf(window);
+    if(auto* tabs=window.findChild<QTabWidget*>("m8Workspaces")) tabs->setCurrentIndex(0);
     return page && page->importFile(path,expectedRun);
 }
 
@@ -1269,6 +1338,64 @@ int checkSync(QWidget& window,const QString& log,const QString& report,const QSt
     auto* page=pageOf(main);
     if (!page || !wait([&]{return page->importComplete();},120000) || !page->ready()) return 19;
     return page->verifySync(report,sourceFile);
+}
+
+// Import through the normal workspace, select the recorded event, and compare
+// the regenerated taps with the original float32 samples in the archive.
+int checkVectors(QWidget& window,const QString& path,const QString& report)
+{
+    auto& main=static_cast<Window&>(window);
+    const auto wait=[](auto done,int ms) {
+        QElapsedTimer t;t.start();
+        while(!done() && t.elapsed()<ms) {
+            QApplication::processEvents(QEventLoop::AllEvents,20);
+            QThread::msleep(5);
+        }
+        return done();
+    };
+    if(!wait([&]{return main.hasRun();},10000)) return 2;
+    main.selectPage(4);
+    auto* page=pageOf(main);
+    if(!page || !open(main,path) || !wait([&]{return page->importComplete();},120000) || !page->ready()) return 3;
+    auto* events=page->findChild<QComboBox*>("m8Events");
+    auto* scope=static_cast<VectorScope*>(page->findChild<QWidget*>("m8Vectors"));
+    const auto& archive=page->archive();
+    QJsonArray verified;
+    for(int i=0;i<archive.events.size();++i) {
+        const auto fields=archive.load(archive.events[i],false).fields;
+        if(!fields.contains("vector")) continue;
+        const auto expected=fields.value("vector").toObject().value("focus").toInteger(-1);
+        events->setCurrentIndex(i);
+        events->activated(i);
+        QApplication::processEvents();
+        const auto& trial=page->trial();
+        const auto packet=fields.value("id").toInt(-1);
+        if(page->current()<0 || archive.packets.at(page->current()).id!=packet || !trial.matches
+            || !scope->isVisible() || !scope->current()) return 4;
+        if((verified.isEmpty() && !trial.hasIq) || (trial.hasIq && !trial.equalIq)) return 5;
+        const auto result=scope->report();
+        const auto linked=result.value("linked").toObject();
+        const auto decision=linked.value("decision").toInt(-1);
+        const auto& s=trial.snapshot;
+        if(expected<0 || linked.value("absolute_decision").toInteger(-1)!=expected || decision<0
+            || decision>=int(s.decisions.size()) || linked.value("iq").toArray().isEmpty()) return 6;
+        const auto& d=s.decisions[decision];
+        const auto point=result.value("points").toArray().at(decision).toObject();
+        if(!d.word || point.value("rx").toString().toUInt(nullptr,2)!=*d.word
+            || point.value("tx").toString().toUInt(nullptr,2)!=psk::constellationWord(d.sent,point.value("order").toInt())) return 7;
+        if(s.carrier.settings.mode!=psk::SyncMode::ideal && linked.value("pll_symbol").toInteger(-1)!=qint64(d.symbol+1)) return 8;
+        if(!s.fftSize && !linked.contains("eye_center")) return 9;
+        verified.append(QJsonObject{{"packet",packet},{"trigger",fields.value("name")},{"focus",expected},
+            {"first",qint64(s.firstDecision)},{"iq_match",trial.hasIq && trial.equalIq},
+            {"samples",linked.value("iq").toArray().size()},{"symbol",qint64(d.symbol)},{"tone",d.tone},
+            {"pll",linked.contains("pll_symbol")},{"eye",linked.contains("eye_center")}});
+    }
+    if(verified.isEmpty()) return 10;
+    QFile out(report);
+    const auto json=QJsonDocument(verified).toJson();
+    if(!QFileInfo(report).absoluteDir().canonicalPath().startsWith("D:/",Qt::CaseInsensitive)
+        || !out.open(QIODevice::NewOnly|QIODevice::WriteOnly) || out.write(json)!=json.size()) return 11;
+    return 0;
 }
 
 int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot)

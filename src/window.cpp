@@ -4,6 +4,8 @@
 #include "diagnostics.hpp"
 #include "live_page.hpp"
 #include "signal_panel.hpp"
+#include "vector_scope.hpp"
+#include <QTabWidget>
 #include "signal_report.hpp"
 #include "eye_plot.hpp"
 
@@ -226,6 +228,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     connect(instrumentButton, &QPushButton::toggled, this, &Window::setSignalPanelVisible);
     connect(pllButton,&QPushButton::clicked,this,[this,instrumentButton]{
         if(page_==4) {
+            if(auto* tabs=findChild<QTabWidget*>("m8Workspaces")) tabs->setCurrentIndex(0);
             if(auto* plot=workspaces_->currentWidget()->findChild<QComboBox*>("m8Plot")) plot->setCurrentIndex(6);
             return;
         }
@@ -259,7 +262,15 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
         if (closeWhenIdle_) close();
     }, instrument_);
     workspaces_->addWidget(livePage_);
-    workspaces_->addWidget(m8::workspace(this));
+    auto* replay=new QTabWidget;
+    replay->setObjectName("m8Workspaces");
+    replay->addTab(m8::workspace(replay),"分组与媒体");
+    replay->addTab(vectorReplayPage(replay,*signalPanel_->vectors(),[this,replay]{
+        signalPanel_->close();
+        selectPage(4);
+        replay->setCurrentIndex(1);
+    }),"仪器快照");
+    workspaces_->addWidget(replay);
     workspaces_->addWidget(mux::workspace(outputRoot_,instrument_));
     body->addWidget(workspaces_, 1);
     outer->addLayout(body, 1);
@@ -548,6 +559,17 @@ QWidget* Window::buildLab()
     auto* paired = row();
     constellation_ = new Plot;
     constellation_->setObjectName(QStringLiteral("courseConstellation"));
+    constellation_->setToolTip(QStringLiteral("单击实测点，在矢量诊断中查看同一符号的判决、波形和同步。"));
+    constellation_->probeSelected=[this](std::size_t i){
+        if(!hasRun()) return;
+        const auto source=observations_.run.carrier.settings.mode==psk::SyncMode::closed
+            ? psk::SignalSource::professionalPsk : psk::SignalSource::basicPsk;
+        signalPanel_->findChild<QPushButton*>("signalFreeze")->setChecked(false);
+        findChild<QPushButton*>("signalPanelButton")->setChecked(true);
+        instrument_->observeRun(observations_.run,runSequence_,lastRunCompleted_);
+        signalPanel_->inspectDecision(source,runSequence_,i);
+        signalPanel_->raise();
+    };
     eye_ = new Plot;
     eye_->setObjectName("courseEye");
     paired->addWidget(constellation_, 1);
@@ -1034,11 +1056,11 @@ QString labStyle()
 {
     return QStringLiteral(R"QSS(
         QWidget { color: #e5eefc; font-size: 13px; }
-        QTabWidget#liveStatusTabs::pane, QTabWidget#m8DetailsTabs::pane { background: #112134; border: 1px solid #263c55; }
-        QTabWidget#liveStatusTabs QTabBar::tab, QTabWidget#m8DetailsTabs QTabBar::tab {
+        QTabWidget#liveStatusTabs::pane, QTabWidget#m8DetailsTabs::pane, QTabWidget#m8Workspaces::pane { background: #112134; border: 1px solid #263c55; }
+        QTabWidget#liveStatusTabs QTabBar::tab, QTabWidget#m8DetailsTabs QTabBar::tab, QTabWidget#m8Workspaces QTabBar::tab {
             background: #102033; color: #a9c1dd; padding: 6px 14px; border-bottom: 2px solid #263c55;
         }
-        QTabWidget#liveStatusTabs QTabBar::tab:selected, QTabWidget#m8DetailsTabs QTabBar::tab:selected {
+        QTabWidget#liveStatusTabs QTabBar::tab:selected, QTabWidget#m8DetailsTabs QTabBar::tab:selected, QTabWidget#m8Workspaces QTabBar::tab:selected {
             color: #60e1d1; background: #172e45; border-bottom: 2px solid #4bdcca;
         }
         QMainWindow, QWidget#shell, QWidget#dialog, QDialog, QScrollArea, QScrollArea > QWidget > QWidget { background: #0b1625; }

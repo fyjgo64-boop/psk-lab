@@ -76,6 +76,8 @@ def check_eye(data, view):
 
 
 def check_snapshot(data, business, mode, sample_rate, frames=None, valid=True):
+    if "vector" in data.get("view", {}):
+        check_vector(data)
     assert data["schema"] == "psklab-signal-snapshot-v1"
     assert (data["business"], data["mode"], data["sample_rate_hz"]) == (business, mode, sample_rate)
     assert datetime.fromisoformat(data["captured_at_utc"].replace("Z", "+00:00")).utcoffset() == timedelta(0)
@@ -200,11 +202,77 @@ def check_constellation(data):
         assert view["nominal_evm_percent"] is None
 
 
+def check_vector(data):
+    v = data["view"]["vector"]
+    assert v["available"] and v["points"]
+    nodes = {t["node"]: t for t in data["signals"]}
+    cursor = v["linked"]
+    trace = nodes[cursor["tap"]]
+    start = cursor["first"] - trace["first_sample"]
+    raw = cursor["iq"]
+    assert start >= 0 and len(raw) >= 2 and raw == trace["iq"][start:start + len(raw)]
+    bins = cursor["local_fft_hz_amplitude"]
+    n = 1 << (len(raw)-1).bit_length()
+    assert len(bins) == n
+    padded = list(map(iq, raw)) + [0j] * (n-len(raw))
+    for i, (hz, amplitude) in enumerate(bins):
+        k = i - n//2
+        assert math.isclose(hz, k*data["sample_rate_hz"]/n, abs_tol=1e-9)
+        assert math.isclose(amplitude, abs(fft_bin(padded, k))/len(raw), abs_tol=1e-9)
+    selected = data["decisions"][cursor["decision"]]
+    assert (selected["symbol"], selected["tone"]) == (cursor["symbol"], cursor["tone"])
+    if data["fft_size"]:
+        assert len(raw) == 64 and cursor["first"] == selected["sample_index"]
+        assert math.isclose(cursor["fft_hz"], data["sample_rate_hz"] * selected["tone"] / 64)
+        if data["carrier"]["settings"]["mode"] != "closed" and cursor["tap"] == "rx-ofdm-time":
+            z = fft_bin(list(map(iq, raw)), selected["tone"]) * math.sqrt(40) / 64
+            assert abs(z - iq(selected["fft_before_iq"])) < 1e-9
+    else:
+        assert cursor["first"] <= selected["sample_index"] < cursor["first"] + len(raw)
+        if "eye_center" in cursor:
+            assert cursor["eye_center"] == selected["decision_iq"][cursor["eye_axis"]]
+    if data["carrier"]["settings"]["mode"] != "ideal":
+        assert cursor["pll_symbol"] == selected["symbol"] + 1
+    measured = [data["decisions"][p["index"]] for p in v["points"]]
+    assert math.isclose(evm(measured, 1), v["rms_pct"], abs_tol=1e-9)
+    scale = 100 / math.sqrt(sum(abs(iq(d["tx_iq"])) ** 2 for d in measured) / len(measured))
+    hist = [0] * 24
+    mag, phase, errors = [], [], []
+    orders = {t["index"]: t["modulation_order"] for t in data["data_tones"]}
+    for p, d in zip(v["points"], measured):
+        ref, z = iq(d["tx_iq"]), iq(d["decision_iq"])
+        m = orders.get(d["tone"], data["modulation_order"])
+        assert p["order"] == m and len(p["tx"]) == len(p["rx"]) == int(math.log2(m))
+        if d.get("decision_word") is not None:
+            assert int(p["rx"], 2) == d["decision_word"]
+        assert p["wrong"] == (p["tx"] != p["rx"])
+        if abs(p["margin"]) > 1e-10:
+            assert p["wrong"] == (p["margin"] < 0)
+        assert p["valid_bits"] == max(0, min(len(p["tx"]), data["wire_bits"] - p["bit"]))
+        errors.append(abs(z - ref) * scale)
+        mag.append((abs(z) - abs(ref)) * scale)
+        assert math.isclose(errors[-1], p["evm_pct"], abs_tol=1e-9)
+        assert math.isclose(mag[-1], p["mag_pct"], abs_tol=1e-9)
+        hist[min(23, int(errors[-1] / v["bin_width"]))] += 1
+        if abs(z) > 1e-12:
+            phase.append(math.degrees(cmath.phase(z * ref.conjugate())))
+            assert math.isclose(phase[-1], p["phase_deg"], abs_tol=1e-9)
+        else:
+            assert p["phase_deg"] is None
+    assert hist == v["histogram"] and sum(p["wrong"] for p in v["points"]) == v["wrong"]
+    assert math.isclose(max(errors), v["peak_pct"], abs_tol=1e-9)
+    for values, unit in ((mag, "mag_rms_pct"), (phase, "phase_rms_deg")):
+        if values:
+            assert math.isclose(math.sqrt(sum(x*x for x in values)/len(values)), v[unit], abs_tol=1e-9)
+
+
 def check_ui(directory):
     def load(suffix):
         return read(directory / f"ui-{suffix}.json")
 
     psk = load("psk-time")
+    for key in ("vector-single", "vector-ofdm", "vector-basic", "vector-pro"):
+        check_vector(load(key))
     check_snapshot(psk, "basic-psk", "passband-psk", 8000)
     assert psk["view"]["node"] == "tx" and not psk["view"]["frozen"] and psk["wire_bits"] == 16
     spectrum = load("psk-spectrum")
@@ -282,6 +350,8 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     ui = sub.add_parser("ui")
     ui.add_argument("directory", type=Path)
+    vector = sub.add_parser("vector")
+    vector.add_argument("files", type=Path, nargs="+")
     snapshot = sub.add_parser("snapshot")
     snapshot.add_argument("file", type=Path)
     snapshot.add_argument("business")
@@ -292,6 +362,9 @@ def main():
     args = parser.parse_args()
     if args.command == "ui":
         check_ui(args.directory)
+    elif args.command == "vector":
+        for path in args.files:
+            check_vector(read(path))
     else:
         check_snapshot(read(args.file), args.business, args.mode, args.sample_rate, args.frames, not args.rejected)
     print(f"Signal {args.command} verified.")

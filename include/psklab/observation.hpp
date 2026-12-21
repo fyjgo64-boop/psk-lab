@@ -21,7 +21,8 @@ enum class SignalSource {
 
 enum class SignalNode {
     baseband, txLowPass, transmitted, channel, rxBandPass, mixed, rxLowPass, rxMatched, rxFftInput,
-    fftBefore, fftAfter, decision, dataTones, rxBeforeCarrier, timedBeforeCarrier, txNominal, rxNominal
+    fftBefore, fftAfter, decision, dataTones, rxBeforeCarrier, timedBeforeCarrier, txNominal, rxNominal,
+    rxOfdmTime
 };
 
 enum class SignalMode { passbandPsk, singleCarrier, fixedOfdm, adaptiveOfdm };
@@ -87,10 +88,13 @@ struct SignalSnapshot {
     std::vector<ObservedTone> tones;
     double mobileMarginDb = 0;
     CarrierReport carrier;
+    std::vector<CarrierPoint> vectorCarrier;  // Dense taps in the observed PSK window, including pilots.
     CarrierHistory carrierHistory;
     // Constant within a persistence window. Excludes noise draws and packet time.
     std::vector<double> eyeSettings;
     std::uint64_t acquisitionId = 0;
+    // M8 can request a bounded window containing a late anomalous decision.
+    std::size_t focusDecision = 0, firstDecision = 0, firstBit = 0;
 
     void addSignal(SignalNode node, const Signal& input, std::size_t first = 0,
                    std::size_t count = observationSamples);
@@ -135,9 +139,25 @@ private:
     std::uint64_t nextId_ = 0;
 };
 
+// Optional per-packet meter, independent of the UI's rate-limited snapshots.
+struct PacketMeter {
+    std::size_t count = 0, peakIndex = 0;
+    std::optional<std::size_t> firstWrong;
+    double error = 0, energy = 0, peak = 0;
+    void observe(Complex sent, Complex received, bool wrong) {
+        const double e = std::norm(received-sent);
+        if (wrong && !firstWrong) firstWrong = count;
+        if (e > peak) { peak = e; peakIndex = count; }
+        error += e;
+        energy += std::norm(sent);
+        ++count;
+    }
+};
+
 // Optional forensic taps. Values are interleaved float32 I,Q at the actual
 // transmitter, channel and receiver input. No synthetic feedback samples.
 struct PacketIq {
+    std::optional<PacketMeter> meter;
     std::array<std::vector<float>, 3> nodes;
     unsigned mask = 7;
     void append(unsigned node, const Signal& signal, std::size_t skip = 0, std::size_t stride = 0)

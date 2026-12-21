@@ -9,6 +9,7 @@
 #include "bilibili_live.hpp"
 #include "capture_cadence_fixture.hpp"
 #include "signal_panel.hpp"
+#include "vector_scope.hpp"
 #include "signal_report.hpp"
 #include "signal_ui_check.hpp"
 #include "eye_plot.hpp"
@@ -109,6 +110,22 @@ int listCameras(const QString& filename)
     return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit() ? 0 : 3;
 }
 
+bool applyVectorTrigger(m8::Options& settings,const QStringList& options)
+{
+    const auto value=optionValue(options,"vector-trigger");
+    if(value.isEmpty()) return true;
+    if(value=="wrong") settings.vectorTrigger=2;
+    else if(value=="loss") settings.vectorTrigger=4;
+    else if(value=="reject") settings.vectorTrigger=8;
+    else {
+        bool ok=false;
+        settings.evmLimit=value.toDouble(&ok);
+        if(!ok || !(settings.evmLimit>=.01 && settings.evmLimit<=10000)) return false;
+        settings.vectorTrigger=15;
+    }
+    return true;
+}
+
 int fileExperiment(const QStringList& arguments)
 {
     if (arguments.size() < 5) return 2;
@@ -130,8 +147,11 @@ int fileExperiment(const QStringList& arguments)
         request.instrument->setActive(true);
     }
     if (!checkOutputPaths({request.input}, {request.output, request.output + QStringLiteral(".json"), instrumentFile})) return 2;
+    m8::Options settings{options.contains("experiment-full") ? m8::Mode::full : m8::Mode::standard};
+    if(!applyVectorTrigger(settings,options)) return 2;
     if (options.contains("experiment") || options.contains("experiment-full"))
-        m8::Recorder::start(request,{options.contains("experiment-full") ? m8::Mode::full : m8::Mode::standard});
+        m8::Recorder::start(request,settings);
+    else if(settings.vectorTrigger) return 2;
     const auto result = transferFile(request);
     if (!writeMediaReport(request.output + QStringLiteral(".json"), request, result)) return 3;
     if (request.instrument) {
@@ -147,6 +167,12 @@ int fileExperiment(const QStringList& arguments)
                 view.insert("kind","eye");
                 eye.update(copy,psk::EyeStage::timed,false,true,false);
                 view.insert("before_carrier",exportEye(eye));
+            }
+            if(options.contains("vector")) {
+                VectorScope scope(nullptr,false);
+                scope.accept(snapshot);
+                view.insert("vector",scope.report());
+                if(!view.contains("kind")) view.insert("kind","vector");
             }
             if(!writeSignalSnapshot(instrumentFile,copy,0,view)) return 3;
         } else if(result.written) return 3;
@@ -196,6 +222,9 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         || outageMs<100 || outageMs>2000)) return 2;
     request.metricsOnly = flag("metrics-only") || request.carrierTrial;
     const bool experimentRequested = flag("experiment") || flag("experiment-full") || flag("experiment-sync");
+    m8::Options settings{flag("experiment-full") ? m8::Mode::full : m8::Mode::standard};
+    if (flag("experiment-sync")) settings={m8::Mode::synchronized,7,6144};
+    if(!applyVectorTrigger(settings,options) || (settings.vectorTrigger && !experimentRequested)) return 2;
     if (!flag("preview") && (flag("resources") || flag("probe-gateway"))) return 2;
     request.resourceTracking = flag("preview") && (flag("resources") || flag("probe-gateway") || experimentRequested);
     if (experimentRequested && (request.metricsOnly ||
@@ -335,10 +364,8 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
         return save(result);
     }
     const auto recordExperiment = [&] {
-        if (flag("experiment-sync"))
-            m8::Recorder::start(request.media,{m8::Mode::synchronized,7,6144},&request);
-        else if (experimentRequested)
-            m8::Recorder::start(request.media,{flag("experiment-full") ? m8::Mode::full : m8::Mode::standard},&request);
+        if (!experimentRequested) return;
+        m8::Recorder::start(request.media,settings,&request);
     };
     if (!flag("preview")) { recordExperiment(); return save(streamVideo(request)); }
 
@@ -373,7 +400,7 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
     if (request.media.instrument) {
         instrument = std::make_unique<SignalPanel>(request.media.instrument, QFileInfo(instrumentFile).absolutePath(), &display);
         instrument->findChild<QComboBox*>(QStringLiteral("signalView"))->setCurrentIndex(
-            flag("eye") ? 2 : request.media.link.carrier.mode==psk::SyncMode::ideal ? 1 : 8);
+            flag("vector") ? 9 : flag("eye") ? 2 : request.media.link.carrier.mode==psk::SyncMode::ideal ? 1 : 8);
         if (fullscreen) {
             const auto available = display.screen()->availableGeometry();
             instrument->move(available.right() - instrument->width() - 24, available.bottom() - instrument->height() - 24);
@@ -687,6 +714,8 @@ static int runLab(QApplication& app)
         return m8::checkWorkspace(window,arguments.at(2),arguments.at(3));
     if (arguments.value(1) == "--experiment-eye-check" && arguments.size() == 3)
         return m8::checkWorkspace(window,arguments.at(2),{});
+    if (arguments.value(1) == "--experiment-vector-check" && arguments.size() == 4)
+        return m8::checkVectors(window,arguments.at(2),arguments.at(3));
     if (arguments.value(1) == "--experiment-sync-check" && (arguments.size() == 4 || arguments.size() == 5))
         return m8::checkSync(window,arguments.at(2),arguments.at(3),arguments.value(4));
     if (arguments.value(1) == "--experiment" && arguments.size() == 3) {

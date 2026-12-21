@@ -1,4 +1,5 @@
 #include "signal_panel.hpp"
+#include "vector_scope.hpp"
 #include "plot.hpp"
 #include "signal_report.hpp"
 #include "carrier_report.hpp"
@@ -30,8 +31,8 @@ using psk::SignalNode;
 using psk::SignalSnapshot;
 using psk::SignalSource;
 
-enum class View { time, spectrum, eye, constellation, snr, evm, modulation, decisionEvm, carrier, state };
-constexpr const char* viewCodes[]{"time", "spectrum", "eye", "constellation", "snr", "evm", "modulation", "decision-evm","pll"};
+enum class View { time, spectrum, eye, constellation, snr, evm, modulation, decisionEvm, carrier, vector, state };
+constexpr const char* viewCodes[]{"time", "spectrum", "eye", "constellation", "snr", "evm", "modulation", "decision-evm","pll","vector"};
 const QStringList carrierFields{QStringLiteral("鉴相误差"),QStringLiteral("频偏估计"),QStringLiteral("NCO 相位"),
     QStringLiteral("相位观测质量"),QStringLiteral("定时偏移"),QStringLiteral("相对幅度")};
 const QColor teal("#4addcd");
@@ -309,7 +310,7 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
         source_->addItem(signalSourceName(static_cast<SignalSource>(i)), i);
     view_->addItems({QStringLiteral("时域 I/Q"), QStringLiteral("FFT 频谱"), QStringLiteral("眼图"),
         QStringLiteral("判决星座"), QStringLiteral("子载波 SNR"), QStringLiteral("子载波 EVM"), QStringLiteral("子载波调制阶数"),
-        QStringLiteral("判决 EVM"),QStringLiteral("锁相环 · PLL")});
+        QStringLiteral("判决 EVM"),QStringLiteral("锁相环 · PLL"),QStringLiteral("矢量诊断 · 联动")});
     auto* selectors = new QHBoxLayout;
     selectors->addWidget(new QLabel(QStringLiteral("业务")));
     selectors->addWidget(source_, 1);
@@ -386,6 +387,17 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     plot_->setObjectName(QStringLiteral("signalPlot"));
     plot_->enableRealtimeDrawing();
     contents_->addWidget(plot_);
+    vectors_=new VectorScope(contents_,true);
+    vectors_->setObjectName("signalVectors");
+    contents_->addWidget(vectors_);
+    vectors_->pause=[this]{freeze_->setChecked(true);};
+    vectors_->freezeEvent=[this](VectorScope::Frame event) {
+        freeze_->setChecked(true);
+        snapshot_=std::move(event);
+        history_=snapshot_->carrierHistory;
+        updateNodes();
+        redraw(false);
+    };
     auto* graphs = new QHBoxLayout;
     beforePlot_ = new Plot;
     beforePlot_->setObjectName("eyeBeforePlot");
@@ -395,10 +407,20 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     layout->addLayout(graphs, 1);
 
     auto* controls = new QHBoxLayout;
-    auto* scaleHint = new QLabel(QStringLiteral("滚轮缩放，双击复位，星座图悬停查点"));
-    scaleHint->setObjectName(QStringLiteral("muted"));
+    auto* scaleHint = new QLabel(QStringLiteral("滚轮缩放，双击复位，单击星座点联动"));
+    scaleHint->setObjectName("signalHint");
     controls->addWidget(scaleHint);
     controls->addStretch();
+    auto* vectorButton=new QPushButton("矢量诊断");
+    vectorButton->setObjectName("vectorButton");
+    vectorButton->setAutoDefault(false);
+    controls->addWidget(vectorButton);
+    connect(vectorButton,&QPushButton::clicked,this,[this]{view_->setCurrentIndex(int(View::vector));});
+    plot_->probeSelected=[this](std::size_t index){
+        freeze_->setChecked(true);
+        view_->setCurrentIndex(int(View::vector));
+        vectors_->selectDecision(int(index));
+    };
     auto* reset = new QPushButton(QStringLiteral("复位尺度"));
     reset->setObjectName(QStringLiteral("signalResetScale"));
     controls->addWidget(reset);
@@ -425,6 +447,12 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
         }
         updateNodes();
         redraw(false);
+    });
+    connect(view_,&QComboBox::currentIndexChanged,this,[=](int index){
+        const bool vectors=index==int(View::vector);
+        reset->setVisible(!vectors);
+        vectorButton->setVisible(!vectors);
+        scaleHint->setText(vectors?"单击选点并冻结，右侧跟随同一符号":"滚轮缩放，双击复位，单击星座点联动");
     });
     connect(node_, &QComboBox::currentIndexChanged, this, [this] { redraw(false); });
     connect(order_, &QComboBox::currentIndexChanged, this, [this] { redraw(false); });
@@ -482,6 +510,20 @@ void SignalPanel::setFrozen(bool frozen)
     }
 }
 
+void SignalPanel::inspectDecision(psk::SignalSource source,std::uint64_t sequence,std::size_t index)
+{
+    const auto frame=monitor_->latest(source);
+    if(!frame || frame->sequence!=sequence || index>=frame->decisions.size()) return;
+    freeze_->setChecked(true);
+    source_->setCurrentIndex(source_->findData(int(source)));
+    snapshot_=frame;
+    history_=frame->carrierHistory;
+    view_->setCurrentIndex(int(View::vector));
+    updateNodes();
+    redraw(false);
+    vectors_->selectDecision(int(index));
+}
+
 void SignalPanel::refresh()
 {
     if (!isVisible() || freeze_->isChecked()) return;
@@ -516,6 +558,10 @@ void SignalPanel::updateNodes()
     node_->setEnabled(false);
     if (!snapshot_) return;
     const auto view = static_cast<View>(view_->currentIndex());
+    if (view==View::vector) {
+        node_->addItem("判决输入 · 同点联动",int(SignalNode::decision));
+        return;
+    }
     if(view==View::carrier) {
         for(int i=0;i<carrierFields.size();++i) node_->addItem(carrierFields[i],100+i);
         node_->setCurrentIndex(std::max(0,node_->findData(previous)));
@@ -576,6 +622,7 @@ void SignalPanel::redraw(bool keepScale)
     lockEvents_->setVisible(pll);
     export_->setEnabled(static_cast<bool>(snapshot_));
     if (!snapshot_) {
+        vectors_->clear();
         details_->setText(QStringLiteral("等待所选业务采样"));
         measurements_->clear();
         placeholder_->setText(QStringLiteral("打开仪器后运行仿真、发送文件或开始连续传输。"));
@@ -605,6 +652,12 @@ void SignalPanel::redraw(bool keepScale)
         stats.append(QStringLiteral("FFT %1 / CP %2").arg(snapshot.fftSize).arg(snapshot.cyclicPrefix));
     }
     measurements_->setText(stats.join(QStringLiteral("   /   ")));
+
+    if (view==View::vector || vectors_->armed()) vectors_->accept(snapshot_);
+    if (view==View::vector) {
+        contents_->setCurrentWidget(vectors_);
+        return;
+    }
 
     if (eye) {
         const auto stage = static_cast<psk::EyeStage>(node_->currentIndex());
@@ -683,7 +736,9 @@ bool SignalPanel::exportSnapshot(const QString& filename) const
     if (!snapshot_) return false;
     const auto view = static_cast<View>(view_->currentIndex());
     QJsonObject display{{"kind", QString::fromLatin1(viewCodes[view_->currentIndex()])}, {"frozen", freeze_->isChecked()}};
-    if(view==View::carrier) {
+    if(view==View::vector) {
+        display.insert("vector",vectors_->report());
+    } else if(view==View::carrier) {
         display.insert("field",node_->currentText());
     } else if (view==View::eye && snapshot_->samplesPerSymbol && node_->currentIndex()>=0) {
         const auto details=exportEye(eye_);

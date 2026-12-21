@@ -282,6 +282,8 @@ struct Recorder::State {
     std::atomic<int> lost{0};
     std::atomic<bool> limited{false};
     std::atomic<qint64> trigger{-1};
+    unsigned vectorSeen = 0;
+    bool rejected = false;
     bool closing = false, video = false;
     std::thread writer;
     qint64 txOffset = 0, rxOffset = 0, sampleOffset = 0, lastStats = -100000;
@@ -533,6 +535,7 @@ Recorder::Recorder(const MediaRequest& media, Options settings, const StreamRequ
     s->header = {{"k","header"},{"us",0},{"version",PSKLAB_VERSION},{"run_id",media.runId},
         {"utc",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},{"mode",int(settings.mode)},
         {"iq_mask",int(settings.iqMask)},{"limit_mib",settings.limitMiB},{"initial",configJson(media.link)},
+        {"vector_mask",int(settings.vectorTrigger)},{"evm_limit_pct",settings.evmLimit},
         {"cpu",qEnvironmentVariable("PROCESSOR_IDENTIFIER")},{"cores",QThread::idealThreadCount()},
         {"os",QSysInfo::prettyProductName()},{"qt",qVersion()},{"gpu",QString::fromStdString(psk::cudaDevice())},
         {"source_name",QFileInfo(s->source).fileName()},{"source_size",s->source.isEmpty()?0:QFileInfo(s->source).size()},
@@ -567,9 +570,11 @@ bool Recorder::pictures() const { return s->wanted(mediaWindow); }
 
 std::shared_ptr<psk::PacketIq> Recorder::taps() const
 {
-    if (!s->settings.iqMask || !s->wanted(iqWindow)) return {};
+    const auto mask = s->wanted(iqWindow) ? s->settings.iqMask : 0;
+    if (!mask && !s->settings.vectorTrigger) return {};
     auto iq = std::make_shared<psk::PacketIq>();
-    iq->mask = s->settings.iqMask;
+    iq->mask = mask;
+    if (s->settings.vectorTrigger) iq->meter.emplace();
     return iq;
 }
 
@@ -580,7 +585,11 @@ void Recorder::packet(const psk::LinkConfig& link, quint64 revision, quint32 seq
     if (s->limited) return;
     const auto us = s->now();
     const bool valid = frame.valid && frame.finalFrame == last;
-    if (!valid && s->trigger < 0) { s->trigger = us; action(QStringLiteral("首次拒收"),{{"id",qint64(sequence)},{"us",us}}); }
+    if (!valid && !s->rejected) {
+        s->rejected = true;
+        if (!s->settings.vectorTrigger) s->trigger = us;
+        if (!(s->settings.vectorTrigger & 8)) action(QStringLiteral("首次拒收"),{{"id",qint64(sequence)},{"us",us}});
+    }
     if (revision != s->revision) {
         s->revision = revision;
         action(sequence ? QStringLiteral("链路参数生效") : QStringLiteral("首个分组"),
@@ -598,11 +607,54 @@ void Recorder::packet(const psk::LinkConfig& link, quint64 revision, quint32 seq
         {"air0",air0},{"air",s->air},{"delay_ms",delayMs},{"queued",queuedBytes},{"result",verdict(frame,last)}};
     if (retryOf>=0) meta.insert("retry_of",retryOf);
     if (backoffNs>0) meta.insert("backoff_ns",backoffNs);
+    if (iq && iq->meter && iq->meter->energy>0) {
+        const auto& v=*iq->meter;
+        const double rms=100*std::sqrt(v.error/v.energy);
+        QJsonObject metrics{{"rms_pct",rms},{"peak_pct",100*std::sqrt(v.peak*v.count/v.energy)},
+            {"count",number(v.count)},{"peak_index",number(v.peakIndex)}};
+        if (v.firstWrong) metrics.insert("first_wrong",number(*v.firstWrong));
+        unsigned flags=0;
+        if (rms>s->settings.evmLimit) flags|=1;
+        if (v.firstWrong) flags|=2;
+        if (frame.carrier.losses) flags|=4;
+        if (!valid) flags|=8;
+        flags &= s->settings.vectorTrigger;
+        metrics.insert("flags",int(flags));
+        // Record the first occurrence of each class. Keep the rolling IQ
+        // window centred on the first armed event, including corrected errors.
+        const auto fresh=flags & ~s->vectorSeen;
+        if (fresh) {
+            if (s->trigger<0) s->trigger=us;
+            s->vectorSeen|=fresh;
+            // One packet can contain e.g. a slip, a bad decision and a later
+            // error peak. Give each event its own unambiguous cursor.
+            const auto mark=[&](QString name,std::size_t focus) {
+                if(!metrics.contains("focus")) metrics.insert("focus",number(focus));
+                auto event=metrics;
+                event.insert("focus",number(focus));
+                action(name,{{"id",qint64(sequence)},{"us",us},{"vector",event}});
+            };
+            if (fresh&4) {
+                auto focus=v.peakIndex;
+                for (const auto& p:frame.carrier.points) {
+                    if (p.state!=psk::LockState::lost || !p.symbol) continue;
+                    const auto k=p.symbol-1;
+                    focus=std::min(v.count-1,link.mode==psk::PhysicalLink::singleCarrier ? k-k/9 : k*36);
+                    break;
+                }
+                mark(QStringLiteral("失锁"),focus);
+            }
+            if (fresh&2) mark(QStringLiteral("码元误判"),*v.firstWrong);
+            if (fresh&1) mark(QStringLiteral("EVM 超限"),v.peakIndex);
+            if (fresh&8) mark(QStringLiteral("首次拒收"),v.firstWrong.value_or(v.peakIndex));
+        }
+        meta.insert("vector",metrics);
+    }
     s->push({std::move(meta),body,{}});
     s->sampleOffset += frame.samples;
     if (retryOf<0) s->txOffset += bytes.size();
     s->rxOffset += body.size()-bytes.size();
-    if (iq) {
+    if (iq && iq->mask) {
         QJsonArray counts;
         for (const auto& node : iq->nodes) counts.append(number(node.size()/2));
         s->push({{{"k","iq"},{"us",us},{"id",qint64(sequence)},{"counts",counts}},iqBytes(*iq),{}});

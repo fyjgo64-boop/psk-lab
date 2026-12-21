@@ -44,7 +44,7 @@ if(PSKLAB_GUI)
         src/stream.cpp src/bilibili_live.cpp src/live_page.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
         src/native_preview.cpp src/experiment.cpp src/experiment_page.cpp src/radio_controls.cpp src/carrier_report.cpp
         src/services.cpp src/services_page.cpp src/system_probe.cpp src/resource_trace.cpp src/resource_panel.cpp src/resource_check.cpp
-        src/signal_panel.cpp src/signal_report.cpp src/signal_ui_check.cpp src/eye_plot.cpp
+        src/signal_panel.cpp src/signal_report.cpp src/signal_ui_check.cpp src/eye_plot.cpp src/vector_scope.cpp
     )
     target_link_libraries(PSKLab PRIVATE psk_core Qt6::Widgets Qt6::Concurrent Qt6::Network)
     if(WIN32)

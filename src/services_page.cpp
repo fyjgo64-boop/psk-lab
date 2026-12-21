@@ -511,6 +511,7 @@ int checkUi(QWidget& window, const QString& screenshot)
     if (!folder.isValid()) return 3;
     qputenv("PSKLAB_EXPERIMENT_DIR",folder.path().toUtf8());
     main.findChild<QComboBox*>("m8Recording")->setCurrentIndex(1);
+    main.findChild<QComboBox*>("m8VectorTrigger")->setCurrentIndex(3);
     page->findChild<QComboBox*>("radioModel")->setCurrentIndex(2);
     page->findChild<QComboBox*>("carrierMode")->setCurrentIndex(2);
     page->findChild<QDoubleSpinBox*>("carrierHz")->setValue(350);
@@ -538,6 +539,8 @@ int checkUi(QWidget& window, const QString& screenshot)
         || archive->packets.isEmpty() || archive->load(archive->packets.last(),false).fields.value("queued").toInteger()<=0) return 7;
     const auto check=m8::checkWorkspace(main,state.experiment,folder.filePath("replay.png"));
     if (check) return 20+check;
+    const auto linked=m8::checkVectors(main,state.experiment,folder.filePath("vectors.json"));
+    if (linked) return 60+linked;
     main.selectPage(5);
     page->findChild<QSpinBox*>("serviceSeconds")->setValue(0);
     main.findChild<QComboBox*>("m8Recording")->setCurrentIndex(0);
