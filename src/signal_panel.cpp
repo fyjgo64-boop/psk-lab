@@ -3,6 +3,8 @@
 #include "signal_report.hpp"
 #include "carrier_report.hpp"
 #include "eye_plot.hpp"
+#include "psklab/link.hpp"
+#include "psklab/constellation.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -41,14 +43,9 @@ struct Chart {
     QString xLabel;
     QString yLabel;
     QVector<Trace> traces;
+    int measured = 0;
+    std::optional<double> nominalEvm = {};
 };
-
-const psk::ObservedSignal* waveform(const SignalSnapshot& data, SignalNode node)
-{
-    const auto it = std::find_if(data.waveforms.begin(), data.waveforms.end(),
-                                 [node](const auto& candidate) { return candidate.node == node; });
-    return it == data.waveforms.end() ? nullptr : &*it;
-}
 
 Chart timeChart(const psk::ObservedSignal& signal, double rate)
 {
@@ -85,24 +82,62 @@ Chart spectrumChart(const psk::ObservedSignal& signal, double rate)
     return chart;
 }
 
-Chart constellationChart(const SignalSnapshot& data, SignalNode node)
+QColor constellationColor(int order)
 {
-    const bool before = node == SignalNode::fftBefore;
-    Chart chart{before ? QStringLiteral("数据子载波 FFT 原始复数输出")
-                       : QStringLiteral("判决器输入与同位置的发送参考"),
-        QStringLiteral("同相 I"), QStringLiteral("正交 Q"), {}};
-    Trace received{QStringLiteral("观测"), teal, {}, Qt::SolidLine, true, true};
-    Trace reference{QStringLiteral("参考"), amber, {}, Qt::DashLine, true, true};
-    for (const auto& point : data.decisions) {
-        const auto observed = before ? point.beforeEqualization : point.received;
-        received.points.emplace_back(observed.real(), observed.imag());
-        if (!before && data.evmReferenceGain) {
-            const auto ideal = point.sent * *data.evmReferenceGain;
-            reference.points.emplace_back(ideal.real(), ideal.imag());
+    switch (order) {
+    case 2: return QColor("#ff8879");
+    case 4: return blue;
+    case 8: return QColor("#f292d5");
+    case 64: return QColor("#b4dd79");
+    case 256: return QColor("#7dd5ff");
+    default: return teal;
+    }
+}
+
+Chart constellationChart(const SignalSnapshot& data, SignalNode node, int order)
+{
+    const bool fft = node == SignalNode::fftBefore;
+    const bool timed = node == SignalNode::timedBeforeCarrier;
+    Chart chart{{}, QStringLiteral("同相 I"), QStringLiteral("正交 Q"), {}};
+    const auto values = psk::measureConstellation(data,node,order);
+    chart.measured = static_cast<int>(values.count);
+    chart.nominalEvm = values.nominalEvmPercent;
+    Trace reference{QStringLiteral("标称点"), amber, {}};
+    reference.reference = true;
+    for (const auto& [m, samples] : values.groups) {
+        Trace trace;
+        trace.name = m ? modulationOrderName(m) : QStringLiteral("观测");
+        trace.modulationOrder = m;
+        trace.color = data.mode == psk::SignalMode::adaptiveOfdm ? constellationColor(m) : teal;
+        trace.points.reserve(samples.size());
+        trace.probes.reserve(samples.size());
+        for (const auto& sample : samples) {
+            const auto& point = data.decisions[sample.decision];
+            trace.points.emplace_back(sample.value.real(), sample.value.imag());
+            Trace::Probe marker{sample.decision,point.symbol,point.tone,{}};
+            if (node == SignalNode::decision || node == SignalNode::fftAfter)
+                marker.sent = QPointF(point.sent.real(),point.sent.imag());
+            trace.probes.append(marker);
+        }
+        chart.traces.append(std::move(trace));
+        if (!fft) {
+            // Use the transmitter's full alphabet, including words absent in short BCD bursts.
+            for (const auto z : psk::constellationAlphabet(m)) reference.points.emplace_back(z.real(), z.imag());
         }
     }
     if (!reference.points.isEmpty()) chart.traces.append(std::move(reference));
-    chart.traces.append(std::move(received));
+    chart.detail = QStringLiteral("%1 点 · I/Q 等比例").arg(chart.measured);
+    if (fft) chart.detail += QStringLiteral(" · 数据子载波原始 FFT 输出，尚未均衡");
+    else if (timed) chart.detail += QStringLiteral(" · 与校正前眼图同一抽样时刻");
+    else if (node == SignalNode::txNominal || node == SignalNode::rxNominal)
+        chart.detail += QStringLiteral(" · 按标称码元中心抽样");
+    else if (chart.nominalEvm) {
+        chart.detail += QStringLiteral(" · 原始 EVM %1%").arg(*chart.nominalEvm,0,'f',2);
+        if (data.mode == psk::SignalMode::passbandPsk) {
+            const auto fitted = data.evm();
+            if (fitted) chart.detail += QStringLiteral(" · 拟合后 %1%").arg(*fitted,0,'f',2);
+        }
+    }
     return chart;
 }
 
@@ -187,14 +222,14 @@ Chart carrierChart(const SignalSnapshot& data,int field)
     return chart;
 }
 
-Chart chartFor(const SignalSnapshot& data, View view, SignalNode node)
+Chart chartFor(const SignalSnapshot& data, View view, SignalNode node, int order = 0)
 {
     if(view==View::state) return carrierChart(data,-1);
     if(view==View::carrier) return carrierChart(data,0);
-    if (view == View::constellation) return constellationChart(data, node);
+    if (view == View::constellation) return constellationChart(data, node, order);
     if (view == View::decisionEvm) return decisionEvmChart(data);
     if (view >= View::snr) return toneChart(data, view);
-    const auto* signal = waveform(data, node);
+    const auto* signal = data.waveform(node);
     if (!signal) return {};
     if (view == View::time) return timeChart(*signal, data.sampleRate);
     if (view == View::spectrum) return spectrumChart(*signal, data.sampleRate);
@@ -208,9 +243,20 @@ QString eyeReason()
 
 } // namespace
 
+void drawConstellation(Plot& plot, const SignalSnapshot& signal, SignalNode node,
+                       const QString& title, bool keepScale, int order)
+{
+    auto chart = constellationChart(signal,node,order);
+    if (!chart.measured && order)
+        chart.detail = QStringLiteral("本快照没有分配 %1 的数据子载波").arg(modulationOrderName(order));
+    plot.setAccessibleDescription(chart.detail);
+    plot.setPlot(title,chart.detail,chart.xLabel,chart.yLabel,std::move(chart.traces),{},false,keepScale,Plot::Axes::iq);
+}
+
 void drawRecordedSignal(Plot& plot, const psk::SignalSnapshot& signal, int view,
                         psk::SignalNode node, const QString& title, bool keepScale)
 {
+    if (view == int(View::constellation)) return drawConstellation(plot,signal,node,title,keepScale);
     auto chart = chartFor(signal,static_cast<View>(view),node);
     if (view == int(View::carrier) || view == int(View::state)) {
         if (signal.carrier.points.empty()) {
@@ -234,7 +280,7 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
                          std::function<std::optional<SignalSource>()> activeSource)
     : QDialog(parent, Qt::Window), monitor_(std::move(monitor)), root_(std::move(outputRoot)),
       activeSource_(std::move(activeSource)),
-      source_(new QComboBox(this)), view_(new QComboBox(this)), node_(new QComboBox(this)),
+      source_(new QComboBox(this)), view_(new QComboBox(this)), node_(new QComboBox(this)), order_(new QComboBox(this)),
       details_(new QLabel(this)), measurements_(new QLabel(this)), placeholder_(new QLabel(this)),
       contents_(new QStackedWidget(this)), plot_(new Plot(this)),
       freeze_(new QPushButton(QStringLiteral("冻结快照"), this)), export_(new QPushButton(QStringLiteral("导出 JSON"), this)),
@@ -254,6 +300,10 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     source_->setObjectName(QStringLiteral("signalSource"));
     view_->setObjectName(QStringLiteral("signalView"));
     node_->setObjectName(QStringLiteral("signalNode"));
+    order_->setObjectName(QStringLiteral("constellationOrder"));
+    order_->setToolTip(QStringLiteral("按当前分组的数据子载波筛选。筛选不改变链路选阶和整帧统计。"));
+    order_->addItem(QStringLiteral("全部阶数"), 0);
+    for (int m : {2,4,8,16,64,256}) order_->addItem(modulationOrderName(m), m);
     source_->addItem(QStringLiteral("自动跟随"), -1);
     for (int i = 0; i < static_cast<int>(SignalSource::count); ++i)
         source_->addItem(signalSourceName(static_cast<SignalSource>(i)), i);
@@ -267,6 +317,7 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     selectors->addWidget(view_, 1);
     selectors->addWidget(new QLabel(QStringLiteral("节点")));
     selectors->addWidget(node_, 1);
+    selectors->addWidget(order_);
     layout->addLayout(selectors);
 
     details_->setObjectName(QStringLiteral("signalDetails"));
@@ -344,7 +395,7 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     layout->addLayout(graphs, 1);
 
     auto* controls = new QHBoxLayout;
-    auto* scaleHint = new QLabel(QStringLiteral("滚轮缩放坐标，双击复位"));
+    auto* scaleHint = new QLabel(QStringLiteral("滚轮缩放，双击复位，星座图悬停查点"));
     scaleHint->setObjectName(QStringLiteral("muted"));
     controls->addWidget(scaleHint);
     controls->addStretch();
@@ -376,6 +427,7 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
         redraw(false);
     });
     connect(node_, &QComboBox::currentIndexChanged, this, [this] { redraw(false); });
+    connect(order_, &QComboBox::currentIndexChanged, this, [this] { redraw(false); });
     connect(reset, &QPushButton::clicked, plot_, &Plot::resetScale);
     connect(reset, &QPushButton::clicked, lockPlot_, &Plot::resetScale);
     connect(reset, &QPushButton::clicked, beforePlot_, &Plot::resetScale);
@@ -486,7 +538,13 @@ void SignalPanel::updateNodes()
             add(SignalNode::fftBefore);
             add(SignalNode::fftAfter);
             preferred = static_cast<int>(SignalNode::fftAfter);
-        } else add(SignalNode::decision);
+        } else {
+            add(SignalNode::txNominal);
+            add(SignalNode::rxNominal);
+            add(SignalNode::timedBeforeCarrier);
+            add(SignalNode::decision);
+            preferred = static_cast<int>(SignalNode::decision);
+        }
     } else if (view == View::decisionEvm) {
         add(snapshot_->fftSize ? SignalNode::fftAfter : SignalNode::decision);
     } else if (view >= View::snr && snapshot_->fftSize) add(SignalNode::dataTones);
@@ -499,6 +557,9 @@ void SignalPanel::updateNodes()
 
 void SignalPanel::redraw(bool keepScale)
 {
+    const auto view = static_cast<View>(view_->currentIndex());
+    const bool adaptive = snapshot_ && snapshot_->mode == psk::SignalMode::adaptiveOfdm;
+    order_->setVisible(view == View::constellation && adaptive);
     const bool eye = snapshot_ && view_->currentIndex()==int(View::eye)
         && snapshot_->samplesPerSymbol>0 && node_->currentIndex()>=0;
     plot_->setToolTip({});
@@ -527,8 +588,10 @@ void SignalPanel::redraw(bool keepScale)
              snapshot.frameValid ? QStringLiteral("通信帧") : QStringLiteral("仿真轮次"))
         .arg(snapshot.sequence).arg(snapshot.sampleRate, 0, 'g', 9).arg(signalTimestamp(snapshot)));
     const auto evm = snapshot.evm();
-    QStringList stats{evm ? QStringLiteral("RMS EVM %1%").arg(*evm, 0, 'f', 2) : QStringLiteral("EVM 无有效参考"),
-        QStringLiteral("%1 个判决点").arg(snapshot.decisions.size()),
+    const auto metric = snapshot.mode == psk::SignalMode::passbandPsk
+        ? QStringLiteral("判决端拟合 EVM") : QStringLiteral("判决端 RMS EVM");
+    QStringList stats{evm ? QStringLiteral("%1 %2%").arg(metric).arg(*evm, 0, 'f', 2) : QStringLiteral("EVM 无有效参考"),
+        QStringLiteral("快照共 %1 个判决点").arg(snapshot.decisions.size()),
         QStringLiteral("误码 %1 / %2").arg(snapshot.bitErrors).arg(snapshot.wireBits)};
     if (snapshot.frameValid) stats.append(*snapshot.frameValid ? QStringLiteral("帧校验通过") : QStringLiteral("帧校验失败"));
     if (snapshot.modulationOrder) stats.append(modulationOrderName(snapshot.modulationOrder));
@@ -592,7 +655,6 @@ void SignalPanel::redraw(bool keepScale)
         return;
     }
 
-    const auto view = static_cast<View>(view_->currentIndex());
     if (node_->currentIndex() < 0) {
         placeholder_->setText(view == View::eye ? eyeReason()
             : QStringLiteral("当前业务使用单载波。子载波参数适用于固定或自适应 OFDM。"));
@@ -600,6 +662,11 @@ void SignalPanel::redraw(bool keepScale)
         return;
     }
     const auto node = static_cast<SignalNode>(node_->currentData().toInt());
+    if (view == View::constellation) {
+        contents_->setCurrentWidget(plot_);
+        return drawConstellation(*plot_,snapshot,node,signalNodeName(node,snapshot.mode),keepScale,
+                                 adaptive ? order_->currentData().toInt() : 0);
+    }
     auto chart = chartFor(snapshot, view, node);
     if (chart.traces.isEmpty() || chart.traces.front().points.isEmpty()) {
         placeholder_->setText(QStringLiteral("采样窗口内没有完整的绘图数据。"));
@@ -629,7 +696,18 @@ bool SignalPanel::exportSnapshot(const QString& filename) const
         display.insert("visible_domain",QJsonArray{domain.left(),domain.right(),domain.top(),domain.bottom()});
     } else if (node_->currentIndex() >= 0) {
         const auto node = static_cast<SignalNode>(node_->currentData().toInt());
-        const auto chart = chartFor(*snapshot_, view, node);
+        const int order = snapshot_->mode == psk::SignalMode::adaptiveOfdm ? order_->currentData().toInt() : 0;
+        const auto chart = chartFor(*snapshot_, view, node, order);
+        if (view == View::constellation) {
+            display.insert("equal_iq_scale",true);
+            display.insert("order_filter",order);
+            display.insert("observed_count",chart.measured);
+            display.insert("nominal_evm_percent",chart.nominalEvm ? QJsonValue(*chart.nominalEvm) : QJsonValue(QJsonValue::Null));
+            if (node == SignalNode::timedBeforeCarrier || node == SignalNode::rxNominal)
+                display.insert("sample_source",signalNodeCode(snapshot_->preCarrierNode()));
+            if (node == SignalNode::txNominal)
+                display.insert("sample_source",signalNodeCode(snapshot_->shapedNode()));
+        }
         display.insert(QStringLiteral("node"), signalNodeCode(node));
         display.insert(QStringLiteral("x_label"), chart.xLabel);
         display.insert(QStringLiteral("y_label"), chart.yLabel);
@@ -637,7 +715,17 @@ bool SignalPanel::exportSnapshot(const QString& filename) const
         for (const auto& trace : chart.traces) {
             QJsonArray points;
             for (const auto& point : trace.points) points.append(QJsonArray{point.x(), point.y()});
-            traces.append(QJsonObject{{"name", trace.name}, {"xy", points}});
+            QJsonObject row{{"name", trace.name}, {"xy", points}};
+            if (view == View::constellation) {
+                row.insert("role",trace.reference ? "nominal" : "observed");
+                if (!trace.reference) {
+                    row.insert("modulation_order",trace.modulationOrder);
+                    QJsonArray indices;
+                    for (const auto& probe : trace.probes) indices.append(static_cast<qint64>(probe.decision));
+                    row.insert("decision_indices",indices);
+                }
+            }
+            traces.append(row);
         }
         display.insert(QStringLiteral("traces"), traces);
         if (contents_->currentWidget() == plot_) {

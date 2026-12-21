@@ -21,7 +21,7 @@ enum class SignalSource {
 
 enum class SignalNode {
     baseband, txLowPass, transmitted, channel, rxBandPass, mixed, rxLowPass, rxMatched, rxFftInput,
-    fftBefore, fftAfter, decision, dataTones, rxBeforeCarrier
+    fftBefore, fftAfter, decision, dataTones, rxBeforeCarrier, timedBeforeCarrier, txNominal, rxNominal
 };
 
 enum class SignalMode { passbandPsk, singleCarrier, fixedOfdm, adaptiveOfdm };
@@ -94,6 +94,9 @@ struct SignalSnapshot {
 
     void addSignal(SignalNode node, const Signal& input, std::size_t first = 0,
                    std::size_t count = observationSamples);
+    const ObservedSignal* waveform(SignalNode node) const;
+    SignalNode preCarrierNode() const;
+    SignalNode shapedNode() const;
     std::optional<double> evm(int tone = 0) const;
 };
 

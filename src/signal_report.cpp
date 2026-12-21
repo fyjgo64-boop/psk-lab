@@ -28,7 +28,8 @@ constexpr Label nodes[]{{"baseband", "数字基带"}, {"tx-low-pass", "发送低
     {"channel", "信道输出"}, {"rx-band-pass", "接收带通"}, {"mixer", "相干解调"}, {"rx-low-pass", "接收低通"},
     {"rx-matched", "接收匹配滤波"}, {"rx-fft-input", "去 CP 后 FFT 输入"}, {"fft-before", "FFT 均衡前"},
     {"fft-after", "均衡后判决"}, {"decision", "判决输入"}, {"data-tones", "数据子载波"},
-    {"rx-before-carrier", "匹配滤波 · 粗频偏校正前"}};
+    {"rx-before-carrier", "匹配滤波 · 粗频偏校正前"}, {"timed-before-carrier", "载波校正前 · 定时抽样"},
+    {"tx-nominal", "发送成形 · 标称时钟"}, {"rx-nominal", "接收滤波 · 标称时钟"}};
 
 QJsonArray iq(psk::Complex sample)
 {

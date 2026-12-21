@@ -4,6 +4,7 @@
 #include "diagnostics.hpp"
 #include "live_page.hpp"
 #include "signal_panel.hpp"
+#include "signal_report.hpp"
 #include "eye_plot.hpp"
 
 #include <QButtonGroup>
@@ -546,17 +547,19 @@ QWidget* Window::buildLab()
     });
     auto* paired = row();
     constellation_ = new Plot;
+    constellation_->setObjectName(QStringLiteral("courseConstellation"));
     eye_ = new Plot;
     eye_->setObjectName("courseEye");
     paired->addWidget(constellation_, 1);
     paired->addWidget(eye_, 1);
-    syncLayout->addLayout(paired, 1);
+    syncLayout->addLayout(paired, 3);
     eyeStats_ = label({}, "muted");
     eyeStats_->setWordWrap(true);
     eyeStats_->setToolTip(eyeHelp());
     syncLayout->addWidget(eyeStats_);
     tracking_ = new Plot;
-    syncLayout->addWidget(tracking_, 1);
+    tracking_->setMinimumHeight(176);
+    syncLayout->addWidget(tracking_, 2);
     labViews_->addWidget(sync);
 
     spectrumStudyView_ = new QWidget;
@@ -919,27 +922,17 @@ void Window::updateSync()
 {
     if (!hasRun()) return;
     const auto& run = observations_.run;
-    const auto& samples = run.constellation;
-    QVector<QPointF> ideal;
-    QVector<QPointF> received;
-    double limit = 1.16;
-    for (int k = 0; k < static_cast<int>(run.config.modulation); ++k) {
-        const auto symbol = psk::pskSymbol(static_cast<unsigned>(k), run.config.modulation);
-        ideal.emplace_back(symbol.real(), symbol.imag());
-    }
-    for (const auto sample : samples) {
-        received.emplace_back(sample.real(), sample.imag());
-        limit = std::max(limit, 1.1 * std::max(std::abs(sample.real()), std::abs(sample.imag())));
-    }
-    constellation_->setPlot(QStringLiteral("星座图"), QStringLiteral("%1 个判决样点 · EVM %2%")
-        .arg(samples.size()).arg(run.evmPercent, 0, 'f', 1),
-        QStringLiteral("同相 I"), QStringLiteral("正交 Q"), {{QStringLiteral("理想"), blue, ideal, Qt::DashLine, true, true},
-            {QStringLiteral("接收"), teal, received, Qt::SolidLine, true, true}}, QRectF(-limit, -limit, 2 * limit, 2 * limit));
     psk::SignalSnapshot snapshot;
     snapshot.captureId = snapshot.sequence = runSequence_;
     psk::observePassband(snapshot, run);
     const bool live = run.recoveredId.empty();
-    courseEye_.update(snapshot,static_cast<psk::EyeStage>(eyeStage_->currentIndex()),
+    const auto stage = static_cast<psk::EyeStage>(eyeStage_->currentIndex());
+    const auto node = stage == psk::EyeStage::transmit ? psk::SignalNode::txNominal
+                    : stage == psk::EyeStage::input ? psk::SignalNode::rxNominal
+                    : stage == psk::EyeStage::timed ? psk::SignalNode::timedBeforeCarrier
+                    : psk::SignalNode::decision;
+    drawConstellation(*constellation_,snapshot,node,QStringLiteral("星座图 · ")+signalNodeName(node,snapshot.mode),live);
+    courseEye_.update(snapshot,stage,
                       eyeAxis_->currentIndex()==1,false,live);
     drawEye(*eye_,courseEye_,live);
     eyeStats_->setText(eyeSummary(courseEye_));

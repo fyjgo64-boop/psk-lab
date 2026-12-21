@@ -12,6 +12,8 @@ class QPushButton;
 class QStackedWidget;
 class QTimer;
 class Plot;
+void drawConstellation(Plot& plot, const psk::SignalSnapshot& signal, psk::SignalNode node,
+                       const QString& title, bool keepScale, int order = 0);
 void drawRecordedSignal(Plot& plot, const psk::SignalSnapshot& signal, int view,
                         psk::SignalNode node, const QString& title, bool keepScale);
 
@@ -39,6 +41,7 @@ private:
     QComboBox* source_;
     QComboBox* view_;
     QComboBox* node_;
+    QComboBox* order_;
     QLabel* details_;
     QLabel* measurements_;
     QLabel* placeholder_;

@@ -11,6 +11,12 @@
 #include <optional>
 
 struct Trace {
+    struct Probe {
+        std::size_t decision;
+        std::size_t symbol;
+        int tone;
+        std::optional<QPointF> sent;
+    };
     QString name;
     QColor color;
     QVector<QPointF> points;
@@ -18,16 +24,20 @@ struct Trace {
     bool dots = false;
     bool dotOnly = false;
     bool stems = false;
+    bool reference = false;
+    int modulationOrder = 0;
+    QVector<Probe> probes;
 };
 
 class Plot final : public QWidget {
 public:
+    enum class Axes { independent, iq };
     explicit Plot(QWidget* parent = nullptr);
     static QRectF dataExtent(const QVector<Trace>& traces);
 
     void setPlot(const QString& title, const QString& subtitle, const QString& xLabel, const QString& yLabel,
                  QVector<Trace> traces, std::optional<QRectF> domain = {}, bool logLabels = false,
-                 bool keepScale = false);
+                 bool keepScale = false, Axes axes = Axes::independent);
     void resetScale();
     void setDensity(QImage image) { density_ = std::move(image); update(); }
     QRectF visibleDomain() const { return view_; }
@@ -45,6 +55,7 @@ private:
     QRectF graphRect() const;
     QPointF toScreen(const QPointF& point, const QRectF& plot) const;
     QPointF toData(const QPointF& point, const QRectF& plot) const;
+    bool paintProbe(QPainter& painter, const QRectF& plot) const;
 
     QString title_;
     QString subtitle_;
@@ -56,6 +67,7 @@ private:
     QRectF view_;
     std::optional<QPointF> cursor_;
     bool logLabels_ = false;
+    Axes axes_ = Axes::independent;
     bool realtimeDrawing_ = false;
     double peakPaintMs_ = 0;
 };

@@ -10,6 +10,9 @@ constexpr std::size_t payloadBytes = 1024;
 constexpr double nominalLinkBandwidthFraction = 0.625;
 enum class PhysicalLink { singleCarrier, fixedOfdm, adaptiveOfdm };
 
+// Indexed by the Gray word. Unknown orders have no reference alphabet.
+const Signal& constellationAlphabet(int order);
+
 struct LinkConfig {
     PhysicalLink mode = PhysicalLink::fixedOfdm;
     Psk modulation = Psk::qpsk;

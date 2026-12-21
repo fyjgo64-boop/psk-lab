@@ -436,12 +436,11 @@ void scrambleOfdm(Bits& bits)
     for (std::size_t i = 0; i < bits.size(); ++i) bits[i] ^= mask[i];
 }
 
-Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, double fading,
-           SignalSnapshot* observation, PacketIq* iq, Signal* noise)
+constexpr std::array<int, 6> widths{1, 2, 3, 4, 6, 8};
+
+const auto& symbolTable()
 {
-    constexpr std::size_t symbolSamples = fftSize + prefix;
-    constexpr std::array<int, 6> widths{1, 2, 3, 4, 6, 8};
-    static const auto symbols = [widths] {
+    static const auto symbols = [] {
         std::array<Signal, 9> table;
         for (const auto width : widths) {
             auto& words = table[width];
@@ -453,6 +452,14 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
         }
         return table;
     }();
+    return symbols;
+}
+
+Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, double fading,
+           SignalSnapshot* observation, PacketIq* iq, Signal* noise)
+{
+    constexpr std::size_t symbolSamples = fftSize + prefix;
+    const auto& symbols = symbolTable();
     static const auto trainingBins = [] {
         Signal bins(fftSize);
         const auto pilotBits = randomBits(usedTones, 0x655e);
@@ -721,6 +728,13 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
 }
 
 } // namespace
+
+const Signal& constellationAlphabet(int order)
+{
+    for (int width : widths)
+        if (order == (1 << width)) return symbolTable()[width];
+    return symbolTable()[0];
+}
 
 Delivery transmit(const LinkConfig& config, const std::vector<std::uint8_t>& payload,
                   std::uint32_t sequence, bool finalFrame, PacketObservation observation)

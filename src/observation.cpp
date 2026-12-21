@@ -15,6 +15,23 @@ void SignalSnapshot::addSignal(SignalNode node, const Signal& input, std::size_t
     waveforms.push_back({node, first, Signal(begin, begin + static_cast<std::ptrdiff_t>(length))});
 }
 
+const ObservedSignal* SignalSnapshot::waveform(SignalNode node) const
+{
+    for (const auto& signal : waveforms) if (signal.node == node) return &signal;
+    return nullptr;
+}
+
+SignalNode SignalSnapshot::preCarrierNode() const
+{
+    if (mode == SignalMode::passbandPsk) return SignalNode::rxLowPass;
+    return waveform(SignalNode::rxBeforeCarrier) ? SignalNode::rxBeforeCarrier : SignalNode::rxMatched;
+}
+
+SignalNode SignalSnapshot::shapedNode() const
+{
+    return mode == SignalMode::passbandPsk ? SignalNode::txLowPass : SignalNode::transmitted;
+}
+
 std::optional<double> SignalSnapshot::evm(int tone) const
 {
     if (!evmReferenceGain) return {};

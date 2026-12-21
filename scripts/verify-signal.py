@@ -150,6 +150,56 @@ def check_snapshot(data, business, mode, sample_rate, frames=None, valid=True):
         assert stats["modulation_order"] == expected
 
 
+def check_constellation(data):
+    view, decisions = data["view"], data["decisions"]
+    assert view["kind"] == "constellation" and view["equal_iq_scale"]
+    x0, x1, y0, y1 = view["visible_domain"]
+    assert -x0 == x1 == -y0 == y1 and x1 >= 1.25
+    node, order = view["node"], view["order_filter"]
+    allocation = {tone["index"]: tone["modulation_order"] for tone in data["data_tones"]}
+    groups = {}
+    for i, d in enumerate(decisions):
+        m = allocation.get(d["tone"], data["modulation_order"])
+        if not order or m == order:
+            groups.setdefault(m, []).append(i)
+    traces = [t for t in view["traces"] if t["role"] == "observed"]
+    assert [t["modulation_order"] for t in traces] == sorted(groups)
+    measured, references = [], []
+    if "sample_source" in view:
+        raw = next(s for s in data["signals"] if s["node"] == view["sample_source"])
+        samples = list(map(iq, raw["iq"]))
+    for trace in traces:
+        m = trace["modulation_order"]
+        assert trace["decision_indices"] == groups[m] and len(trace["xy"]) == len(groups[m])
+        for index, xy in zip(trace["decision_indices"], trace["xy"]):
+            d = decisions[index]
+            if "sample_source" in view:
+                at = d["sample_index" if node == "timed-before-carrier" else "nominal_sample"] - raw["first_sample"]
+                assert 0 <= at <= len(samples)-1
+                j = math.floor(at)
+                expected = samples[j] + (at-j)*(samples[min(j+1, len(samples)-1)]-samples[j])
+            else:
+                expected = iq(d["fft_before_iq" if node == "fft-before" else "decision_iq"])
+            assert abs(iq(xy)-expected) < 1e-10 and max(map(abs, xy)) < x1
+            measured.append(d)
+        if node == "fft-before":
+            continue
+        if m == 2:
+            references.extend([-1, 1])
+        elif m <= 8:
+            references.extend(cmath.exp(1j*math.pi*(2*k+1)/m) for k in range(m))
+        else:
+            axis = range(1-math.isqrt(m), math.isqrt(m), 2)
+            references.extend(complex(x, y)/math.sqrt(2*(m-1)/3) for x in axis for y in axis)
+    actual = [iq(z) for t in view["traces"] if t["role"] == "nominal" for z in t["xy"]]
+    assert len(measured) == view["observed_count"] and len(actual) == len(references)
+    assert all(min(abs(z-a) for a in actual) < 1e-10 for z in references)
+    if measured and node in ("decision", "fft-after"):
+        assert math.isclose(view["nominal_evm_percent"], evm(measured, 1), abs_tol=1e-10)
+    else:
+        assert view["nominal_evm_percent"] is None
+
+
 def check_ui(directory):
     def load(suffix):
         return read(directory / f"ui-{suffix}.json")
@@ -195,6 +245,19 @@ def check_ui(directory):
     assert before["capture_id"] == after["capture_id"]
     assert before["view"]["node"] == "fft-before" and after["view"]["node"] == "fft-after"
     assert before["view"]["traces"] != after["view"]["traces"]
+    for data in (pro, before, after, load("iq-90-before"), load("iq-90-after"), load("iq-90-tx"), load("iq-90-rx"),
+                 load("iq-single-before"), load("iq-single-after")):
+        check_constellation(data)
+    for order in (8, 16, 256):
+        selected = load("iq-order-" + str(order))
+        assert selected["capture_id"] == after["capture_id"] and selected["decisions"] == after["decisions"]
+        assert selected["view"]["order_filter"] == order and selected["view"]["frozen"]
+        check_constellation(selected)
+    pre, post = load("iq-90-before"), load("iq-90-after")
+    assert pre["capture_id"] == post["capture_id"] == load("eye-90")["capture_id"]
+    before_i = [z[0] for z in pre["view"]["traces"][0]["xy"]]
+    after_i = [z[0] for z in post["view"]["traces"][0]["xy"]]
+    assert sum(map(abs, before_i))/len(before_i) < .05 and sum(map(abs, after_i))/len(after_i) > .95
     for kind, field in (("snr", "snr_db"), ("evm", "evm_percent"), ("modulation", "modulation_order")):
         data = load("ofdm-" + kind)
         assert data["capture_id"] == after["capture_id"] and data["view"]["node"] == "data-tones"

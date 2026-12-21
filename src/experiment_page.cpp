@@ -973,7 +973,7 @@ void Page::refreshPlots(bool keepScale)
         break;
     case 3:
         if (!single) draw(tx_,3,N::fftBefore,QStringLiteral("均衡前"));
-        else draw(tx_,0,N::rxMatched,QStringLiteral("匹配滤波输出"));
+        else draw(tx_,3,N::timedBeforeCarrier,QStringLiteral("载波校正前 · 定时抽样"));
         draw(rx_,3,N::decision,QStringLiteral("最终判决输入"));
         break;
     case 4: {

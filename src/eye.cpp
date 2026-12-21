@@ -42,12 +42,6 @@ std::vector<double> reconstruct(const std::vector<double>& grid, int sps)
     return output;
 }
 
-const ObservedSignal* waveform(const SignalSnapshot& data, SignalNode node)
-{
-    for (const auto& wave : data.waveforms) if (wave.node == node) return &wave;
-    return nullptr;
-}
-
 } // namespace
 
 void EyeWindow::clear()
@@ -64,10 +58,9 @@ void EyeWindow::update(const SignalSnapshot& data, EyeStage stage, bool q, bool 
     const bool tx = stage == EyeStage::transmit;
     const bool corrected = stage == EyeStage::decision;
     const bool timed = corrected || stage == EyeStage::timed;
-    const auto node = tx ? (course ? SignalNode::txLowPass : SignalNode::transmitted)
-        : course ? SignalNode::rxLowPass : !corrected && waveform(data, SignalNode::rxBeforeCarrier)
-        ? SignalNode::rxBeforeCarrier : SignalNode::rxMatched;
-    const auto* signal = waveform(data, node);
+    const auto node = tx ? data.shapedNode()
+        : !corrected ? data.preCarrierNode() : course ? SignalNode::rxLowPass : SignalNode::rxMatched;
+    const auto* signal = data.waveform(node);
     if (!signal || signal->samples.empty()) { clear(); return; }
     const bool expand = smooth && sps == 2;
     const int resolution = expand ? sps * upsample : sps;

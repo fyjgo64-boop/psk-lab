@@ -23,6 +23,7 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
@@ -651,8 +652,49 @@ int checkCarrierControls(Window& window,const QString& directory,const QString& 
     return 0;
 }
 
+// Measure the rendered ink, not just the numeric range exported by the chart.
+static bool checkIqGeometry()
+{
+    psk::SignalSnapshot s;
+    s.modulationOrder = 4;
+    s.evmReferenceGain = 1.;
+    for (unsigned word=0;word<4;++word) {
+        const auto z = psk::pskSymbol(word,psk::Psk::qpsk);
+        s.decisions.push_back({word,0,0,z,z,{},word});
+    }
+    Plot chart;
+    for (const auto size : {QSize(920,420), QSize(390,645)}) {
+        chart.resize(size);
+        drawRecordedSignal(chart,s,3,psk::SignalNode::decision,"QPSK",false);
+        const auto domain = chart.visibleDomain();
+        for (int zoom=0;zoom<2;++zoom) {
+            const auto image = chart.grab().toImage().convertToFormat(QImage::Format_RGB32);
+            const auto ratio = image.devicePixelRatio();
+            QRect ink;
+            int rings = 0;
+            for (int y=qRound(68*ratio); y<image.height(); ++y) {
+                const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                for (int x=0; x<image.width(); ++x) {
+                    if (line[x] == qRgb(74,221,205)) ink |= QRect(x,y,1,1);
+                    if (qRed(line[x])>200 && qGreen(line[x])>135 && qBlue(line[x])<135) ++rings;
+                }
+            }
+            if (ink.width()<100 || std::abs(ink.width()-ink.height())>2 || rings<16) return false;
+            if (zoom) break;
+            const auto center = QPointF(ink.center())/ratio;
+            QWheelEvent event(center,chart.mapToGlobal(center),{},{0,120},Qt::NoButton,Qt::NoModifier,Qt::ScrollUpdate,false);
+            QApplication::sendEvent(&chart,&event);
+            if (chart.visibleDomain().width()>=domain.width()) return false;
+        }
+        chart.resetScale();
+        if (chart.visibleDomain()!=domain) return false;
+    }
+    return true;
+}
+
 int checkSignalPanel(Window& window, const QString& directory)
 {
+    if (!checkIqGeometry()) return 15;
     psk::LinkConfig config;
     config.mode=psk::PhysicalLink::adaptiveOfdm;
     config.radio.model=psk::Fading::rayleigh;
@@ -756,6 +798,27 @@ int checkSignalPanel(Window& window, const QString& directory)
     if (std::abs(height(rotated["before_carrier"].toObject()))>.05 || std::abs(height(rotated)-2.00762)>.001
         || !control<QWidget>(window,"courseEye")->toolTip().contains("2.008")
         || !instrument->grab().save(output.filePath("eye-90.png"))) return 11;
+    view->setCurrentIndex(3);
+    const auto iqShot = [&](QString name) {
+        QApplication::processEvents();
+        return save("ui-"+name) && instrument->grab().save(output.filePath(name+".png"));
+    };
+    auto* stage = control<QComboBox>(window,"courseEyeStage");
+    auto* constellation = control<QWidget>(window,"courseConstellation");
+    if (node->currentData().toInt()!=int(psk::SignalNode::decision)) return 16;
+    const auto tap = [&](psk::EyeStage eye,psk::SignalNode iq,const QString& name) {
+        stage->setCurrentIndex(int(eye));
+        node->setCurrentIndex(node->findData(int(iq)));
+        return node->currentData().toInt()==int(iq) && iqShot(name)
+            && !plot->accessibleDescription().isEmpty()
+            && constellation->accessibleDescription()==plot->accessibleDescription();
+    };
+    if (!tap(psk::EyeStage::decision,psk::SignalNode::decision,"iq-90-after")
+        || !tap(psk::EyeStage::timed,psk::SignalNode::timedBeforeCarrier,"iq-90-before")
+        || !tap(psk::EyeStage::input,psk::SignalNode::rxNominal,"iq-90-rx")
+        || !tap(psk::EyeStage::transmit,psk::SignalNode::txNominal,"iq-90-tx")) return 16;
+    stage->setCurrentIndex(0);
+    view->setCurrentIndex(2);
     node->setCurrentIndex(3);
     if (readEye("ui-eye-tx")["stage"]!="transmit") return 11;
     node->setCurrentIndex(0);
@@ -807,6 +870,10 @@ int checkSignalPanel(Window& window, const QString& directory)
     control<QCheckBox>(*instrument,"eyeReconstruct")->setChecked(false);
     if (readEye("ui-eye-native")["points_per_symbol"].toInt()!=2) return 13;
     view->setCurrentIndex(3);
+    node->setCurrentIndex(node->findData(int(psk::SignalNode::timedBeforeCarrier)));
+    if (!save("ui-iq-single-before")) return 16;
+    node->setCurrentIndex(node->findData(int(psk::SignalNode::decision)));
+    if (!save("ui-iq-single-after")) return 16;
     link->setCurrentIndex(static_cast<int>(psk::PhysicalLink::adaptiveOfdm));
     if (!transfer(QStringLiteral("received.txt"))) return 8;
     instrument->refresh();
@@ -814,6 +881,26 @@ int checkSignalPanel(Window& window, const QString& directory)
     if (!save(QStringLiteral("ui-ofdm-before"))) return 9;
     node->setCurrentIndex(node->findData(static_cast<int>(psk::SignalNode::fftAfter)));
     if (!save(QStringLiteral("ui-ofdm-after")) || !instrument->grab().save(output.filePath(QStringLiteral("instrument.png")))) return 9;
+    auto* order = control<QComboBox>(*instrument,"constellationOrder");
+    if (!order->isVisible()) return 17;
+    freeze->click();
+    for (int m : {8,16,256}) {
+        order->setCurrentIndex(order->findData(m));
+        if (!iqShot(QStringLiteral("iq-order-%1").arg(m))) return 17;
+    }
+    order->setCurrentIndex(0);
+    const auto result = readEye("ui-iq-all");
+    const auto traces = result["traces"].toArray();
+    if (traces.isEmpty() || traces.first().toObject()["xy"].toArray().isEmpty()) return 17;
+    const auto xy = traces.first().toObject()["xy"].toArray().first().toArray();
+    if (xy.size()!=2) return 17;
+    const auto rect = QRectF(plot->rect()).adjusted(69,72,-25,-48);
+    const double scale = std::min(rect.width(),rect.height())/plot->visibleDomain().width();
+    const auto loc = rect.center()+scale*QPointF(xy[0].toDouble(),-xy[1].toDouble());
+    QMouseEvent hover(QEvent::MouseMove,loc,plot->mapToGlobal(loc),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(plot,&hover);
+    if (!instrument->grab().save(output.filePath("iq-probe.png"))) return 17;
+    freeze->click();
     view->setCurrentIndex(2);
     if (!node->currentText().isEmpty() || !save(QStringLiteral("ui-ofdm-eye"))) return 9;
     view->setCurrentIndex(4);
