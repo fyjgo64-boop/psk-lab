@@ -20,8 +20,6 @@ public:
     // Diagnostic overlay for the desktop probe. Enable before the first submission.
     void enableDesktopStamp();
     bool canSubmit();
-    bool startPolling(QObject* receiver, std::function<void()> poll);
-    void stopPolling();
     QString error() const;
     bool submit(const GpuVideoFrame& frame, qint64 index, qint64 ptsMs, QImage* sample = nullptr);
     QJsonObject report();

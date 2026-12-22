@@ -243,6 +243,7 @@ Page::Page(const QString& directory, std::shared_ptr<psk::SignalMonitor> monitor
     tools->addWidget(view);
     service->setObjectName("muxSymbolSource");
     service->addItems({"随接收画面","当前空口"});
+    service->setCurrentIndex(1);
     for (int i=0;i<services;++i) service->addItem(serviceName(i));
     tools->addWidget(service);
     tools->addStretch();
@@ -301,6 +302,13 @@ Page::Page(const QString& directory, std::shared_ptr<psk::SignalMonitor> monitor
         static_cast<Window*>(window())->selectPage(4);
         m8::open(*window(),result.last.experiment);
     });
+    symbols->onResume=[this]{
+        if (service->currentIndex()<2) {
+            const QSignalBlocker block(service);
+            service->setCurrentIndex(symbols->tracking()?0:1);
+        }
+        showPlot(result.last);
+    };
     connect(service,&QComboBox::currentIndexChanged,this,[this] {
         symbols->clearFeed("等待所选业务的分组");
         showPlot(result.last);
@@ -609,9 +617,23 @@ int checkUi(QWidget& window, const QString& screenshot)
     auto* view=page->findChild<QComboBox*>("servicePlot");
     auto* service=page->findChild<QComboBox*>("muxSymbolSource");
     if (!service || !state.picturePacket.trace || state.picturePacket.revision!=state.settings.revision) return 11;
+    auto* selector=page->findChild<QComboBox*>("mux_symbolMode");
+    auto* diagram=page->findChild<QWidget*>("mux_symbolDiagram");
+    if (!selector || !diagram) return 13;
+    auto* graph=static_cast<FileSymbolView*>(diagram->parentWidget());
+    if (service->currentIndex()!=1 || graph->mode()!=SymbolMode::cycle
+        || !graph->current().trace || graph->current().revision!=state.settings.revision) return 13;
+    selector->setCurrentIndex(int(SymbolMode::track));
+    if (service->currentIndex()!=0 || graph->current().trace!=state.picturePacket.trace
+        || graph->selectedPayloadByte()!=state.picturePacket.focusPayloadByte) return 14;
+    selector->setCurrentIndex(int(SymbolMode::frozen));
+    if (graph->following() || graph->current().trace!=state.picturePacket.trace) return 15;
+    selector->setCurrentIndex(int(SymbolMode::cycle));
+    if (service->currentIndex()!=1 || graph->cursor()!=0) return 16;
     for (int s=0;s<services;++s) {
         service->setCurrentIndex(s+2);
-        if (state.flow[s].dispatched && !state.symbols[s].trace) return 12;
+        if (state.flow[s].dispatched && (!state.symbols[s].trace || graph->current().trace!=state.symbols[s].trace))
+            return 12;
     }
     for (int i=0;i<view->count();++i) {
         view->setCurrentIndex(i);

@@ -38,7 +38,7 @@ public:
     void reset(int fps);
     bool enabled() const { return periodNs_ > 0; }
     bool ready(qint64 nowNs, std::size_t queued, bool finished) const;
-    void painted(qint64 nowNs);
+    void painted(qint64 nowNs, std::size_t rasterQueue = 0);
     int nextPollMs(qint64 nowNs) const;
 
 private:
@@ -91,6 +91,7 @@ class LiveSymbols;
 class StreamDisplay final : public QWidget {
 public:
     explicit StreamDisplay(QWidget* parent = nullptr);
+    ~StreamDisplay() override;
     void display(QImage image);
     bool submit(TimedCaptureFrame frame);
     qint64 lastSubmittedIndex() const { return submittedIndex_; }
@@ -128,6 +129,8 @@ private:
     };
     void recordPresented();
     PreviewCadence cadence_;
+    struct PollClock;
+    std::unique_ptr<PollClock> clock_;
     std::vector<PaintSample> paintSamples_;
     bool tracePaint_ = false;
     QImage image_;

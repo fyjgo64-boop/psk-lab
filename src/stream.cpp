@@ -1368,7 +1368,11 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
     }
     // Bound FFmpeg's output while the modem drains. This also leaves room to close a congested segment cleanly.
     const bool fastFile = !request.capture && !request.liveInput && !request.audio && media.videoFps > 60;
-    const bool muxClock = paceMuxedFile(request);
+    // Adjustable video-only files use FFmpeg's input clock, but a stop or
+    // rollover flushes already decoded pictures together. Keep those final
+    // Matroska blocks on the same PTS clock as the rest of the transmission.
+    const bool muxClock = paceMuxedFile(request)
+        || (request.controls && !request.capture && !request.liveInput && !request.audio);
     if (autoBitrate || fastFile || muxClock) {
         if (!encoderOutput.enableBackpressure()) {
             report.message = QStringLiteral("无法创建编码器发送管道。");

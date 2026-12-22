@@ -456,8 +456,8 @@ FileSymbolView::FileSymbolView(QWidget* parent,const QString& scope):QFrame(pare
     caption_=new QLabel("码元链路");
     caption_->setObjectName("section");
     controls->addWidget(caption_);
-    follow_=button("跟随","symbolFollow",true);
-    follow_->setToolTip("跟随最新采集帧。冻结、拖动与慢放只改变观察位置，文件仍正常收发。");
+    mode_=symbolModeBox("symbolMode",scope=="live"?"画面追踪":scope=="m8"?"回放追踪":scope=="mux"?"业务追踪":"分组追踪");
+    controls->addWidget(mode_);
     frame_=new QSpinBox;
     frame_->setObjectName("symbolFrame");
     frame_->setPrefix("帧 ");
@@ -476,9 +476,10 @@ FileSymbolView::FileSymbolView(QWidget* parent,const QString& scope):QFrame(pare
     next->setToolTip("下一个码元、导频或 OFDM 块");
     speed_=new QComboBox;
     speed_->setObjectName("symbolSpeed");
+    for(int n:{2,4,8}) speed_->addItem(QString("%1 秒/帧").arg(n),-1000*n);
     for(int n:{1,5,20}) speed_->addItem(QString("%1 格/s").arg(n),1000/n);
     speed_->setCurrentIndex(1);
-    speed_->setToolTip("一格是一个单载波码元、一个 OFDM 块或一位等效反馈。只改变观察速度。");
+    speed_->setToolTip("秒/帧按整帧演示，短训练、反馈和保护段放慢显示。格/s 逐个码元、OFDM 块或反馈位移动。仅改变观察速度。");
     controls->addWidget(speed_);
     tone_=new QComboBox;
     tone_->setObjectName("symbolTone");
@@ -500,24 +501,21 @@ FileSymbolView::FileSymbolView(QWidget* parent,const QString& scope):QFrame(pare
     layout->addWidget(canvas_,1);
     sample_=new QSlider(Qt::Horizontal);
     sample_->setObjectName("frameSample");
-    sample_->setToolTip("整帧样点游标 · 左右键逐点移动，也可以直接点击波形");
+    sample_->setToolTip("整帧样点游标 · 拖动即可冻结观察，左右键逐点移动。切回连续演示从帧头重新开始。");
     layout->addWidget(sample_);
     readout_=new QLabel;
     readout_->setObjectName("frameReadout");
     readout_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     layout->addWidget(readout_);
     timer_=new QTimer(this);
+    timer_->setObjectName(scope+"_symbolClock");
+    timer_->setTimerType(Qt::PreciseTimer);
     connect(play_,&QPushButton::toggled,this,[this](bool active){
         play_->setText(active?"暂停":"慢放");
-        if (active) timer_->start(speed_->currentData().toInt()); else timer_->stop();
+        if (active) {setClock();timer_->start();} else timer_->stop();
     });
-    connect(speed_,&QComboBox::currentIndexChanged,this,[this]{
-        timer_->setInterval(speed_->currentData().toInt());
-    });
-    connect(timer_,&QTimer::timeout,this,[this]{
-        if (followFeed_ && current_.focusPayloadByte>=0) return;
-        if (isVisible() && current_.trace && pending_<0) move(1);
-    });
+    connect(speed_,&QComboBox::currentIndexChanged,this,&FileSymbolView::setClock);
+    connect(timer_,&QTimer::timeout,this,&FileSymbolView::tick);
     connect(play_,&QPushButton::clicked,this,[this](bool active){
         if (!active) pin();
     });
@@ -535,16 +533,18 @@ FileSymbolView::FileSymbolView(QWidget* parent,const QString& scope):QFrame(pare
     connect(tone_,&QComboBox::currentIndexChanged,this,[this]{pin();updateCursor();});
     connect(bit_,&QSpinBox::valueChanged,this,[this]{pin();updateCursor();});
     connect(frame_,&QSpinBox::valueChanged,this,[this](int n){pin();requestFrame(n-1);});
-    connect(follow_,&QPushButton::clicked,this,[this](bool enabled){
-        if (enabled && external_) {
-            followFeed_=true;
-            if (newest_.trace) receive(newest_,true);
-            if (onResume) onResume();
-        } else if (enabled && book_) {
-            pending_=-1;
-            display(book_->latest());
-            play_->setChecked(true);
-        } else pin();
+    connect(mode_,&QComboBox::currentIndexChanged,this,[this]{
+        play_->setChecked(false);
+        play_->setEnabled(!tracking());
+        speed_->setEnabled(!tracking());
+        if (!following()) {
+            if (onPin) onPin();
+            return;
+        }
+        pending_=-1;
+        if (book_) newest_=book_->latest();
+        if (newest_.trace) receive(newest_,true);
+        if (onResume) onResume();
     });
     connect(payload,&QPushButton::clicked,this,[this]{pin();jump(false);});
     connect(error_,&QPushButton::clicked,this,[this]{
@@ -556,13 +556,13 @@ FileSymbolView::FileSymbolView(QWidget* parent,const QString& scope):QFrame(pare
     });
     connect(&lookup_,&QFutureWatcher<FileTraceFrame>::finished,this,[this]{
         const auto result=lookup_.result();
-        const bool show=loadingBook_==book_ && pending_==loading_ && !follow_->isChecked();
+        const bool show=loadingBook_==book_ && pending_==loading_ && !following();
         loading_=-1;
         loadingBook_.reset();
         if (show) {
             pending_=-1;
             display(result);
-            if(result.trace) position(target_);
+            if(result.trace) {position(target_);setClock();}
             else play_->setChecked(false);
         } else if(pending_>=0) fetch();
     });
@@ -580,7 +580,6 @@ FileSymbolView::FileSymbolView(QWidget* parent,const QString& scope):QFrame(pare
             const auto name=child->objectName();
             if (name.startsWith("symbol") || name.startsWith("frame")) child->setObjectName(scope+"_"+name);
         }
-        follow_->setToolTip("跟随业务实际分组。取消跟随可冻结码元，收发与接收画面继续。");
         payload->setToolTip("联动画面或音轨时定位媒体块的末字节，其余情况下定位负载开头");
         error_->setToolTip("定位观察包内第一个判错的编码位");
         clearFeed("等待业务分组");
@@ -591,7 +590,6 @@ void FileSymbolView::clearFeed(const QString& message)
 {
     newest_={};
     start({});
-    followFeed_=true;
     readout_->setText(message);
     readout_->setToolTip({});
 }
@@ -599,28 +597,35 @@ void FileSymbolView::clearFeed(const QString& message)
 void FileSymbolView::receive(const FileTraceFrame& frame,bool force)
 {
     newest_=frame;
-    if (!frame.trace || (!force && !followFeed_)) return;
-    if (force) {
-        followFeed_=true;
-        follow_->setChecked(true);
+    if (!frame.trace || (!force && !following())) return;
+    // A normal refresh queues only the newest trace. Switching RF settings
+    // starts a new sweep immediately, never splice samples between packets.
+    if (!force && current_.trace && frame.revision==current_.revision) {
+        if (mode()==SymbolMode::cycle && frame.trace->link.mode==current_.trace->link.mode) return;
+        // The latest air capture can also complete a JPEG. Switching to
+        // picture tracking must still select its final byte in the same trace.
+        if (frame.trace==current_.trace && frame.focusPayloadByte==current_.focusPayloadByte
+            && frame.source==current_.source) return;
     }
-    if (!force && frame.trace==current_.trace) return;
-    const bool reset=!current_.trace || current_.trace->link.mode!=frame.trace->link.mode;
     setEnabled(true);
-    error_->setEnabled(frame.trace->errors!=0);
-    if (reset) current_={};
+    if (external_) error_->setEnabled(frame.trace->errors!=0);
     display(frame);
-    if (reset || force) play_->setChecked(true);
+    if (mode()==SymbolMode::cycle) startCycle();
+    else if (tracking() && frame.focusPayloadByte<0) position(frame.trace->payloadSize?Target::payload:Target::first);
 }
 
 void FileSymbolView::start(std::shared_ptr<FileTraceBook> book)
 {
     book_=std::move(book);
+    newest_={};
+    cycles_=0;
     pending_=-1;
-    finished_=false;
     caption_->setText("码元链路");
     play_->setChecked(false);
-    follow_->setChecked(true);
+    if (!following()) {
+        const QSignalBlocker modeBlock(mode_);
+        mode_->setCurrentIndex(int(SymbolMode::cycle));
+    }
     error_->setEnabled(false);
     setEnabled(false);
     const QSignalBlocker block(frame_);
@@ -637,32 +642,70 @@ void FileSymbolView::configure(const psk::LinkConfig& link)
     canvas_->update();
 }
 
-void FileSymbolView::refresh(quint64 frames,bool finished)
+void FileSymbolView::refresh(quint64 frames)
 {
     if (!book_ || !frames) return;
-    finished_=finished;
     const QSignalBlocker block(frame_);
     frame_->setMaximum(int(std::min<quint64>(frames,INT_MAX)));
     count_->setText(QString("/ %1").arg(frames));
     error_->setEnabled(book_->firstErrorFrame()>=0);
-    if (!follow_->isChecked()) return;
     const auto latest=book_->latest();
-    if (!latest.trace || latest.trace==current_.trace) return;
-    const bool first=!current_.trace;
-    setEnabled(true);
+    if (!latest.trace) return;
     frame_->setMaximum(std::max(frame_->maximum(),int(latest.trace->sequence+1)));
-    display(latest);
-    if (first) play_->setChecked(true);
+    receive(latest);
 }
 
 void FileSymbolView::pin()
 {
-    if (external_ && followFeed_) {
-        followFeed_=false;
-        if (onPin) onPin();
-    }
-    follow_->setChecked(false);
+    mode_->setCurrentIndex(int(SymbolMode::frozen));
     play_->setChecked(false);
+}
+
+int FileSymbolView::cursor() const {return sample_->value();}
+
+void FileSymbolView::setClock()
+{
+    const int speed=speed_->currentData().toInt();
+    timer_->setInterval(speed>0?speed:SymbolCycle::tickMs);
+    if (!current_.trace || speed>0) return;
+    const auto& f=*current_.trace;
+    const auto& a=f.air;
+    const int guard=serial(f)?int(a.guards):0; // 2 samples/T, half of the guards at either end.
+    const int training=int(a.training)*(serial(f)?2:80);
+    const int feedback=int(a.feedbackBits)*2;
+    const int dataPoints=int(f.samples)-2*guard-training-feedback;
+    sweep_.reset(-speed,{guard,training,feedback,dataPoints,guard});
+    sweep_.seek(cursor());
+}
+
+void FileSymbolView::startCycle()
+{
+    position(Target::first);
+    if (!play_->isChecked()) play_->setChecked(true);
+    else setClock();
+}
+
+void FileSymbolView::tick()
+{
+    if (!play_->isChecked() || !isVisible() || !current_.trace || pending_>=0 || tracking()) return;
+    const bool timed=speed_->currentData().toInt()<0;
+    if (cursor()==sample_->maximum() && (!timed || sweep_.atEnd())) {
+        if (mode()==SymbolMode::cycle) {
+            ++cycles_;
+            receive(newest_,true);
+        } else move(1);
+        return;
+    }
+    if (!timed) {
+        const auto& f=*current_.trace;
+        const auto slot=psk::locateFrameSample(f.air,f.link.mode,cursor());
+        if (cursor()-slot.offset+slot.length>=int(f.samples)) position(Target::last);
+        else move(1);
+        return;
+    }
+    const QSignalBlocker guard(sample_);
+    sample_->setValue(sweep_.next());
+    updateCursor();
 }
 
 void FileSymbolView::position(Target target)
@@ -718,11 +761,8 @@ void FileSymbolView::display(FileTraceFrame frame)
         f.link.mode==psk::PhysicalLink::adaptiveOfdm?"码元链路 · 自适应 OFDM":"码元链路 · 固定 OFDM");
     tone_->setVisible(!serial(f));
     sample_->setRange(0,int(f.samples)-1);
-    if (current_.focusPayloadByte>=0) jump(false);
-    else if (first) {
-        if(f.payloadSize && (follow_->isChecked() || target_==Target::payload)) jump(false);
-        else sample_->setValue(0);
-    }
+    if (tracking() && current_.focusPayloadByte>=0) jump(false);
+    else if (first || mode()==SymbolMode::cycle) sample_->setValue(0);
     updateCursor();
 }
 
@@ -774,15 +814,15 @@ void FileSymbolView::move(int direction)
     n-=slot.offset;
     n+=direction>0?slot.length:-1;
     if (n<0 || n>=int(f.samples)) {
-        if (!follow_->isChecked()) {
+        if (!following() && book_) {
             const int index=int(f.sequence)+direction;
             if (index>=0 && index<frame_->maximum()) {
                 requestFrame(index,direction>0?Target::first:Target::last);
                 return;
             }
         }
-        if (direction>0 && !finished_ && follow_->isChecked()) n=0;
-        else { play_->setChecked(false); return; }
+        play_->setChecked(false);
+        return;
     }
     const auto next=psk::locateFrameSample(f.air,f.link.mode,n);
     const QSignalBlocker guard(sample_);
@@ -818,9 +858,9 @@ void FileSymbolView::updateCursor()
              (current_.startSample+n)/f.link.sampleRate)*1000,0,'f',6).arg(name,detail).arg(f.errors).arg(f.corrected)
         +QString("    %1 · 对齐偏移 %2 点").arg(carrierModeLabel(f.link.carrier.mode)).arg(f.timingOffset,0,'f',2);
     if (external_) {
-        readout_->setText(QString("%1  ·  包 #%2  ·  参数 v%3  ·  点 %4  ·  %5  ·  误码 %6")
+        readout_->setText(QString("%1  ·  包 #%2  ·  参数 v%3  ·  点 %4/%7  ·  %5  ·  误码 %6")
             .arg(current_.source).arg(f.sequence).arg(current_.revision).arg(n+1)
-            .arg(partName(slot.part,serial(f))+" "+QString::number(slot.index+1)+(slot.cyclicPrefix?" CP":"")).arg(f.errors));
+            .arg(partName(slot.part,serial(f))+" "+QString::number(slot.index+1)+(slot.cyclicPrefix?" CP":"")).arg(f.errors).arg(f.samples));
     } else readout_->setText(stamp);
     readout_->setToolTip(stamp+"\n"+describeMedium(f.link)+QString("\n定时捕获偏移 %1 点 · 参数版本 %2")
         .arg(f.timingOffset,0,'f',3).arg(current_.revision));

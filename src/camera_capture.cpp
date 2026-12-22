@@ -294,11 +294,10 @@ CameraCapture::CameraCapture(const QCameraDevice& device, StreamRequest& request
     QObject::connect(&devicePump_, &QTimer::timeout, &camera_, [this] {
         if (!capture_->stats().error.isEmpty()) { stop(); return; }
         if (!capture_->sealed()) return;
-        if (microphoneDevice_.isNull()) { stop(); return; }
-        // The microphone thread has sealed both inputs. No more samples enter
-        // the encoder. Closing the Windows camera can block the GUI for >300 ms,
-        // so let the player present its buffered tail first. Bound the grace
-        // period even when the decoder or the output device has stalled.
+        // A timed video-only capture seals its input in the encoder thread.
+        // With audio the microphone thread seals both inputs. In either case
+        // no more samples are accepted. Let the preview drain before closing
+        // the Windows camera, which can block the GUI for more than 300 ms.
         devicePump_.stop();
         // A recovered stream may have more than the initial 650 ms queued.
         // The normal completion path stops the device immediately after

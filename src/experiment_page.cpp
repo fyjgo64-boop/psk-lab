@@ -423,7 +423,6 @@ Page::Page(QWidget* parent) : QWidget(parent)
     vectors_->hide();
     graphs->addWidget(vectors_,1);
     symbols_=new FileSymbolView(body_,"m8");
-    symbols_->onPin=[this]{pause();};
     symbols_->hide();
     graphs->addWidget(symbols_,1);
     content->addLayout(graphs,4);
@@ -1039,7 +1038,8 @@ void Page::refreshPlots(bool keepScale)
     tx_->setVisible(!vector && !chain);rx_->setVisible(!vector && !chain);
     if (chain) {
         symbols_->receive({trial_.symbols,0,quint64(packet_.fields.value("revision").toInteger()),true,{},
-            packet_.fields.value("air0").toDouble()*1.e-6,override_?"改参复算":"原参复算"},true);
+            packet_.fields.value("air0").toDouble()*1.e-6,override_?"改参复算":"原参复算"},
+            symbols_->following() && !timer_.isActive());
         return;
     }
     if (vector) {
@@ -1470,6 +1470,19 @@ int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot
     plot->setCurrentIndex(9);
     if (!page->trial().symbols || !page->findChild<QWidget*>("m8_symbolDiagram")
         || page->trial().symbols->sequence!=page->trial().snapshot.sequence) return 31;
+    auto* modeBox=page->findChild<QComboBox*>("m8_symbolMode");
+    auto* sample=page->findChild<QSlider*>("m8_frameSample");
+    if (!modeBox || !sample || modeBox->currentIndex()!=int(SymbolMode::cycle)
+        || !wait([&]{return sample->value()>0;},1500)) return 32;
+    modeBox->setCurrentIndex(int(SymbolMode::frozen));
+    const auto frozen=sample->value();
+    page->setPacket(int(a.packets.size())-1);
+    if (sample->value()!=frozen) return 33;
+    modeBox->setCurrentIndex(int(SymbolMode::track));
+    page->setPacket(startPacket);
+    if (!page->trial().symbols || sample->maximum()!=int(page->trial().symbols->samples)-1) return 34;
+    modeBox->setCurrentIndex(int(SymbolMode::cycle));
+    if (sample->value()!=0) return 35;
     plot->setCurrentIndex(7);
     for (int mode=0; mode<3; ++mode) {
         const int position = mode * int(a.packets.size()-1) / 2;

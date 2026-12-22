@@ -6,26 +6,18 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QSlider>
+#include <QSignalBlocker>
+#include <QtConcurrentRun>
+#include <utility>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
 
-CourseCapture::CourseCapture(const psk::Run& r,std::size_t limit)
-    :config(r.config),training(r.trainingSymbols),sps(r.samplesPerSymbol),
-     width(psk::bitsPerSymbol(config.modulation)),total(r.constellation.size()),sigma(r.noiseDeviation)
-{
-    const auto n=std::min(total,limit);
-    const auto nbits=std::min(n*width,r.sent.size());
-    tx.assign(r.sent.begin(),r.sent.begin()+nbits);
-    rx.assign(r.received.begin(),r.received.begin()+nbits);
-    decisions.assign(r.constellation.begin(),r.constellation.begin()+n);
-    clock.assign(r.decisionSample.begin(),r.decisionSample.begin()+n);
-    const auto span=std::max((training+n+3)*sps,
-        std::size_t(std::ceil(clock.empty()?0.:std::max(0.,*std::max_element(clock.begin(),clock.end()))))+3*sps);
-    for (std::size_t i=0;i<nodes.size();++i)
-        nodes[i].assign(r.nodes[i].begin(),r.nodes[i].begin()+std::min(r.nodes[i].size(),span));
-}
+CourseCapture::CourseCapture(const psk::Run& r)
+    :config(r.config),nodes(r.nodes),tx(r.sent),rx(r.received),decisions(r.constellation),
+     clock(r.decisionSample),training(r.trainingSymbols),sps(r.samplesPerSymbol),
+     width(psk::bitsPerSymbol(config.modulation)),sigma(r.noiseDeviation) {}
 
 class CourseSymbols::Scope final : public QWidget {
 public:
@@ -43,23 +35,30 @@ public:
         }
         const auto& d=*data;
         const double center=(d.training+k)*d.sps+(d.sps-1)*.5;
-        const double decided=d.clock[k];
+        const double decided=k<0?center:d.clock[k];
         const auto word=[&](const psk::Bits& bits){
             QString v;
             for (int j=k*d.width;j<(k+1)*d.width;++j)
                 v+=j<int(bits.size())?QChar('0'+bits[j]):QChar(0xb7);
             return v;
         };
-        const auto sent=word(d.tx),received=word(d.rx);
-        const auto z=d.decisions[k];
-        p.setPen(sent==received?tx:warn);
-        p.drawText(10,21,QString("发送 %1   →   判决 %2   ·   %3   |   判决输入 %4 %5 %6j")
-            .arg(sent,received,sent==received?"一致":"误码").arg(z.real(),0,'f',3)
-            .arg(z.imag()<0?"−":"+").arg(std::abs(z.imag()),0,'f',3));
-        p.setPen(muted);
-        p.drawText(10,43,QString("发送中心 %1   →   接收抽样 %2 点    ·    偏移 %3 T    ·    前导 %4 码元    ·    噪声 σ %5")
-            .arg(center,0,'f',1).arg(decided,0,'f',2).arg((decided-center)/d.sps,0,'f',3)
-            .arg(d.training).arg(d.sigma,0,'g',3));
+        if (k<0) {
+            p.setPen(warn);
+            p.drawText(10,21,QString("接收同步   ·   已知前导 %1 / %2").arg(d.training+k+1).arg(d.training));
+            p.setPen(muted);
+            p.drawText(10,43,QString("各节点按发送时钟 %1 点观察   ·   前导用于估计定时和载波，不计入数据 BER").arg(center,0,'f',1));
+        } else {
+            const auto sent=word(d.tx),received=word(d.rx);
+            const auto z=d.decisions[k];
+            p.setPen(sent==received?tx:warn);
+            p.drawText(10,21,QString("发送 %1   →   判决 %2   ·   %3   |   判决输入 %4 %5 %6j")
+                .arg(sent,received,sent==received?"一致":"误码").arg(z.real(),0,'f',3)
+                .arg(z.imag()<0?"−":"+").arg(std::abs(z.imag()),0,'f',3));
+            p.setPen(muted);
+            p.drawText(10,43,QString("发送中心 %1   →   接收抽样 %2 点    ·    偏移 %3 T    ·    前导 %4 码元    ·    噪声 σ %5")
+                .arg(center,0,'f',1).arg(decided,0,'f',2).arg((decided-center)/d.sps,0,'f',3)
+                .arg(d.training).arg(d.sigma,0,'g',3));
+        }
         static const QStringList names{"s   数字基带","b   发送低通","c   PSK 调制","d   信道输出","e   接收带通","f    相干解调","g   接收低通"};
         const int x0=116,x1=width()-12;
         const double h=(height()-84.)/7;
@@ -102,59 +101,149 @@ CourseSymbols::CourseSymbols(const QString& scope)
     auto* layout=new QVBoxLayout(this);
     layout->setContentsMargins(0,0,0,0);
     header_=new QLabel;
+    header_->setObjectName(scope+"SymbolInfo");
     layout->addWidget(header_);
     scope_=new Scope;
     scope_->setObjectName(scope+"SymbolDiagram");
     scope_->setMinimumHeight(310);
     layout->addWidget(scope_,1);
     auto* row=new QHBoxLayout;
-    play_=new QPushButton("自动逐码元");
-    play_->setCheckable(true);
+    mode_=symbolModeBox(scope+"SymbolMode","判决追踪");
+    mode_->setToolTip("连续演示包含已发送的前导和全部数据。判决追踪定位首个误码，无误码时定位最后一个判决。");
+    speed_=new QComboBox;
+    speed_->setObjectName(scope+"SymbolSpeed");
+    for (int seconds:{2,4,8}) speed_->addItem(QString("%1 秒/帧").arg(seconds),-1000*seconds);
+    speed_->setCurrentIndex(1);
+    for (int n:{1,5,20}) speed_->addItem(QString("%1 格/s").arg(n),1000/n);
     cursor_=new QSlider(Qt::Horizontal);
     cursor_->setObjectName(scope+"SymbolCursor");
     cursor_->setPageStep(1);
     error_=new QPushButton("首个误码");
-    row->addWidget(play_);
+    row->addWidget(mode_);
+    row->addWidget(speed_);
     row->addWidget(cursor_,1);
     row->addWidget(error_);
     layout->addLayout(row);
-    auto* timer=new QTimer(this);
-    timer->setInterval(450);
-    connect(play_,&QPushButton::toggled,timer,[timer](bool on){if (on) timer->start();else timer->stop();});
-    connect(timer,&QTimer::timeout,this,[this]{
-        if (isVisible()) cursor_->setValue((cursor_->value()+1)%(cursor_->maximum()+1));
+    timer_=new QTimer(this);
+    timer_->setObjectName(scope+"SymbolClock");
+    timer_->setTimerType(Qt::PreciseTimer);
+    connect(timer_,&QTimer::timeout,this,[this]{
+        if (!isVisible() || !scope_->data || mode()!=SymbolMode::cycle) return;
+        const QSignalBlocker block(cursor_);
+        cursor_->setValue(speed_->currentData().toInt()<0?cycle_.next():(cursor_->value()+1)%(cursor_->maximum()+1));
+        refresh();
     });
-    connect(cursor_,&QSlider::valueChanged,this,[this]{refresh();});
-    connect(cursor_,&QSlider::sliderPressed,this,[this]{play_->setChecked(false);});
+    connect(speed_,&QComboBox::currentIndexChanged,this,&CourseSymbols::resetClock);
+    connect(mode_,&QComboBox::currentIndexChanged,this,&CourseSymbols::showCurrent);
+    connect(cursor_,&QSlider::valueChanged,this,[this]{mode_->setCurrentIndex(int(SymbolMode::frozen));refresh();});
+    connect(cursor_,&QSlider::sliderPressed,this,[this]{mode_->setCurrentIndex(int(SymbolMode::frozen));});
     connect(error_,&QPushButton::clicked,this,[this]{
-        play_->setChecked(false);
+        mode_->setCurrentIndex(int(SymbolMode::frozen));
         const auto& d=*scope_->data;
         const auto it=std::mismatch(d.tx.begin(),d.tx.end(),d.rx.begin());
-        cursor_->setValue(int(it.first-d.tx.begin())/d.width);
+        cursor_->setValue(d.training+int(it.first-d.tx.begin())/d.width);
+    });
+    connect(&work_,&QFutureWatcher<Capture>::finished,this,[this]{
+        const bool use=loading_==requested_;
+        loading_=0;
+        if (use) accept(work_.result());
+        else if (pending_) fetch();
     });
     setEnabled(false);
 }
 
-void CourseSymbols::showCapture(std::shared_ptr<const CourseCapture> capture)
+void CourseSymbols::showCapture(Capture capture)
 {
-    scope_->data=std::move(capture);
-    const auto& d=*scope_->data;
-    setEnabled(!d.clock.empty());
-    cursor_->setRange(0,std::max(0,int(d.clock.size())-1));
+    ++requested_;
+    pending_={};
+    accept(std::move(capture));
+}
+
+void CourseSymbols::selectPoint(psk::Configuration config,psk::ErrorPoint point)
+{
+    ++requested_;
+    // Reuse the exact sweep seed, input length and receiver. Only one row
+    // is being computed at a time, even if the user scrolls the table fast.
+    pending_=[config,point]()->Capture {
+        Capture capture;
+        try {
+            psk::sweep(config,{point.sampleRate},{point.ebN0Db},point.bits,[&](const psk::Run& run){
+                if (run.bitErrors==point.errors && run.sent.size()==point.bits)
+                    capture=std::make_shared<CourseCapture>(run);
+                return true;
+            });
+        } catch (const std::exception&) {return {};}
+        return capture;
+    };
+    if (mode()!=SymbolMode::frozen) {
+        timer_->stop();
+        header_->setText("正在按扫描点的参数和种子复算整帧…");
+    }
+    if (!loading_) fetch();
+}
+
+void CourseSymbols::fetch()
+{
+    loading_=requested_;
+    work_.setFuture(QtConcurrent::run(std::exchange(pending_,{})));
+}
+
+void CourseSymbols::accept(Capture capture)
+{
+    latest_=std::move(capture);
+    if (!latest_) {
+        timer_->stop();
+        header_->setText("整帧复算未通过核对");
+        scope_->data.reset();
+        scope_->update();
+        setEnabled(false);
+        return;
+    }
+    setEnabled(true);
+    showCurrent();
+}
+
+void CourseSymbols::showCurrent()
+{
+    timer_->stop();
+    speed_->setEnabled(mode()==SymbolMode::cycle);
+    if (mode()==SymbolMode::frozen && scope_->data) {refresh();return;}
+    if (!latest_) return;
+    scope_->data=latest_;
+    const auto& d=*latest_;
+    const QSignalBlocker block(cursor_);
+    cursor_->setRange(0,d.training+int(d.clock.size())-1);
     error_->setEnabled(d.tx!=d.rx);
+    if (mode()==SymbolMode::track) {
+        const auto diff=std::mismatch(d.tx.begin(),d.tx.end(),d.rx.begin());
+        cursor_->setValue(diff.first==d.tx.end()?cursor_->maximum():d.training+int(diff.first-d.tx.begin())/d.width);
+    } else cursor_->setValue(0);
+    resetClock();
     refresh();
+}
+
+void CourseSymbols::resetClock()
+{
+    if (!scope_->data || mode()!=SymbolMode::cycle) return;
+    const int speed=speed_->currentData().toInt();
+    if (speed<0) {
+        cycle_.reset(-speed,{scope_->data->training,int(scope_->data->clock.size())});
+        cycle_.seek(cursor_->value());
+    }
+    timer_->start(speed<0?SymbolCycle::tickMs:speed);
 }
 
 void CourseSymbols::refresh()
 {
+    if (!scope_->data) return;
     const auto& d=*scope_->data;
     const auto& c=d.config.channel;
-    scope_->k=cursor_->value();
+    scope_->k=cursor_->value()-d.training;
     header_->setText(QString("%1  ·  %2 Hz  ·  %3  ·  %4  ·  回波 %5  ·  码元 %6 / %7%8")
         .arg(d.width==1?"BPSK":d.width==2?"QPSK":"8PSK").arg(d.config.sampleRate)
         .arg(c.noise?QString("Eb/N₀ %1 dB").arg(c.ebN0Db):"无噪声",
              c.radio.model==psk::Fading::rician?"莱斯":c.radio.model==psk::Fading::rayleigh?"瑞利":"静态")
-        .arg(c.echoGain).arg(scope_->k+1).arg(d.clock.size())
-        .arg(d.total>d.clock.size()?QString("（共 %1）").arg(d.total):QString()));
+        .arg(c.echoGain).arg(cursor_->value()+1).arg(cursor_->maximum()+1)
+        .arg(scope_->data!=latest_?"   ·   冻结中，切换模式查看新结果":""));
     scope_->update();
 }

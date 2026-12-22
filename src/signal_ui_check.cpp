@@ -1204,7 +1204,7 @@ int checkFileSymbols(Window& window,const QString& directory,const QString& path
     auto* radio=control<QWidget>(window,"fileRadio");
     auto* history=control<QSpinBox>(window,"symbolFrame");
     auto* play=control<QPushButton>(window,"symbolPlay");
-    auto* follow=control<QPushButton>(window,"symbolFollow");
+    auto* follow=control<QComboBox>(window,"symbolMode");
     auto* mode=control<QComboBox>(window,"transferLink");
     // Optional teaching clip. Advance the same UI control once per
     // captured interval, without interpolating a single waveform sample.
@@ -1238,11 +1238,13 @@ int checkFileSymbols(Window& window,const QString& directory,const QString& path
         run->click();
         if (record && !i) {
             if (!waitFor([&]{return view->current().trace || run->isEnabled();})
-                || run->isEnabled() || !follow->isChecked() || view->current().replay || !save("running")) return 22;
+                || run->isEnabled() || !view->following() || view->current().replay || !save("running")) return 22;
         }
         if(!waitFor([&]{return run->isEnabled();},20000)) return 4;
+        if (!i && (view->mode()!=SymbolMode::cycle || !play->isChecked())) return 23;
+        follow->setCurrentIndex(int(SymbolMode::track));
         const auto latest=view->current().trace;
-        if (!latest || !canvas->isVisible() || latest->sequence<2 || !follow->isChecked()
+        if (!latest || !canvas->isVisible() || latest->sequence<2 || !view->tracking()
             || latest->link.backend!=(cuda?psk::Backend::cuda:psk::Backend::cpu)
             || int(latest->link.mode)!=i%3 || latest->link.radio.model!=psk::Fading::rician) return 5;
         if (i==3) {
@@ -1261,7 +1263,7 @@ int checkFileSymbols(Window& window,const QString& directory,const QString& path
         history->setValue(2);
         if (!waitFor([&]{return view->current().trace && view->current().trace->sequence==1;})) return 10;
         const auto selected=view->current().trace;
-        if (!view->current().replay || follow->isChecked() || !selected->accepted
+        if (!view->current().replay || view->following() || !selected->accepted
             || selected->link.radio.startSeconds!=view->current().startSample/selected->link.sampleRate) return 11;
         control<QPushButton>(window,"symbolPayload")->click();
         if (!view->selected() || view->selected()->width==0 || !save(labels[i]) || !capture()) return 12;
@@ -1290,13 +1292,80 @@ int checkFileSymbols(Window& window,const QString& directory,const QString& path
         control<QPushButton>(window,"symbolRestart")->click();
         if (!waitFor([&]{return view->current().trace && view->current().trace->sequence==0;})
             || !play->isChecked()) return 21;
-        follow->click();
+        follow->setCurrentIndex(int(SymbolMode::track));
         if (view->current().trace!=latest || view->current().replay) return 18;
         std::fprintf(stderr,"mode=%d frames=%u samples=%zu file-bytes=%lld verified with frame lookup and playback\n",
                      i,latest->sequence+1,latest->samples,static_cast<long long>(left.size()));
     }
     std::fprintf(stderr,"All three file symbol paths, references, history and first error verified.\n");
     return 0;
+}
+
+// Exercise every tick of the actual widget clock without sleeping for the
+// entire demonstration. Real wall-clock playback is checked with a source.
+static bool checkPacketCycles()
+{
+    for (int mode=0;mode<3;++mode) {
+        FileSymbolView view(nullptr,"test");
+        view.setAttribute(Qt::WA_DontShowOnScreen);
+        view.show();
+        auto* timer=control<QTimer>(view,"test_symbolClock");
+        auto* selector=control<QComboBox>(view,"test_symbolMode");
+        auto* cursor=control<QSlider>(view,"test_frameSample");
+        const auto failure=[&](int line){
+            qWarning()<<"Incomplete symbol sweep at line"<<line<<"link"<<mode<<"sample"<<cursor->value()
+                      <<"maximum"<<cursor->maximum()<<"cycles"<<view.completedCycles();
+            return false;
+        };
+        const auto tick=[&]{QMetaObject::invokeMethod(timer,"timeout",Qt::DirectConnection);};
+        const auto packet=[mode](quint32 seq,quint64 revision){
+            psk::LinkConfig link;
+            link.mode=psk::PhysicalLink(mode);
+            link.sampleSnrDb=revision?35:37;
+            auto trace=std::make_shared<psk::SymbolTrace>();
+            psk::PacketObservation taps;
+            taps.trace=trace.get();
+            psk::transmit(link,std::vector<std::uint8_t>(1024,0x39),seq,false,taps);
+            return FileTraceFrame{trace,0,revision,false,{},0,"测试",733};
+        };
+        auto first=packet(1,0),second=packet(2,0),changed=packet(3,1);
+        view.receive(first);
+        if (!timer || !timer->isActive() || view.mode()!=SymbolMode::cycle || cursor->value()!=0) return failure(__LINE__);
+        bool training=false,dataSeen=false,feedback=false,guard=false;
+        for (int i=0;i<200 && view.completedCycles()==0;++i) {
+            const int before=cursor->value();
+            const auto& f=*first.trace;
+            const auto slot=psk::locateFrameSample(f.air,f.link.mode,before);
+            using Part=psk::FrameSample::Part;
+            training|=slot.part==Part::training;
+            dataSeen|=slot.part==Part::data;
+            feedback|=slot.part==Part::feedback;
+            guard|=slot.part==Part::guard;
+            view.receive(second);
+            if (view.current().trace!=first.trace || cursor->value()!=before) return failure(__LINE__);
+            tick();
+            if (view.completedCycles()==0 && cursor->value()<before) return failure(__LINE__);
+            if (view.completedCycles() && (before!=int(f.samples)-1 || cursor->value()!=0)) return failure(__LINE__);
+        }
+        if (!training || !dataSeen || guard!=(mode==0) || feedback!=(mode==2)
+            || view.completedCycles()!=1 || view.current().trace!=second.trace) return failure(__LINE__);
+        for (int i=0;i<50;++i) tick();
+        if (cursor->value()<=0) return failure(__LINE__);
+        view.receive(changed);
+        if (view.current().trace!=changed.trace || cursor->value()!=0) return failure(__LINE__);
+        selector->setCurrentIndex(int(SymbolMode::track));
+        if (view.selectedPayloadByte()!=733 || timer->isActive()) return failure(__LINE__);
+        changed.focusPayloadByte=1023;
+        view.receive(changed);
+        if (view.selectedPayloadByte()!=1023) return failure(__LINE__);
+        cursor->setValue(13);
+        view.receive(first);
+        tick();
+        if (view.current().trace!=changed.trace || cursor->value()!=13 || view.following()) return failure(__LINE__);
+        selector->setCurrentIndex(int(SymbolMode::cycle));
+        if (view.current().trace!=first.trace || cursor->value()!=0 || !timer->isActive()) return failure(__LINE__);
+    }
+    return true;
 }
 
 // Break a media block across packets, lose its tail and deliver it on a
@@ -1330,6 +1399,7 @@ static bool checkSymbolPackets()
         if (deliver(1,tail,false) || feed->select(0,40,0).mapped) return false;
         LiveSymbols widget;
         widget.begin(feed,true);
+        control<QComboBox>(widget,"live_symbolMode")->setCurrentIndex(int(SymbolMode::track));
         widget.sample(0,40,true);
         if (!control<QLabel>(widget,"live_frameReadout")->text().contains("拒收包")) return false;
         link.sampleSnrDb=35;
@@ -1356,12 +1426,18 @@ int checkBusinessSymbols(Window& window,const QString& directory,const QString& 
         return directory.isEmpty() || (!QFileInfo::exists(path) && window.grab().save(path));
     };
     if (source.isEmpty()) {
+        if (!checkPacketCycles()) return 33;
         if (!checkSymbolPackets()) return 26;
         window.selectPage(0);
         control<QPushButton>(window,"courseSymbols")->click();
         auto* cursor=control<QSlider>(window,"courseSymbolCursor");
         if (!cursor->isVisible() || cursor->maximum()<2) return 3;
+        auto* courseMode=control<QComboBox>(window,"courseSymbolMode");
+        if (courseMode->currentIndex()!=0 || !waitFor([&]{return cursor->value()>0;},1500)) return 34;
+        courseMode->setCurrentIndex(int(SymbolMode::track));
+        if (cursor->value()!=cursor->maximum()) return 35;
         cursor->setValue(2);
+        if (courseMode->currentIndex()!=int(SymbolMode::frozen)) return 36;
         if (!save("course-symbols")) return 4;
         window.selectPage(1);
         control<QPushButton>(window,"berSymbols")->click();
@@ -1370,13 +1446,19 @@ int checkBusinessSymbols(Window& window,const QString& directory,const QString& 
         if (!waitFor([&]{return sweep->isEnabled();},35000)) return 5;
         auto* points=control<QTableWidget>(window,"berPoints");
         auto* sample=control<QSlider>(window,"berSymbolCursor");
-        if (points->rowCount()!=28 || !sample->isVisible() || sample->maximum()!=127) return 6;
+        if (points->rowCount()!=28 || !sample->isVisible() || sample->maximum()!=8191) return 6;
         for (int i=0;i<points->rowCount();++i) {
             points->setCurrentCell(i,0);
-            sample->setValue(127-i);
+            if (!waitFor([&]{return !control<QLabel>(window,"berSymbolInfo")->text().startsWith("正在");})
+                || !sample->isEnabled() || sample->maximum()!=8191) return 32;
             if (control<QWidget>(window,"berSymbolDiagram")->grab().isNull()) return 7;
         }
-        return save("ber-symbols")?0:8;
+        auto* berMode=control<QComboBox>(window,"berSymbolMode");
+        if (berMode->currentIndex()!=0 || !waitFor([&]{return sample->value()>0;},1500)) return 37;
+        berMode->setCurrentIndex(int(SymbolMode::track));
+        if (sample->value()!=sample->maximum()) return 38;
+        berMode->setCurrentIndex(int(SymbolMode::cycle));
+        return sample->value()==0 && save("ber-symbols")?0:8;
     }
     QTemporaryDir temp(QCoreApplication::applicationDirPath()+"/symbols-XXXXXX");
     if (directory.isEmpty() || !temp.isValid()) return 9;
@@ -1410,14 +1492,19 @@ int checkBusinessSymbols(Window& window,const QString& directory,const QString& 
     control<QComboBox>(*page,"livePreviewMode")->setCurrentIndex(mode=="economy"?2:1);
     control<QComboBox>(*page,"liveLink")->setCurrentIndex(2);
     control<QComboBox>(*page,"liveSampleRate")->setCurrentIndex(4);
-    control<QSpinBox>(*page,"liveSeconds")->setValue(9);
+    control<QSpinBox>(*page,"liveSeconds")->setValue(13);
     auto* snr=control<QDoubleSpinBox>(*page,"liveSnr");
     snr->setValue(37);
     auto* display=static_cast<StreamDisplay*>(control<QWidget>(*page,"liveReceivedDisplay"));
     auto* symbols=static_cast<LiveSymbols*>(control<QWidget>(*page,"liveSymbols"));
-    auto* follow=control<QPushButton>(*page,"live_symbolFollow");
+    auto* follow=control<QComboBox>(*page,"live_symbolMode");
+    auto* cursor=control<QSlider>(*page,"live_frameSample");
     auto* choice=control<QComboBox>(*page,"liveSymbolSource");
     const auto match=[&]{return symbols->evidence().value("last_match").toObject();};
+    QPixmap midFrame,tailFrame,tracked;
+    const auto snapshot=[&](QPixmap& target){
+        if (!camera && !url) target=window.grab();
+    };
     const auto finish=[&](int code){
         if (page->running()) page->requestStop();
         if (!waitFor([&]{return !page->running();},20000)) return 23;
@@ -1426,36 +1513,58 @@ int checkBusinessSymbols(Window& window,const QString& directory,const QString& 
         const auto data=QJsonDocument(report).toJson();
         if (QFileInfo::exists(file.fileName()) || !file.open(QIODevice::WriteOnly)
             || file.write(data)!=data.size() || !file.commit()) return 24;
+        const auto write=[&](const QPixmap& image,const QString& name){
+            const auto path=folder.filePath(name+".png");
+            return !image.isNull() && !QFileInfo::exists(path) && image.save(path);
+        };
+        if (!code && !camera && !url && (!write(midFrame,"cycle") || !write(tailFrame,"cycle-tail")
+            || !write(tracked,"live-symbols"))) return 29;
         if (!code && (!report.value("recovered").toBool() || !report.value("written").toBool()
             || report.value("tx_sha256")!=report.value("rx_sha256") || symbols->evidence().value("mismatches").toInt())) code=25;
+        if (!code && (report.value("preview_dropped_frames").toInteger()
+            || report.value("presented_frames").toInteger()!=report.value("decoded_frames").toInteger())) code=40;
         if (code) qWarning()<<"Symbol test"<<code<<control<QLabel>(*page,"liveState")->text()
             <<control<QLabel>(*page,"liveSymbolStatus")->text();
         return code;
     };
     control<QPushButton>(*page,"liveStart")->click();
-    if (!waitFor([&]{return !page->running() || (display->presentedFrames()>15 && match().value("snr_db")==37);},30000)
+    if (!waitFor([&]{return !page->running() || (display->presentedFrames()>15 && cursor->maximum()>0);},30000)
         || !page->running() || !display->isVisible() || !symbols->isVisible()) return finish(12);
-    const auto previous=match();
-    follow->click();
-    const auto at=display->presentedFrames();
-    if (!waitFor([&]{return display->presentedFrames()>at+8;}) || match()!=previous) return finish(13);
-    follow->click();
-    choice->setCurrentIndex(1);
+    const auto first=symbols->evidence();
+    if (first.value("mode")!="cycle" || !waitFor([&]{return cursor->value()>cursor->maximum()/2;},5500)
+        || first.value("observed_packet")!=symbols->evidence().value("observed_packet")) return finish(28);
+    snapshot(midFrame);
+    if (!waitFor([&]{return cursor->value()==cursor->maximum();},4500)
+        || first.value("observed_packet")!=symbols->evidence().value("observed_packet")) return finish(17);
+    snapshot(tailFrame);
+    if (!waitFor([&]{return symbols->evidence().value("cycles_completed").toInt()>0 && cursor->value()<cursor->maximum()/4;})
+        || first.value("observed_packet")==symbols->evidence().value("observed_packet")) return finish(30);
+    if (!waitFor([&]{return symbols->evidence().value("cycles_completed").toInt()>=2;},6000)) return finish(39);
     const int count=symbols->evidence().value("direct_air_updates").toInt();
     snr->setValue(35);
     control<QDoubleSpinBox>(*page,"liveEcho")->setValue(.06);
     if (!waitFor([&]{return symbols->evidence().value("direct_air_updates").toInt()>count
+         && symbols->evidence().value("observed_revision").toInteger()>first.value("observed_revision").toInteger()
+         && cursor->value()<cursor->maximum()/4
          && control<QLabel>(*page,"liveSymbolStatus")->text().contains("35 dB");},4000)) return finish(14);
+    follow->setCurrentIndex(int(SymbolMode::frozen));
+    const auto at=display->presentedFrames();
+    const auto frozen=cursor->value();
+    const auto packet=symbols->evidence().value("observed_packet");
+    if (!waitFor([&]{return display->presentedFrames()>at+8;}) || cursor->value()!=frozen
+        || packet!=symbols->evidence().value("observed_packet")) return finish(13);
+    follow->setCurrentIndex(int(SymbolMode::track));
+    if (!waitFor([&]{return match().value("snr_db")==35;},4000)) return finish(31);
     if (audio) {
         choice->setCurrentIndex(2);
         if (!waitFor([&]{return match().value("track")=="audio";},4000)) return finish(15);
     }
     choice->setCurrentIndex(0);
     if (!waitFor([&]{return match().value("track")=="video" && match().value("snr_db")==35
-        && match().value("revision").toInteger()>previous.value("revision").toInteger()
+        && match().value("revision").toInteger()>first.value("observed_revision").toInteger()
         && match().value("block_end").toInteger()>match().value("start_byte").toInteger()
         && match().value("block_end").toInteger()<=match().value("end_byte").toInteger();},5000)) return finish(16);
-    if (!camera && !url && !save("live-symbols")) return finish(17);
+    snapshot(tracked);
     if (!waitFor([&]{return !page->running();},24000)) return finish(18);
     const auto info=symbols->evidence();
     if (info.value("displayed_video_index")!=match().value("video")
@@ -1579,7 +1688,8 @@ int checkSharedChannel(Window& window,const QString& directory,const QString& vi
     if (!canvas || !canvas->isVisible()) return 33;
     auto* view=static_cast<FileSymbolView*>(canvas->parentWidget());
     QFile output(path);
-    auto* follow=control<QPushButton>(window,"symbolFollow");
+    auto* follow=control<QComboBox>(window,"symbolMode");
+    follow->setCurrentIndex(int(SymbolMode::track));
     auto* history=control<QSpinBox>(window,"symbolFrame");
     auto* tone=control<QComboBox>(window,"symbolTone");
     auto* cursor=control<QSlider>(window,"frameSample");
@@ -1600,12 +1710,12 @@ int checkSharedChannel(Window& window,const QString& directory,const QString& vi
     if (!view->selected() || view->selected()->firstBit!=14579) return 36;
     history->setValue(1);
     if (!waitFor([&]{return view->current().trace && view->current().trace->sequence==0;})
-        || !view->current().replay || view->current().trace->payloadSize!=1024 || follow->isChecked()) return 37;
+        || !view->current().replay || view->current().trace->payloadSize!=1024 || view->following()) return 37;
     control<QPushButton>(window,"symbolPayload")->click();
     if (!view->selected() || view->selected()->firstBit!=24) return 38;
     control<QPushButton>(window,"symbolNext")->click();
     if (!view->selected() || view->selected()->firstBit!=60) return 39;
-    follow->click();
+    follow->setCurrentIndex(int(SymbolMode::track));
     if (!view->current().trace || view->current().trace->sequence!=1 || view->current().replay) return 40;
     const auto archive=m8::Archive::read(m8::latest());
     if (!archive || !archive->error.isEmpty() || archive->packets.size()!=2) return 14;
@@ -1652,6 +1762,7 @@ int checkSharedChannel(Window& window,const QString& directory,const QString& vi
         control<QPushButton>(*live,"liveStart")->click();
         auto* display=static_cast<StreamDisplay*>(control<QWidget>(*live,"liveReceivedDisplay"));
         if (!waitFor([&]{return display->presentedFrames()>=12;},20000)) return 19;
+        control<QComboBox>(*live,"live_symbolMode")->setCurrentIndex(int(SymbolMode::track));
         apply(true,37);
         if (!waitFor([&]{
             const auto chain=live->runReport().value("symbol_sync").toObject();

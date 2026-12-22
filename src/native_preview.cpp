@@ -7,7 +7,6 @@
 #include <QThread>
 
 #ifdef Q_OS_WIN
-#include <QWinEventNotifier>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -232,9 +231,6 @@ struct NativePreview::Impl {
     ComPtr<IDXGISwapChain1> swap;
     HANDLE frameLatency = nullptr;
     bool presentationSlot = false;
-    HANDLE pollTimer = nullptr;
-    std::unique_ptr<QWinEventNotifier> notifier;
-    bool usedHighResolutionTimer = false;
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11SamplerState> sampler;
@@ -261,8 +257,6 @@ struct NativePreview::Impl {
 
     ~Impl()
     {
-        notifier.reset();
-        if (pollTimer) CloseHandle(pollTimer);
         if (frameLatency) CloseHandle(frameLatency);
     }
 
@@ -541,33 +535,6 @@ NativePreview::NativePreview(quintptr window, QSize offscreenSize, bool trace, q
     : impl_(std::make_unique<Impl>(window, offscreenSize, trace, captureIndex)) {}
 NativePreview::~NativePreview() = default;
 bool NativePreview::ready() const { return impl_->error.isEmpty(); }
-bool NativePreview::startPolling(QObject* receiver, std::function<void()> poll)
-{
-    if (!ready() || impl_->pollTimer) return false;
-    const auto timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, SYNCHRONIZE | TIMER_MODIFY_STATE);
-    if (!timer) return false;
-    // Windows can coalesce widget timer wakeups even when a distinct 120 fps
-    // texture has already arrived. A 2 ms tick services the media clock and
-    // the DXGI latency handle independently of the desktop timer interval.
-    LARGE_INTEGER due{};
-    due.QuadPart = -20000;
-    if (!SetWaitableTimerEx(timer, &due, 2, nullptr, nullptr, nullptr, 0)) {
-        CloseHandle(timer);
-        return false;
-    }
-    impl_->pollTimer = timer;
-    impl_->notifier = std::make_unique<QWinEventNotifier>(timer);
-    QObject::connect(impl_->notifier.get(), &QWinEventNotifier::activated, receiver, [poll = std::move(poll)] { poll(); });
-    impl_->usedHighResolutionTimer = true;
-    return true;
-}
-
-void NativePreview::stopPolling()
-{
-    if (!impl_->pollTimer) return;
-    impl_->notifier->setEnabled(false);
-    CancelWaitableTimer(impl_->pollTimer);
-}
 
 bool NativePreview::canSubmit()
 {
@@ -608,7 +575,6 @@ QJsonObject NativePreview::report()
         {"target_format", "B8G8R8A8_UNORM"}, {"target_changes", impl_->targetChanges},
         {"scale", "D3D11 pixel shader area-weighted luma / bilinear chroma"},
         {"desktop_stamp", impl_->desktopStamp},
-        {"playback_wake_clock", impl_->usedHighResolutionTimer ? "windows-high-resolution-waitable-timer" : "qt-precise-timer"},
         {"application_submitted_frames", impl_->submitted}, {"dxgi_accepted_calls", impl_->dxgiAccepted},
         {"dxgi_occluded_calls", impl_->dxgiOccluded}, {"frames_skipped_while_hidden", impl_->skippedHidden},
         {"dxgi_pending_polls", impl_->pendingStatsPolls}, {"dxgi_pending_matches", impl_->pendingStatsMatches},
@@ -1034,8 +1000,6 @@ NativePreview::~NativePreview() = default;
 bool NativePreview::ready() const { return false; }
 void NativePreview::enableDesktopStamp() {}
 bool NativePreview::canSubmit() { return true; }
-bool NativePreview::startPolling(QObject*, std::function<void()>) { return false; }
-void NativePreview::stopPolling() {}
 QString NativePreview::error() const { return QStringLiteral("全分辨率预览需要 Windows D3D11 与 NVIDIA NVDEC。"); }
 bool NativePreview::submit(const GpuVideoFrame&, qint64, qint64, QImage*) { return false; }
 QJsonObject NativePreview::report() { return {}; }

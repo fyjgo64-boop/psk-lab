@@ -11,6 +11,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSaveFile>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -76,7 +77,7 @@ QWidget* Window::buildBer()
     auto* symbols=new QPushButton("码元链路");
     symbols->setCheckable(true);
     symbols->setObjectName("berSymbols");
-    symbols->setToolTip("在下方选择扫描点，查看该次仿真的前 128 个数据码元");
+    symbols->setToolTip("选择扫描点查看完整帧，按原参数和种子复算并核对错误数");
     header->addWidget(symbols);
     auto* exportButton = new QPushButton(QStringLiteral("导出 CSV"));
     header->addWidget(exportButton);
@@ -138,7 +139,9 @@ QWidget* Window::buildBer()
     berTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
     berTable_->setObjectName("berPoints");
     connect(berTable_,&QTableWidget::currentCellChanged,this,[this](int row) {
-        if (row>=0 && row<int(sweep_.captures.size())) berSymbols_->showCapture(sweep_.captures[row]);
+        if (row<0 || row>=int(sweep_.points.size())) return;
+        if (row==sweep_.capturedRow) berSymbols_->showCapture(sweep_.capture);
+        else berSymbols_->selectPoint(sweep_.config,sweep_.points[row]);
     });
     stack->addWidget(berTable_, 2);
     return page;
@@ -156,20 +159,17 @@ void Window::startSweep()
     setStatus(QStringLiteral("正在扫描 Eb/N₀…"));
     repeatSweep_ = std::make_shared<std::atomic_bool>(false);
     instrument_->clear(psk::SignalSource::ber);
-    sweepWatcher_.setFuture(QtConcurrent::run([this,config, rates, count, monitor=instrument_, repeat=repeatSweep_] {
+    const int selected=std::clamp(berTable_->currentRow(),0,int(rates.size()*levels.size())-1);
+    sweepWatcher_.setFuture(QtConcurrent::run([selected,config, rates, count, monitor=instrument_, repeat=repeatSweep_] {
         SweepResult result;
+        result.capturedRow=selected;
         result.config = config;
         result.config.channel.noise = true;
         try {
             std::uint64_t point = 0;
             result.points = psk::sweep(config, rates, levels, count, [&](const psk::Run& run) {
                 if (repeat->load()) return false;
-                auto capture=std::make_shared<CourseCapture>(run,128);
-                result.captures.push_back(capture);
-                QMetaObject::invokeMethod(this,[this,repeat,capture]{
-                    if (repeatSweep_==repeat && !repeat->load() && berSymbols_->isVisible())
-                        berSymbols_->showCapture(capture);
-                },Qt::QueuedConnection);
+                if (int(point)==selected) result.capture=std::make_shared<CourseCapture>(run);
                 monitor->observeRun(run, ++point, std::chrono::system_clock::now(), true);
                 return true;
             });
@@ -239,12 +239,12 @@ void Window::showSweep()
             berTable_->setItem(i, j, item);
         }
     }
-    if (!sweep_.captures.empty()) {
-        const int row=std::clamp(berTable_->currentRow(),0,int(sweep_.captures.size())-1);
-        berTable_->setCurrentCell(row,0);
-        berSymbols_->showCapture(sweep_.captures[row]);
+    if (sweep_.capture) {
+        const QSignalBlocker block(berTable_);
+        berTable_->setCurrentCell(sweep_.capturedRow,0);
+        berSymbols_->showCapture(sweep_.capture);
     }
-    sweepNote_->setText(QStringLiteral("种子 %1 · 空心点为零次误码的 95% 单侧上限 · 点选下表查看该行前 128 个码元")
+    sweepNote_->setText(QStringLiteral("种子 %1 · 空心点为零次误码的 95% 单侧上限 · 点选下表查看该行完整码元帧")
         .arg(sweep_.config.channel.seed));
     setStatus(QStringLiteral("扫描完成   %1 个实验点   /   链路耗时 %2 ms").arg(points.size()).arg(totalMs, 0, 'f', 1));
 }

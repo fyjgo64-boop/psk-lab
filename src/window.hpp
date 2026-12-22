@@ -58,7 +58,8 @@ private:
     struct SweepResult {
         psk::Configuration config;
         std::vector<psk::ErrorPoint> points;
-        std::vector<std::shared_ptr<const CourseCapture>> captures;
+        int capturedRow=0;
+        std::shared_ptr<const CourseCapture> capture;
         QString error;
     };
 

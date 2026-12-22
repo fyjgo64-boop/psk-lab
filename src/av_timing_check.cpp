@@ -267,5 +267,12 @@ int checkAvTiming()
         qCritical("A late draw permanently shifted the preview cadence");
         return 1;
     }
+    cadence.reset(60);
+    cadence.painted(1000000, 24);
+    if (cadence.ready(15000000, 24, false)) return 1; // never ahead of media time
+    cadence.painted(57000000, 24);
+    if (cadence.ready(65000000, 24, false) || !cadence.ready(68000000, 24, false)) return 1;
+    cadence.painted(68000000, 11);
+    if (cadence.ready(79000000, 11, false)) return 1;
     return 0;
 }

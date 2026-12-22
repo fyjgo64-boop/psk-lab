@@ -1,6 +1,7 @@
 #pragma once
 
 #include "media.hpp"
+#include "symbol_cycle.hpp"
 
 #include <QFrame>
 #include <QFutureWatcher>
@@ -19,13 +20,18 @@ class FileSymbolView final : public QFrame {
 public:
     explicit FileSymbolView(QWidget* parent=nullptr,const QString& scope={});
     void start(std::shared_ptr<FileTraceBook> book);
-    void refresh(quint64 frames, bool finished);
+    void refresh(quint64 frames);
     void configure(const psk::LinkConfig& link);
     const FileTraceFrame& current() const { return current_; }
     const psk::SymbolTap* selected() const;
     void clearFeed(const QString& message);
     void receive(const FileTraceFrame& frame,bool force=false);
-    bool following() const { return followFeed_; }
+    SymbolMode mode() const {return static_cast<SymbolMode>(mode_->currentIndex());}
+    bool following() const { return mode()!=SymbolMode::frozen; }
+    bool tracking() const { return mode()==SymbolMode::track; }
+    const FileTraceFrame& newest() const {return newest_;}
+    int completedCycles() const {return cycles_;}
+    int cursor() const;
     std::function<void()> onPin;
     std::function<void()> onResume;
     int selectedPayloadByte() const;
@@ -33,6 +39,9 @@ private:
     void display(FileTraceFrame frame);
     void updateCursor();
     void pin();
+    void startCycle();
+    void tick();
+    void setClock();
     void move(int direction);
     void jump(bool error);
     enum class Target { payload, error, first, last };
@@ -42,8 +51,8 @@ private:
     std::shared_ptr<FileTraceBook> book_;
     FileTraceFrame current_;
     TraceCanvas* canvas_;
-    QPushButton *follow_,*play_,*error_;
-    QComboBox *speed_,*tone_;
+    QPushButton *play_,*error_;
+    QComboBox *mode_,*speed_,*tone_;
     QSpinBox *frame_,*bit_;
     QSlider* sample_;
     QLabel *readout_,*count_,*caption_;
@@ -51,8 +60,9 @@ private:
     QFutureWatcher<FileTraceFrame> lookup_;
     int pending_=-1, loading_=-1;
     Target target_=Target::payload;
-    bool finished_=false;
-    bool external_=false,followFeed_=true;
+    bool external_=false;
+    SymbolCycle sweep_;
+    int cycles_=0;
     FileTraceFrame newest_;
     std::shared_ptr<FileTraceBook> loadingBook_;
 };

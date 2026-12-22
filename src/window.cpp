@@ -899,7 +899,7 @@ void Window::showRun()
     }
     observations_ = std::move(result);
     const auto& run = observations_.run;
-    labSymbols_->showCapture(std::make_shared<CourseCapture>(run,run.constellation.size()));
+    labSymbols_->showCapture(std::make_shared<CourseCapture>(run));
     lastRunCompleted_ = std::chrono::system_clock::now();
     instrument_->observeRun(run, ++runSequence_, lastRunCompleted_);
     const auto& config = run.config;

@@ -133,15 +133,21 @@ LiveSymbols::LiveSymbols(QWidget* parent):QWidget(parent)
     row->addWidget(status_,1);
     layout->addLayout(row);
     graph_=new FileSymbolView(this,"live");
-    graph_->onResume=[this]{sample(lastIndex_,lastPts_);};
+    mode_->hide();
+    graph_->onResume=[this]{
+        mode_->setVisible(graph_->tracking());
+        sample(lastIndex_,lastPts_);
+    };
+    graph_->onPin=[this]{mode_->hide();sample(lastIndex_,lastPts_);};
     layout->addWidget(graph_,1);
     connect(mode_,&QComboBox::currentIndexChanged,this,[this] {
-        graph_->clearFeed("切换观察来源");
+        if (!graph_->tracking()) return;
         sample(lastIndex_,lastPts_);
     });
     connect(&job_,&QFutureWatcher<FileTraceFrame>::finished,this,[this]{
         auto task=std::move(task_);
-        if (!feed_ || feed_!=task || taskMode_!=mode_->currentIndex() || !graph_->following()) return;
+        if (!feed_ || feed_!=task || !graph_->following() ||
+            taskMode_!=(graph_->tracking()?mode_->currentIndex():1)) return;
         const auto now=feed_->select(-1,-1,1).current;
         if (waiting_.revision!=now.revision || waiting_.revision<requested_ || waiting_.valid!=now.valid
             || (!now.valid && waiting_.sequence!=now.sequence)) return;
@@ -184,6 +190,7 @@ void LiveSymbols::begin(std::shared_ptr<StreamSymbolFeed> feed,bool audio)
     lastIndex_=lastPts_=-1;
     lastMatch_={};
     graph_->clearFeed("等待首个接收分组");
+    mode_->setVisible(graph_->tracking());
     status_->setText("等待空口发射");
 }
 
@@ -200,7 +207,7 @@ void LiveSymbols::sample(qint64 index,qint64 pts,bool final)
     lastIndex_=index;
     lastPts_=pts;
     if (!feed_) return;
-    const int mode=mode_->currentIndex();
+    const int mode=graph_->tracking()?mode_->currentIndex():1;
     const auto selection=feed_->select(index,pts,mode);
     const auto& now=selection.current;
     if (final) task_.reset(); // An earlier worker must not replace the drained frame.
@@ -208,7 +215,8 @@ void LiveSymbols::sample(qint64 index,qint64 pts,bool final)
     QString state;
     if (!graph_->following()) state="观察冻结";
     else if (!now.valid) state="拒收 · 空口";
-    else if (mode==1) state="空口";
+    else if (!graph_->tracking()) state="空口演示";
+    else if (mode==1) state="空口追踪";
     else if (index<0) state="等待首画面";
     else if (selection.missing) state="未匹配 · 空口";
     else if (!selection.mapped) state="画面缓冲中";
@@ -216,10 +224,14 @@ void LiveSymbols::sample(qint64 index,qint64 pts,bool final)
     status_->setText(QString("%1 · 在用 v%2 · %3").arg(state).arg(now.revision).arg(conditions(now.link)));
     status_->setToolTip(describeMedium(now.link)+"\n"+carrierModeLabel(now.link.carrier.mode)
         +QString(" · 最近空口包 #%1").arg(now.sequence));
-    if (!graph_->following()) return;
+    if (!graph_->following()) {
+        // Keep a candidate for resume without moving the inspected packet.
+        if (selection.air.trace && selection.air.revision==now.revision) graph_->receive(selection.air);
+        return;
+    }
     const bool missedRejection=!now.valid && (!selection.air.trace || selection.air.trace->sequence!=now.sequence);
     if (!selection.mapped && !missedRejection) {
-        if (selection.air.trace && selection.air.revision==now.revision && selection.air.trace!=graph_->current().trace) {
+        if (selection.air.trace && selection.air.revision==now.revision && selection.air.trace!=graph_->newest().trace) {
             graph_->receive(selection.air);
             ++airUpdates_;
         }
@@ -243,6 +255,10 @@ void LiveSymbols::sample(qint64 index,qint64 pts,bool final)
 
 QJsonObject LiveSymbols::evidence() const
 {
-    return {{"matched",matched_},{"audio_matches",audioMatches_},{"direct_air_updates",airUpdates_},{"mismatches",failed_},
+    const auto& viewed=graph_->current();
+    return {{"mode",!graph_->following()?"frozen":graph_->tracking()?"track":"cycle"},
+            {"cycles_completed",graph_->completedCycles()},{"cursor_sample",graph_->cursor()},
+            {"observed_packet",viewed.trace?qint64(viewed.trace->sequence):-1},{"observed_revision",qint64(viewed.revision)},
+            {"matched",matched_},{"audio_matches",audioMatches_},{"direct_air_updates",airUpdates_},{"mismatches",failed_},
             {"last_match",lastMatch_},{"displayed_video_index",lastIndex_},{"displayed_pts_ms",lastPts_}};
 }

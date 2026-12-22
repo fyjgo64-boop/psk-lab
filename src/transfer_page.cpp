@@ -422,7 +422,7 @@ void Window::updateFileLink()
 void Window::showAirProgress(const FileProgress& p)
 {
     if (!p.frames) return;
-    symbols_->refresh(p.frames,transferButton_->isEnabled());
+    symbols_->refresh(p.frames);
     const auto& link=p.lastLink;
     const auto& a=p.air;
     const bool single=link.mode==psk::PhysicalLink::singleCarrier;

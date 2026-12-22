@@ -48,6 +48,7 @@
 #include <utility>
 
 #ifdef Q_OS_WIN
+#include <QWinEventNotifier>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -104,12 +105,16 @@ bool PreviewCadence::ready(qint64 nowNs, std::size_t queued, bool finished) cons
     return idealNextNs_ < 0 ? finished || queued >= prefillFrames_ : nowNs >= std::max(idealNextNs_, earliestNextNs_);
 }
 
-void PreviewCadence::painted(qint64 nowNs)
+void PreviewCadence::painted(qint64 nowNs, std::size_t rasterQueue)
 {
     // Keep the ideal timeline through late timer wakeups. Separately limit how
     // close consecutive backing-store updates can be while the queue catches up.
     idealNextNs_ = idealNextNs_ < 0 ? nowNs + periodNs_ : idealNextNs_ + periodNs_;
-    earliestNextNs_ = nowNs + periodNs_ * 4 / 5;
+    // A large diagram repaint can delay the next widget paint. Give the
+    // raster presenter room to catch up above 1.5 times the initial buffer.
+    // ready() still enforces the ideal deadline and one frame per wake.
+    const bool behind = rasterQueue > prefillFrames_ * 3 / 2;
+    earliestNextNs_ = nowNs + periodNs_ * (behind ? 3 : 4) / 5;
 }
 
 int PreviewCadence::nextPollMs(qint64 nowNs) const
@@ -203,8 +208,25 @@ std::uint64_t PlaybackBuffer::dropped()
     return dropped_;
 }
 
+// Keep the media clock independent of the renderer. Windows may coalesce
+// widget timers while the symbol diagram is repainting next to the video.
+struct StreamDisplay::PollClock {
+#ifdef Q_OS_WIN
+    HANDLE timer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                        SYNCHRONIZE | TIMER_MODIFY_STATE);
+    std::unique_ptr<QWinEventNotifier> notifier;
+    ~PollClock() {
+        notifier.reset();
+        if (timer) CloseHandle(timer);
+    }
+#endif
+};
+
+StreamDisplay::~StreamDisplay() = default;
+
 StreamDisplay::StreamDisplay(QWidget* parent) : QWidget(parent)
 {
+    setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(280, 190);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
@@ -262,12 +284,29 @@ bool StreamDisplay::canSubmit() { return !native_ || native_->canSubmit(); }
 
 bool StreamDisplay::startNativeClock(std::function<void()> poll)
 {
-    return native_ && native_->startPolling(this, std::move(poll));
+#ifdef Q_OS_WIN
+    if (clock_ || (!native_ && !cadence_.enabled())) return false;
+    auto clock=std::make_unique<PollClock>();
+    LARGE_INTEGER due{};
+    due.QuadPart=-20000;
+    if (!clock->timer || !SetWaitableTimerEx(clock->timer,&due,2,nullptr,nullptr,nullptr,0)) return false;
+    clock->notifier=std::make_unique<QWinEventNotifier>(clock->timer);
+    connect(clock->notifier.get(),&QWinEventNotifier::activated,this,[poll=std::move(poll)] {poll();});
+    clock_=std::move(clock);
+    return true;
+#else
+    Q_UNUSED(poll)
+    return false;
+#endif
 }
 
 void StreamDisplay::stopNativeClock()
 {
-    if (native_) native_->stopPolling();
+#ifdef Q_OS_WIN
+    if (!clock_) return;
+    clock_->notifier->setEnabled(false);
+    CancelWaitableTimer(clock_->timer);
+#endif
 }
 
 bool StreamDisplay::configureNative(bool windowed, QSize size, bool trace, qint64 captureIndex)
@@ -309,7 +348,8 @@ void StreamDisplay::resizeEvent(QResizeEvent* event)
 
 void StreamDisplay::displayPending(PlaybackBuffer& playback, bool endOfStream)
 {
-    if (cadence_.enabled() && !cadence_.ready(presentation_.nsecsElapsed(), playback.queueState().videoFrames, endOfStream))
+    const auto queued = cadence_.enabled() ? playback.queueState().videoFrames : 0;
+    if (cadence_.enabled() && !cadence_.ready(presentation_.nsecsElapsed(), queued, endOfStream))
         return;
     const int framesPerWake = cadence_.enabled() ? 1 : 4;
     for (int count = 0; count < framesPerWake && canSubmit(); ++count) {
@@ -319,7 +359,7 @@ void StreamDisplay::displayPending(PlaybackBuffer& playback, bool endOfStream)
         const auto paintStartNs = cadence_.enabled() ? presentation_.nsecsElapsed() : 0;
         const auto begin = tracePaint_ ? paintClockTicks() : 0;
         const auto submitted = submit(std::move(frame));
-        if (cadence_.enabled()) cadence_.painted(paintStartNs);
+        if (cadence_.enabled()) cadence_.painted(paintStartNs, native_ ? 0 : queued);
         if (tracePaint_ && submitted) paintSamples_.push_back({index, begin, paintClockTicks()});
     }
 }
@@ -327,6 +367,7 @@ void StreamDisplay::displayPending(PlaybackBuffer& playback, bool endOfStream)
 void StreamDisplay::reset(int pacedFps, bool tracePaint, qint64 captureIndex)
 {
     submittedIndex_=submittedPts_=-1;
+    clock_.reset();
     history_.reset();
     experiment_.reset();
     native_.reset();
@@ -389,6 +430,7 @@ void StreamDisplay::recordPlayback(StreamResult& result, std::uint64_t queueDrop
     else result.previewRenderer = {{"backend", "qt-widget-raster"}, {"target_width", qRound(width() * devicePixelRatioF())},
         {"target_height", qRound(height() * devicePixelRatioF())}, {"scale", "QPainter SmoothPixmapTransform"},
         {"application_painted_frames", static_cast<qint64>(presented_)}};
+    result.previewRenderer.insert("playback_wake_clock",clock_?"windows-high-resolution-waitable-timer":"qt-precise-timer");
 }
 
 resources::Intervals StreamDisplay::takeIntervals()
