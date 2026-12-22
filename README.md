@@ -4,6 +4,8 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 
 **开始操作**　打开 [PSK Lab 使用说明书 · Windows 1.3.1](output/pdf/PSK_Lab_使用说明书.pdf) 或 [在线图文版](docs/user-guide/README.md)。第 4 页核对第一次发送，第 11–16 页操作文件、录像、摄像头和直播，第 17–24 页看信号仪器与无线多业务，第 25–30 页复现故障、排查卡顿并完成一次可复查的实验。
 
+**跟着视频做实验**　[全功能演示与业务讲解 MP4](output/video/PSK_Lab_Full_Demo.mp4) · [15 章时间表与实测口径](output/video/PSK_Lab_Full_Demo.md) · [离线检索页](output/video/PSK_Lab_Full_Demo.html) · [中文字幕](output/video/PSK_Lab_Full_Demo.zh-CN.srt)。约 27 分 13 秒，普通话合成旁白。将 MP4、HTML 和 SRT 放在同一目录，打开 HTML 可检索 107 段操作与讲稿。第 14 章从 22:37 开始，演示如何由接收画面停顿追到第 456 号分组，再用原参数和对照参数复算。
+
 **准备答辩**　打开 [全工程原理与答辩 · M0–M9](output/pdf/PSK_Lab_全工程原理与答辩.pdf)。第 3 页是十分钟讲述路线，第 6–17 页从 3199 手推到误码率，第 18–31 页讲同步、纠错、OFDM 与移动信道，第 32–49 页把真实音视频、实验回放和多业务调度连起来。第 50–54 页可做现场演示、纸笔自测和追问练习。[XeLaTeX 源稿、实测图和复算方法](docs/defense/README.md)
 
 基础课题可细读 [原指导书精读 · 从 3199 到抽样判决](output/pdf/PSK_Lab_原指导书精读.pdf)。第 3–18 页拆解原题和收发链路，第 19–30 页用五道思考题、分段滤波和相位实验定位误码。第 31–40 页可跟着纸笔推导，第 42–45 页是分开的习题与解答。[第 15 位逐点复算及对照数据](docs/data/passband-primer/README.md)
