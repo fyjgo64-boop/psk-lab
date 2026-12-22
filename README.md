@@ -12,6 +12,8 @@ Windows 本机 C++17、Qt 6.12 桌面实验软件。打开 `PSKLab.exe` 即可�
 
 **查 DSP 和通信原理术语**　[离线检索版 HTML](docs/user-guide/PSK_Lab_DSP与通信原理术语.html) · [打印版 PDF](output/pdf/PSK_Lab_DSP与通信原理术语.pdf)。全册按业务和处理流程整理了 24 个主题、288 个中英词条。第 13 页讲训练、信道估计和自适应选阶，第 15–17 页对照锁相环、眼图与星座。下载 HTML 后可按业务筛选，也可直接搜中文、英文或缩写。
 
+**跟写 C++ 业务代码**　[20 分钟中文视频](output/video/PSK_Lab_CPP_Workshop.mp4) · [按源码和讲解跳转](output/video/PSK_Lab_CPP_Workshop.html) · [实验讲义和练习答案](output/video/PSK_Lab_CPP_Workshop.md) · [可编译示例](examples/receiver_workshop.cpp) · [字幕](output/video/PSK_Lab_CPP_Workshop.zh-CN.srt)。用两帧连续 BPSK 写出独立接收、拒收和恢复测试，再跟到文件提交、直播码率、多业务排队、M8 音画对齐与 CUDA 卷积。示例的 CTest 名称为 `receiver_workshop`。
+
 **跟着视频做实验**　[全功能演示与业务讲解 MP4](output/video/PSK_Lab_Full_Demo.mp4) · [15 章时间表与实测口径](output/video/PSK_Lab_Full_Demo.md) · [离线检索页](output/video/PSK_Lab_Full_Demo.html) · [中文字幕](output/video/PSK_Lab_Full_Demo.zh-CN.srt)。约 27 分 13 秒，普通话合成旁白。将 MP4、HTML 和 SRT 放在同一目录，打开 HTML 可检索 107 段操作与讲稿。第 14 章从 22:37 开始，演示如何由接收画面停顿追到第 456 号分组，再用原参数和对照参数复算。
 
 **准备答辩**　打开 [全工程原理与答辩 · M0–M9](output/pdf/PSK_Lab_全工程原理与答辩.pdf)。第 3 页是十分钟讲述路线，第 6–17 页从 3199 手推到误码率，第 18–31 页讲同步、纠错、OFDM 与移动信道，第 32–49 页把真实音视频、实验回放和多业务调度连起来。第 50–54 页可做现场演示、纸笔自测和追问练习。[XeLaTeX 源稿、实测图和复算方法](docs/defense/README.md)
