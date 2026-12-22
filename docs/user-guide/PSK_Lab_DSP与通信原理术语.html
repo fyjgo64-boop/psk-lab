@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>PSK Lab · 全业务 DSP 与通信原理术语速查</title>
+<style>
+:root{--ink:#102940;--dim:#526b7b;--line:#cfdee4;--teal:#007568;--pale:#e9f6f3;--accent:#0d527b;--bg:#eef3f5;font:16px/1.5 "Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--ink);background:var(--bg)}
+*{box-sizing:border-box}body,h1,h2,p,dl,dd{margin:0}button,select,input{font:inherit}button,select,summary{cursor:pointer}a{color:var(--accent);text-underline-offset:3px;text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffb555;outline-offset:2px}b,dt{font-weight:700}[hidden]{display:none!important}
+nav{position:sticky;top:0;background:#102940;color:white;z-index:5;box-shadow:0 3px 9px #18375420}nav>div{max-width:1120px;margin:auto;padding:16px 20px;display:flex;align-items:center;gap:12px}nav strong{font:700 24px Consolas,monospace;color:#8cede1;white-space:nowrap;letter-spacing:1px}nav input,nav select,nav button{height:42px;font-size:15px;padding:0 13px;border-radius:7px;background:#1a3a53;border:1px solid #426278;color:white;min-width:0}nav button:hover{background:#2c5671}nav input{flex:1;background:white;color:var(--ink)}#count{font-size:14px;color:#d1e7f2;white-space:nowrap}main{max-width:1120px;padding:22px 20px;margin:auto}.sheet{padding:32px 42px 23px;background:white;border:1px solid #d5e2e8;border-radius:12px;box-shadow:0 4px 14px #19324808;margin-bottom:24px;scroll-margin-top:86px;--col:34%}
+.top,.foot,.heading,.caps,.line,.route,.index a,.footleft{display:flex;align-items:center}.top,.foot{justify-content:space-between;gap:8px;color:var(--dim);font-size:13px;line-height:1.25}.top{padding:0 0 11px;border-bottom:2px solid var(--ink)}.tag{display:flex;align-items:center;gap:9px}.tag:before{content:"";height:11px;border-left:5px solid var(--teal)}.tag strong{font:700 18px Consolas,monospace;color:var(--teal);letter-spacing:.5px}
+.foot{padding:14px 0 1px;margin-top:17px;border-top:1px solid var(--line);font-size:12px}.footleft{gap:7px}.foot code{font:13px Consolas,monospace;color:#1e4d63}.pageno,.n{font:700 15px Consolas,monospace;color:var(--teal)}.heading{padding:20px 0 17px;gap:18px}.sec{align-self:center;font:700 45px/.95 Consolas,monospace;color:var(--teal);padding-right:17px;border-right:1px solid var(--line)}
+h1{font-size:36px;letter-spacing:-.6px;line-height:1.32;margin:21px 0 10px}h2{font-size:26px;line-height:1.35}.heading p,.intro{margin-top:6px;color:var(--dim);font-size:15px}.badge{font-weight:400;font-size:11px;border:1px solid #d4a16e;background:#fff7ec;color:#874707;padding:1px 5px;border-radius:4px;margin-left:6px;white-space:nowrap;display:inline-block;vertical-align:2px}.caps{background:#153752;color:#fff;font-size:14px;padding:7px 14px}.line{min-height:65px;border-bottom:1px solid #dbe6ea;padding:8px 14px;break-inside:avoid}.line:nth-child(even){background:#f4f8fa}.line dt,.caps span:first-child{width:var(--col);padding-right:14px;flex-shrink:0}.line small{display:block;margin-top:2px;font:13.4px/1.2 Arial,"Microsoft YaHei",sans-serif;color:#506c7e}.line dd{font-size:15.5px;line-height:1.54}.line dt{line-height:1.31;font-size:16px}.hint{margin-top:18px;background:var(--pale);border-left:4px solid var(--teal);padding:13px 16px;color:#153f48;font-size:15px;line-height:1.56}.hint b{margin-right:12px;color:var(--teal)}
+.rule{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:22px 0 8px;border-bottom:2px solid var(--teal);padding-bottom:6px}.rule b{font-size:19px}.rule small,.route span,.index a{color:var(--dim)}.route{min-height:42px;gap:12px;padding:6px 10px;font-size:15px;border-bottom:1px solid #dbe6ea}.route:nth-child(odd){background:#f4f8fa}.route b{min-width:143px}.route span{flex:1}.steps{display:flex;align-items:center;gap:8px}.steps a{font:700 16px Consolas,monospace;padding:2px;color:var(--teal)}.index{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}.index a{padding:5px 0;gap:12px;border-bottom:1px solid #e2ebee;font-size:15px;color:var(--ink)}.index em{font:13px Consolas,monospace;margin-left:auto;color:var(--dim)}.index a:hover{color:var(--teal)}.intro b{color:var(--teal)}.index a .n{min-width:21px}.note{margin-top:18px;color:var(--dim);font-size:14px}.noresults{padding:25px;font-size:18px}.vis{position:absolute;left:-9999px}.back{font-size:14px}
+@media screen and (max-width:810px){nav>div{flex-wrap:wrap;gap:7px;padding:10px 12px}nav strong{font-size:18px}nav input{flex:1 1 63%}nav select,nav button,nav input{padding:0 7px;height:36px;font-size:14px}#count{margin-left:auto}main{padding:12px}.sheet{padding:18px 16px;scroll-margin-top:112px}.heading{gap:10px}.sec{font-size:34px;padding-right:10px}.heading p,.intro,.line dd{font-size:14px}.line dt{font-size:15px}.caps,.line{padding:8px}h1{font-size:26px}h2{font-size:22px}.top{font-size:11px}.tag strong{font-size:15px}.route{display:grid;grid-template-columns:1fr auto;gap:3px}.route span{grid-column:1/3;grid-row:2;font-size:14px}.route b{min-width:auto}.rule small{font-size:12px}.index{gap:0 12px}.index em{display:none}.footleft{flex-wrap:wrap}.pageno{white-space:nowrap}.foot code{font-size:11px}.steps{gap:5px}}
+@media screen and (max-width:560px){.line{display:block;padding:10px 8px}.line dt{width:auto;padding-right:0}.line small{margin-bottom:5px}.caps{display:none}.index{grid-template-columns:1fr}.tag{gap:4px}.tag:before{display:none}.note{font-size:13px}.heading{align-items:flex-start}.steps a{font-size:14px}.top .back{font-size:12px}.rule b{font-size:17px}}
+@page{size:A4;margin:0}
+@media print{
+ *{-webkit-print-color-adjust:exact;print-color-adjust:exact}body,main,:root{margin:0;padding:0;max-width:none;background:white}nav,.noresults,.back{display:none!important}main{width:210mm}
+ .sheet{height:296.4mm;border:0;border-radius:0;box-shadow:none;margin:0;width:210mm;padding:11mm 13.5mm 10mm;break-after:page;display:grid;grid-template-rows:32px 97px 33px 1fr 99px 33px;--col:35.7%}
+ .sheet:last-child{break-after:auto}.sheet[hidden]{display:grid!important}.line[hidden]{display:flex!important}.top{font-size:12.3px;padding-bottom:6px}.tag strong{font-size:16px}
+ .heading{padding:9px 0;gap:16px}.sec{font-size:41px}h2{font-size:25px}.heading p{font-size:14px;line-height:1.42}.caps{font-size:13px;padding:4px 10px}.sheet dl{display:grid;grid-template-rows:repeat(12,1fr);min-height:0}
+ .line{padding:3px 10px;min-height:0}.line dt{font-size:14.7px;padding-right:12px;line-height:1.23}.line small{font-size:12.2px;line-height:1.16;margin-top:3px}.line dd{font-size:14.1px;line-height:1.42}.badge{font-size:10.6px;padding:1px 4px}.hint{margin:13px 0 8px;display:flex;align-items:center;padding:7px 12px;font-size:13.6px;line-height:1.5}.hint b{white-space:nowrap}.foot{padding:8px 0 0;margin:0;font-size:11.7px}.foot code{font-size:12.4px}.pageno{font-size:13.8px}
+ .front{display:flex;flex-direction:column}.front[hidden]{display:flex!important}.front .top{height:32px}.front h1{font-size:31px;margin:19px 0 6px}.front .intro{font-size:14.1px;line-height:1.6}.rule{margin:18px 0 4px;padding-bottom:5px}.rule b{font-size:17.5px}.rule small{font-size:12px}.route{font-size:13.5px;min-height:35px;gap:7px;padding:6px 8px}.route b{min-width:124px}.steps{gap:5px}.steps a{font-size:14px}.index a{font-size:14px;padding:4px 0;gap:7px}.index em{font-size:11.7px}.note{margin-top:15px;font-size:13.5px}.front .foot{margin-top:auto;min-height:33px}
+}
+</style>
+</head>
+<body>
+<nav><div><strong>PSK LAB</strong><input type="search" aria-label="搜索术语" id="q" placeholder="查中文、英文、缩写或参数，如训练、EVM、64 点"><select id="biz" aria-label="选择业务"><option value="">全部业务</option></select><button id="reset" type="button">重置</button><button type="button" id="print">打印全册</button><span id="count" aria-live="polite"></span></div></nav>
+<main id="root"></main>
+<script type="text/plain" id="terms">
+# 01|比特、码元与采样|TBFVUCAMRI|一幅画面、一个分组、一个码元和一个采样点各占多长时间？|默认输入 3199 先变成 16 位。理想同步 BPSK 以 200 Bd 发送，数据长 80 ms。8 kHz 下每码元 40 点，合计 640 点。|src/simulation.cpp|simulate
+数字信号处理 · DSP|Digital signal processing|用离散样点进行运算。滤波、频谱分析、相关和插值都属于 DSP。
+信源与信宿|Source / sink|产生信息和使用信息的两端。摄像头是信源，恢复画面供播放器使用。
+比特 · bit|Binary digit|二进制信息的基本单位，取 0 或 1。一个字节 byte 有 8 位。
+二进制编码十进制数 · BCD|Binary-coded decimal|每位十进制数字各占 4 位。3199 对应 0011 0001 1001 1001。
+码元 · 符号|Symbol|一次从调制字母表中选出的信号。M 进制等长映射每个码元携带 log₂M 个映射位。
+比特率 Rb|Bit rate|每秒通过某一接口的位数，单位 bit/s。比较时先指明是业务位还是编码位。
+码元速率 Rs · 波特|Symbol rate / baud|每秒发送的码元数，单位 Bd。单路定阶映射的位速率为 Rs × log₂M。
+码元周期 T|Symbol interval|公式中 T = 1/Rs，200 Bd 时为 5 ms。链路图上的 T 另指训练段，见主题 10 和 12。
+采样点与采样周期|Sample / sample interval|一个时刻的实数或复数样值。相邻采样时刻的间隔 Ts = 1/Fs。
+采样率 Fs|Sampling rate|一秒内的采样点数。复基带 24 MS/s 表示每秒 2,400 万对 I、Q 样值。
+每码元采样点数 · SPS|Samples per symbol|单载波均匀采样时 SPS = Fs/Rs。课程默认 40，分组单载波采用 2。
+帧与分组|Frame / packet|媒体帧是一幅图或一段声音。物理帧承载一个通信分组，一幅图可以跨多个分组。
+# 02|复基带与信号运算|TBFVUCAMRI|为什么接收机用两个数描述同一时刻的信号？|已知训练符号 X = 1，收到 Y = 0.4 + j0.3。忽略噪声，增益幅值为 0.5，相角约 36.87°。后续样值除以此复增益即可作平坦信道均衡。|src/dsp.cpp|mix
+基带与通带|Baseband / passband|基带围绕零频描述信息。调制后，实通带信号的主要频谱搬到载频附近。
+复包络 · 复基带|Complex envelope|用 z = I + jQ 表示带通信号的等效基带形式，避免逐点模拟 GHz 载波。
+同相与正交分量 · I/Q|In-phase / quadrature|分别沿相差 90° 的两条基轴取分量。I、Q 合起来描述同一复样点。
+模与包络|Magnitude / envelope|复样点的模为 √(I²+Q²)。连起来观察包络，可看出衰落和幅度变化。
+幅角与相位|Argument / phase|θ = atan2(Q,I)。相位要区分角度和弧度，180° 等于 π rad。
+复共轭|Complex conjugate|若 X = a + jb，则 X* = a − jb。Y·X* 的相角是接收与参考的相位差。
+复指数与相量|Complex exponential / phasor|欧拉公式给出 exp(jθ) = cosθ + j sinθ。乘单位相量可旋转星座。
+正交性|Orthogonality|在指定观察区间内两个基函数内积为零。I/Q 分离与 OFDM 分离都依赖这一性质。
+能量与平均功率|Energy / average power|离散能量按样点模平方求和，平均功率再除以点数。换算物理能量还需时间尺度。
+均方根 · RMS|Root mean square|先平方、再平均、最后开方。复数用模平方，用于参考幅度和误差统计。
+归一化|Normalization|统一参考尺度。分组信号先按平均功率定标，便于在相同采样信噪比下比较。
+*线性时不变系统 · LTI|Linear time-invariant system|叠加关系成立且响应不随起始时刻变化。固定 FIR 属于此类，移动衰落信道会随时间变化。
+# 03|数字滤波与群延时|TBFVUCMRI|为什么发送低通会把方波边沿变圆，判决时刻却没有整体后移？|课程页默认 128 阶对称 FIR，单级因果群延时为 64/8000 = 8 ms。发送低通、接收带通和接收低通合计 24 ms。程序显示前已对齐。|src/dsp.cpp|alignedFir
+单位冲激与冲激响应|Unit impulse / impulse response|把单个单位脉冲送入系统，得到 h[n]。固定线性时不变系统可由它描述。
+线性卷积|Linear convolution|y[n] = Σ h[k]x[n−k]。每个输出是当前及相邻输入样点的加权叠加。
+有限冲激响应 · FIR|Finite impulse response|冲激响应只有有限个非零项。工程用它实现低通、带通和单载波成形。
+阶数、长度与抽头|Order / length / tap|N 阶 FIR 有 N+1 个系数。128 阶对应 129 个抽头。
+低通与带通 · LPF / BPF|Low-pass / band-pass filter|低通保留基带附近成分，带通在相干解调前选出载波附近的频带。
+频率采样法|Frequency-sampling method|在离散频率上指定幅相响应，再做逆变换得到系数。实系数设计要求共轭对称。
+窗函数法|Window method|截取理想冲激响应并加窗。可选 Hann、Hamming 和 Blackman，比较主瓣与旁瓣。
+频率响应 H(f)|Frequency response|冲激响应的傅里叶变换。模为幅频响应，幅角为相频响应。
+通带、阻带与过渡带|Passband / stopband / transition|分别指希望通过、希望抑制及二者之间的过渡频带。过渡带宽以 Hz 计。
+通带纹波与阻带衰减|Passband ripple / rejection|前者量通过区域的幅度起伏，后者量阻带压制程度。测量表以 dB 表示。
+线性相位与群延时|Linear phase / group delay|群延时为相位对数字角频率的负导数。对称 N 阶 FIR 在非零响应区为 N/2 个样点。
+半采样对齐|Half-sample alignment|奇数阶 FIR 延时含半点。程序用相邻两点平均近似补偿半点，不能把它当成无失真的精确移位。
+# 04|傅里叶变换与三种频谱|TBFVUCAMRI|为什么同一个 BPSK 例子既能画出谱线，又有连续功率谱？|有限帧取样、无限周期重复和随机码统计对应三个不同对象。3199 在默认条件下周期延拓，允许谱线间隔为 1/0.08 = 12.5 Hz。|src/simulation.cpp|studyPassbandSpectra
+*采样定理|Sampling theorem|对普通实低通信号，采样率应高于最高有效频率的两倍，工程还要留滤波过渡带。
+奈奎斯特频率|Nyquist frequency|给定 Fs 时，常规基带无混叠区的边界是 Fs/2。2 kHz 采样时边界为 1 kHz。
+混叠|Aliasing|采样后平移的频谱副本重叠。课程中 1 kHz 载波加上边带，不能只按载频判断采样条件。
+*离散时间傅里叶变换|Discrete-time Fourier transform · DTFT|离散序列对连续角频率的频谱表示，沿数字角频率以 2π 为周期重复。
+离散傅里叶变换 · DFT|Discrete Fourier transform|把 N 点序列变成 N 个复数频点。频点包含幅度和相位。
+快速傅里叶变换 · FFT|Fast Fourier transform|高效计算 DFT 的算法，频域测量和 OFDM 接收都用到它。
+逆变换 · IDFT / IFFT|Inverse DFT / inverse FFT|把频域系数合成时域样点。用于滤波器设计及多载波发送。
+频点间距与补零|Bin spacing / zero padding|网格间隔为 Fs/NFFT。补零使网格更密，分开近邻频率的能力还取决于有效观察时间和窗。
+*频谱泄漏与旁瓣|Spectral leakage / sidelobe|有限截取会把频率能量扩散到邻近频点。加窗会改变主瓣宽度与旁瓣高度。
+单边谱、双边谱与频移|One-sided / two-sided / FFT shift|实信号可把负频率的对应贡献合到正频。复基带通常保留两侧并把零频移到中间。
+周期延拓与离散谱线|Periodic extension / line spectrum|同一帧无限重复时，谱线落在重复频率的整数倍上，系数由原帧 DFT 除以帧长得到。
+功率谱密度 · PSD|Power spectral density|单位带宽内的平均功率。独立等概、零均值双极性 BPSK 的理论 PSD 为连续包络。
+# 05|通带调制与相干解调|TBI|为什么改变一个符号的正负，就能改变载波相位？|按 s → b → c → d → e → f → g → r 追踪一次。它们依次代表数字基带、发送低通、调制、信道、接收带通、混频、接收低通、判决重建。w 单独表示噪声。|src/simulation.cpp|pskSymbol
+数字基带与不归零电平|Digital baseband / NRZ|课程发端把每个码元值保持一个周期，周期内不主动回到零电平。
+载波与本地振荡器 · LO|Carrier / local oscillator|发端用载波搬移频谱，收端用本振搬回基带。默认 1 kHz，一个 5 ms 码元内有 5 个周期。
+相移键控 · PSK|Phase-shift keying|用有限个相位表示不同的映射字。理想 PSK 星座点位于同一圆周上。
+二相移键控 · BPSK|Binary PSK|0 映射到 −1，1 映射到 +1。两个符号相差 180°，每码元 1 位。
+四相移键控 · QPSK|Quadrature PSK|四个等间隔相位，每码元 2 位。工程从 45° 起排列四个理想点。
+八相移键控 · 8PSK|8-ary PSK|八个相位，每码元 3 位，相邻相差 45°。同一半径下比 QPSK 更怕相位误差。
+格雷映射|Gray mapping|使相邻星座位置的位标签仅差一位。可减少相邻误判造成的位错，不能替代纠错码。
+*双边带抑制载波|DSB-SC · Suppressed-carrier DSB|BPSK 可看作双极性波形乘载波。独立等概符号下没有由非零均值产生的载波离散谱线。
+正交调制与上变频|Quadrature modulation / upconversion|把复包络搬到载频。实通带波形为 I cosθ − Q sinθ，θ 随载波时钟变化。
+相干解调与下变频|Coherent detection / downconversion|接收端用具有相位参考的本振混频，再低通取出 I、Q。载波失配会留下旋转。
+和频、差频与二倍频项|Sum / difference frequency|2cos²θ = 1 + cos(2θ)。同频混频后既有基带项，也有接收低通要滤除的高频项。
+硬判决与判决重建|Hard decision / reconstruction|按门限或相位扇区选择一个离散符号，再按码元周期重建波形。重建波形不保留噪声细节。
+# 06|噪声、功率与信噪比|TBFVUCAMRI|通带页的 12 dB 和文件页的 12 dB 能直接比较吗？|通带页按比特能量设噪声，分组页按归一化复样点功率设噪声。M9 可同时看实部直方图和复噪声双边功率谱，分别检查高斯性与白性。|src/services.cpp|measureNoise
+加性高斯白噪声 · AWGN|Additive white Gaussian noise|噪声与信号相加，幅度服从高斯分布，功率谱在观察带宽内平坦。三个性质各有含义。
+均值、方差与标准差|Mean / variance / standard deviation|均值表示中心，方差是偏离均值的平方平均，标准差 σ 是方差的平方根。
+实噪声与复噪声|Real / complex noise|通带加实噪声。复基带噪声总功率为 Pn 时，独立等方差的 I、Q 两路各分 Pn/2。
+分贝 · dB|Decibel|功率比取 10log₁₀(P₁/P₂)。同一阻抗下幅度比取 20log₁₀(A₁/A₂)。
+信噪比 · SNR|Signal-to-noise ratio|信号平均功率与噪声平均功率之比。换测量节点、滤波带宽或参考功率，数值都可能变化。
+采样信噪比|Sample SNR|分组链路按单位参考功率设噪声，Pn = 10^(−SNRdB/10)。衰落后实际接收信噪比可能更低。
+比特能量与噪声谱密度比|Eb/N0 · Bit energy to noise density|每比特能量 Eb 与噪声谱密度参数 N0 的比值。通带仿真据此计算实噪声标准差。
+*码元能量与噪声谱密度比|Es/N0 · Symbol energy to noise density|若每个等长映射码元含 k 个编码位，按编码位计 Es = k × Eb。换算成信息位需考虑码率与开销。
+伪随机序列与种子|Pseudorandom sequence / seed|给定种子可重现指定随机过程。固定种子便于成对比较，换种子可检验偶然性。
+高斯随机数生成|Box-Muller transform|从两路均匀伪随机数生成一对标准高斯样值，再按模型标准差缩放。
+概率密度与直方图|Probability density / histogram|对落入区间的样值计数。M9 将噪声实部除以理论 σ，再按区间宽度归一化。
+韦尔奇谱估计|Welch PSD estimate|M9 对复噪声使用 256 点 Hann 窗、50% 重叠并平均分段功率谱，保留正负频率。
+# 07|误码实验与统计置信度|TBFVUCAMRI|同样显示零误码，测 1,000 位与 100 万位有什么区别？|若 8,192 次独立、同错率的比特试验均无错误，95% 单侧上限约为 0.000366。图中的空心点标上限。突发误码有相关性，不能照搬独立模型作保证。|src/simulation.cpp|sweep
+比特错误数|Bit error count|发送位与判决位逐位做异或，再统计不一致的个数。比较时必须先对齐位序与有效长度。
+误比特率 · BER|Bit error rate|实测 BER = 错误位数 / 参与比较的总位数。训练符号不计入课程数据 BER。
+*误码元率 · SER|Symbol error rate|错判码元数除以判决码元数。高阶调制一次码元判错可能错多个比特。
+帧错误与分组拒收|FER / packet rejection|按帧或包计失败。平台拒收可能源于帧头、序号、长度或 CRC，统计时要明确分母和重试。
+纠错前误码率|Pre-FEC BER|对比编码后送入物理链路的位与解调恢复的位，反映纠错前的判决情况。
+纠错后差错|Post-FEC errors|检查译码后的有效数据。只有校验通过的包才交付，不能从已交付字节推出所有空口尝试无错。
+理论相干 BPSK 误码率|Theoretical BPSK BER|理想 AWGN 条件下 Pb = 0.5 erfc(√γb)，γb 为线性的 Eb/N0。用作参照曲线。
+*Q 函数与互补误差函数|Q-function / erfc|标准正态右尾概率 Q(x) = 0.5 erfc(x/√2)。理论曲线也可写成 Q(√(2γb))。
+蒙特卡洛仿真|Monte Carlo simulation|用随机比特和随机噪声反复试验，以有限样本的错误比例估计错误概率。
+扫描与成对对照|Parameter sweep / paired comparison|横轴逐点改变 Eb/N0，同时对照 8,000、6,400、4,000、2,000 Hz 四种采样率。
+零误码单侧上限|One-sided upper confidence bound|独立模型中，N 位零误码的 95% 上限为 1 − 0.05^(1/N)，大样本近似 3/N。
+首错定位|First-error localization|定位首次位不一致，回查相关样点、码元与判决域。不同于按时间找首次拒收事件。
+# 08|无线传播、回波与移动衰落|TBFVUCAMRI|为什么设定的采样信噪比没有变，某些瞬间仍会整包出错？|2.4 GHz、3 km/h 时最大多普勒约 6.67 Hz。移动增益作用于信号，噪声底不会随深衰落一起降低。本工程两径共享同一移动增益。|src/radio.cpp|Radio::apply
+复信道增益 H|Complex channel gain|平坦信道写成 Y = HX + N。H 的模改变幅度，幅角改变相位，移动时 H 随时间改变。
+多径与两径回波|Multipath / two-ray echo|主信号与延迟副本叠加。分组回波用可调增益与延时，副本还带固定相位旋转。
+回波时延 τ|Echo delay|D 个采样点对应 τ = D/Fs。3 点在 2 MS/s 下为 1.5 μs，在 24 MS/s 下为 0.125 μs。
+平坦与频率选择性衰落|Flat / frequency-selective fading|平坦增益近似同时作用于各频率。不同延迟副本叠加使某些频率增强、某些出现凹陷。
+周期衰落与衰落深度|Periodic fading / fade depth|人为设置的周期增益变化。课程通带采用 3 Hz，分组链路每 64 个序号一周期。
+直射与散射 · LOS / NLOS|Line of sight / non-line of sight|直射有明确传播方向。散射来自多个方向，模型用 32 个角度分量近似各向同性散射。
+瑞利衰落|Rayleigh fading|无确定直射分量，复高斯散射叠加形成瑞利包络。相消时会出现很深的衰落。
+莱斯衰落|Rician fading|在散射分量上叠加确定直射分量。两种移动模型均归一到单位总体平均功率。
+莱斯 K 因子|Rician K-factor|直射功率与散射功率之比，线性 K = 10^(KdB/10)。0 dB 表示两种功率相等。
+多普勒频移|Doppler shift|最大频移 fD = v fc/c，v 用 m/s。这里的射频 fc 只用于移动模型，与课程载频分开。
+*相干时间|Coherence time|信道仍有较高时间相关性的时长。移动越快通常越短，训练估计也越容易过时。
+深衰落与相对幅度|Deep fade / relative amplitude|仪器单独统计相对幅度小于 0.5 的观测。幅度降低可能影响同步，但不能单凭它判定失锁。
+# 09|分帧、纠错与完整性校验|FVUCAMRI|为什么仪器显示有误判，接收的文件却仍然可以完全相同？|满载通信帧由 12 B 帧头、1,024 B 负载区和 4 B CRC 组成，共 8,320 位。开启汉明码后变成 8,320 × 7/4 = 14,560 位，尚未加入训练和导频。|src/link.cpp|frameBits / parseFrame
+成帧与帧头|Framing / header|发端把数据组织为约定格式。PSK1 标记、序号、有效长度、末帧标志等构成 12 字节头。
+负载与填充|Payload / padding|每帧负载区固定 1,024 字节。最后不足时补零，按有效长度恢复，不能把补零当成业务字节。
+序号与结束标志|Sequence number / end flag|序号核对通信帧顺序，结束标志指示发送边界。它们与视频画面编号分别计数。
+信道编码与前向纠错|Channel coding / FEC|发送冗余校验位，使接收机可在一定范围内直接纠错。与压缩音视频的信源编码作用不同。
+汉明码 Hamming (7,4)|Hamming code|4 位信息配 3 位校验，形成 7 位码字。每码字可纠 1 位，与 FIR 的 Hamming 窗分属两件事。
+码率与最小汉明距离|Code rate / minimum distance|该码的码率为 4/7，最小距离为 3。两个合法码字至少有 3 个位置不同。
+交织与解交织|Interleaving / deinterleaving|按码位列发出多个码字，接收端按相反顺序重排，使连续受损的位分散到不同码字。
+伴随式与误纠正|Syndrome / miscorrection|非零伴随式给出按单错假设要翻转的位置。多位错可能误纠，翻转次数不等于真实纠对次数。
+突发错误|Burst error|差错在时间上集中出现。交织可以分散连续错误，但不保证一个码字只错一位。
+循环冗余校验 · CRC-32|Cyclic redundancy check|用 32 位校验值检查帧头和负载区。译码后仍不符合校验的帧会被拒收。
+扰码与解扰 · PRBS|Scrambling / descrambling|自适应 OFDM 在交织后用伪随机二进制序列异或，避免长零填充反复选中同一星座点。接收先解扰。
+整体验证 · SHA-256|File digest|用 256 位摘要比较发送和恢复的完整字节流。若先转码，验证对象是送入信道的转码结果。
+# 10|单载波脉冲成形与接收|FVUCMRI|为什么每个码元只有两个原始样点，眼图上却有一条平滑曲线？|单载波分组链路按 2 点/码元发送，成形滤波器跨 10 个码元，共 21 个抽头。连续轨迹可插值显示，真实采样率仍由物理链路决定。|src/link.cpp|singleCarrier / rootRaisedCosine
+单载波传输|Single carrier|按时间先后发送一串复码元，每个位置选择一个 PSK 映射字。
+符号映射与解映射|Mapping / demapping|把一组位变成星座位置，再从收到的位置判回位标签。符号标签与样点索引是不同坐标。
+上采样与插零|Upsampling / zero insertion|在输入码元之间放入零样点，再用成形滤波器生成中间波形。课程通带的矩形保持另有实现。
+脉冲成形|Pulse shaping|让一个码元按特定脉冲展开。相邻波形可以重叠，重点是判决时刻的干扰大小。
+根升余弦 · RRC|Root-raised-cosine filter|单载波两端各用一个根升余弦滤波器，理想级联得到升余弦响应。有限截断会有残余误差。
+滚降系数 α|Roll-off factor|工程取 α = 0.25。理想成形的双边零点间带宽约为 (1+α)Rs，带宽和时域拖尾相互制约。
+匹配滤波|Matched filtering|用与发送脉冲共轭时间反转相匹配的滤波器接收。白噪声下可提高指定抽样时刻的信噪比。
+*奈奎斯特零码间干扰准则|Nyquist zero-ISI criterion|理想总脉冲在中心非零，在其他整数倍 T 处为零。这与采样定理回答的问题不同。
+码间干扰 · ISI|Intersymbol interference|相邻码元在当前判决时刻留下非零贡献。带宽不足、定时错误和多径都可能造成眼图闭合。
+保护间隔 · G|Guard interval|单载波帧首尾各留 10 个码元位置，容纳滤波拖尾。保护段与用于估计的训练段分开计时。
+训练码元 · T|Known training symbols|分组单载波有 48 个已知 PSK 码元。匹配滤波后估计增益，闭环还估计相位变化斜率。
+跟踪导频 · P|Tracking pilot|非理想单载波在数据中每隔 8 个数据码元插入一个已知参考，帮助辨认相位滑移。末尾不额外补导频。
+# 11|正交频分复用与多载波|FVUCAMRI|为什么点中一个 OFDM 时域样点，却不能说它就是某个比特？|每个 OFDM 块由 64 个有效时域点和 16 个循环前缀点构成。接收端要用整个有效窗口分离各路，频域判决才对应某条子载波上的位。|src/link.cpp|ofdm / appendSymbol / toFrequency
+正交频分复用 · OFDM|Orthogonal frequency division multiplexing|在同一个有效时段上并行发送多条正交子载波。频谱可以重叠，理想解调点仍能区分。
+串并转换与并串转换|Serial-to-parallel / parallel-to-serial|按每条子载波分配的位宽拆分位流，形成一块并行映射字。接收后按约定顺序拼回。
+子载波与频点编号 k|Subcarrier / bin index|本工程使用 −20 至 −1 和 +1 至 +20 共 40 个有效位置。负号表示零频以下的相对频率。
+数据子载波|Data subcarrier|数据块中有 36 路承载映射字。固定链路统一用选定 PSK，自适应链路允许逐路选阶。
+导频子载波|Pilot subcarrier|数据块的 k = −17、−7、+7、+17 四路发送已知参考，供公共相位与幅度跟踪。
+直流与空子载波|DC / null subcarrier|k = 0 留空。64 点中共有 24 个非激活位置，训练期用于估计噪声功率。
+子载波间隔 Δf|Subcarrier spacing|Δf = Fs/64。以 24 MS/s 采样时相邻子载波间隔为 375 kHz。
+有效符号时长 Tu|Useful symbol duration|Tu = 64/Fs，等于 1/Δf。24 MS/s 下有效区约 2.667 μs，加前缀后每块约 3.333 μs。
+循环前缀 · CP|Cyclic prefix|把有效块最后 16 点复制到前面。占整块时间的 20%，没有增加新的业务位。
+*循环卷积|Circular convolution|定时合适、信道在块内近似不变且时延扩展落在前缀内时，有效块可按循环卷积处理。
+频域单抽头均衡|One-tap frequency-domain equalization|每条数据子载波按估计的复增益和导频修正量做一次复除法。深衰落位置会放大噪声。
+*载波间干扰 · ICI|Intercarrier interference|频偏或块内快速时变会破坏正交性，使一条子载波泄漏到其他路。加长前缀无法消除全部 ICI。
+# 12|训练、信道估计与自适应选阶|FVUCAMRI|训练序列究竟用来训练什么？为什么同一块中会混用几种调制？|接收机利用已知训练块估计本次信道，过程不涉及神经网络。若 7 路用 16QAM、29 路用 64QAM，每块可映射 7×4 + 29×6 = 202 位，含编码冗余。|src/link.cpp|ofdm / chooseWidth
+训练块 · T|Training block|40 路有效子载波同时发送已知 BPSK。固定 OFDM 理想同步用 1 块，非理想或自适应用 4 块。
+信道估计与信道状态信息|Channel estimation / CSI|比较已知训练 X 与接收 Y，估计各子载波的幅度衰减和相位旋转，作为均衡与选阶依据。
+最小二乘估计 · LS|Least squares|单一复增益模型下，增益估计为 Σ(Y·X*) / Σ∣X∣²。重复已知训练时可先对 Y 取平均，再除以 X。
+噪声功率估计|Noise power estimate|逐训练块计算空载波模平方后再平均。先做复数平均会抵消部分噪声，低估噪声功率。
+有效子载波信噪比|Effective per-tone SNR|结合增益、噪声功率、有限训练和导频估计误差计算。仪器显示扣除选阶余量前的值。
+正交振幅调制 · QAM|Quadrature amplitude modulation|沿 I、Q 两轴选电平。方形 16、64、256QAM 分别用 4、6、8 位表示一个点。
+自适应调制与比特加载|Adaptive modulation / bit loading|为 36 条数据子载波分别选 1、2、3、4、6 或 8 位。汉明纠错仍由独立开关控制。
+选阶门限|Loading threshold|扣余量后以 12、17、22、29、36 dB 为升阶边界，从 BPSK 逐级到 256QAM。数值是工程设定。
+移动选阶余量|Mobile loading margin|在基础 1 dB 余量外，结合训练前后幅度、多普勒、K 和预计包长留量，选阶变化后可重新估算。
+选阶反馈|Loading feedback|每条数据子载波用 3 位传选阶结果，共计 108 个等效 BPSK 位。只计反馈时长，不生成反向 I/Q。
+公共相位误差 · CPE|Common phase error|同一块多条子载波共有的相位旋转。利用已知导频估计并按同步模式修正。
+映射补位|Mapping padding|最后一块装不满时补足映射字，接收端按有效编码位数截取。与成帧时的字节填充分开。
+# 13|帧同步与码元定时|TBFVUCAMRI|接收机不知道帧头位置时，怎样找出第一个可判决的样点？|课程闭环使用 64 个已知前导码元，搜索时避开两端各 5 个。分组链路使用自己的训练段。先找帧头，再跟踪每个判决时刻。|src/simulation.cpp|acquire / recover
+时间同步|Time synchronization|让接收机找到正确时间位置，包含帧边界和码元抽样时刻。与播放器音画同步属于不同层次。
+帧同步与帧起点|Frame synchronization|确定接收窗口里哪一点对应发端帧头。错一整格会让后续符号和位序整体错位。
+前导序列|Preamble|放在业务数据之前的已知图样。接收端本地生成同样的参考，从收到的样值估计对齐位置。
+互相关与相关峰|Cross-correlation / correlation peak|移动参考序列，计算接收样值与参考共轭的乘积和。匹配位置通常给出较大相关峰。
+归一化相关系数|Normalized correlation|把相关幅值与参考、接收能量尺度比较，减少纯增益差的影响。接近 1 表示形状较一致。
+接收搜索窗口|Acquisition window|接收机在一段候选时延内寻找起点。额外接收缓存不计为发送端空口开销。
+码元定时恢复|Symbol timing recovery|选择每个码元应读数的时刻，使判决尽量远离边界。时钟漂移时需持续调整。
+整数偏移与分数延时|Integer / fractional delay|前者移动整数个采样间隔，后者落在采样点之间。界面的帧偏移和定时偏差以 T 表达。
+线性插值|Linear interpolation|位置 n+μ 的值近似为 (1−μ)x[n] + μx[n+1]，用于非整数抽样。
+早迟门与定时误差检测|Early-late gate / TED|比较中心两侧略早、略晚的样值，结合判决方向产生时钟误差信号，指导下一次抽样。
+采样时钟偏差 · ppm|Sampling clock offset / SCO|两端采样速率的相对差，以百万分之一计。恒定的速率差会让时间偏差逐渐累积。
+导频相位斜率|Pilot phase slope|OFDM 的残余时间位移会形成随子载波编号变化的相位。闭环以多路导频斜率估计定时偏移。
+# 14|载波同步与锁相环|TBFVUCAMRI|星座整体转了一个角度、一直旋转、突然跳动，各该看哪项参数？|用同一设置依次试理想、开环、闭环。对照训练相关、估计频偏、相位误差和相对幅度。一次短时失锁可能被后续校正挽回，最终还要查帧校验。|include/psklab/carrier.hpp|LockDetector
+理想同步、开环、闭环|Ideal / open-loop / closed-loop|理想旁路同步损伤，开环保留损伤并观察，闭环估计和修正。理想同步仍可能有噪声和衰落。
+载波初相差|Initial phase offset|收发相位参考起始角度不同，星座整体转动一个固定角度。界面通常用度。
+载波频偏 · CFO|Carrier frequency offset|两端载波频率差 Δf 使相位随时间累积 2πΔf t。单位 Hz。
+频率漂移|Frequency drift|频率误差自身随时间改变，单位 Hz/s。恒定频漂会在相位中产生二次项。
+相位噪声与相跳|Phase noise / phase step|前者按随机游走模拟，强度以 1 ms 相位增量 RMS 表示。后者在包内产生持续角度突变。
+粗频偏估计与相位展开|Coarse CFO / phase unwrapping|单载波展开训练相角后拟合斜率。OFDM 用相邻重复训练块的相位差估计粗频偏。
+鉴相器与鉴相误差|Phase detector / phase error|比较接收值与参考相位。常用误差是接收值乘参考共轭后的幅角。
+锁相环 · PLL|Phase-locked loop|鉴相、环路滤波、本地振荡更新形成反馈。单载波按符号、OFDM 按块更新，步长含义不同。
+判决导向与科斯塔斯环|Decision-directed Costas loop|通带 PSK 用已判出的理想点做相位参考，跟踪剩余旋转。判决错误也会干扰反馈。
+比例积分控制与数控振荡器|PI / NCO|Kp 修正当前角度，Ki 累积频率修正。NCO 按估计相位生成反向旋转因子。
+周跳与相位模糊|Cycle slip / phase ambiguity|M-PSK 旋转 2π/M 后仍可能像合法点。已知参考有助于发现这种整体标签错位。
+捕获、跟踪、失锁与重锁|Acquisition / tracking / relock|锁定检测结合训练相关、相位误差与观测质量及连续次数。环路状态与 CRC 结果分别记录。
+# 15|眼图与抽样裕量|TBFVUCMRI|眼睛看起来张得很大，为什么八相调制仍可能判错？|I 路中央开口只描述一维投影。8PSK 还要检查二维扇区边界。比较同步前后时选同一批判决，并核对实际抽样时刻与旋转校正。|src/eye.cpp|EyeWindow::measure
+眼图|Eye diagram|按相同码元时钟，把多段波形叠加在一个窗口中。单载波常取 2T，观察电平和定时余量。
+单位间隔 · UI|Unit interval|此仪器用一个码元周期 T 作为时间单位。0.1 UI 就是 0.1T，不能直接当成 0.1 秒。
+连续随机码|Continuous random data|让接收机观察多种前后码元组合，暴露固定短图样没有覆盖的拖尾与跳变。
+同相眼图与正交眼图|I-eye / Q-eye|分别查看 I 或 Q 分量。理想 BPSK 的 Q 路缺少正负两组参考，因此不能报告常规极性眼高。
+校正前与校正后眼图|Pre-/post-carrier eye|在定时对齐基础上比较载波旋转前后，识别眼口变窄来自相位误差还是其他损伤。
+极性眼高|Eye height|在实际判决中心按发送极性分组，正组最小值减负组最大值。有效边缘中心也参与统计。
+零门限裕量|Zero-threshold margin|实际中心值乘参考极性符号后取最小值。非正表示至少一个样点碰到或跨过零门限。
+公共眼宽|Eye width|在中心附近，所有完整轨迹都留在正确半轴上的公共时间宽度。中心已闭眼时为零。
+最佳抽样偏移|Best sampling offset|在 ±0.5T 内搜索最差门限裕量最大的正开口。它给出建议，不直接移动接收机时钟。
+交叉时刻与过零|Crossing time / zero crossing|在右半窗筛选只有一次过零、两端异号的边沿，再插值求交叉时刻并取平均。
+均方根抖动|RMS jitter|合格过零时刻相对均值的总体标准差，含数据相关展宽。有效边沿不足时不报读数。
+窗化 sinc 重建|Lanczos-windowed sinc|在定时网格间插值以改善显示连贯性。原采样点保留，插值不会新增实测信息。
+# 16|星座、真实轨迹与矢量误差|TBFVUCAMRI|误差最大的点和最容易出错的点，是不是同一个？|先冻结同一快照，再分别点峰值、最小裕量和下个误判。查收发比特表，联动眼图或逐载波误差、局部频谱与锁相环。|src/constellation.cpp|vectorStats / vectorWindow
+星座图与参考星座|Constellation / reference alphabet|把复平面上的判决输入与理想映射点对照。混合阶数应按所选子载波的参考网格分析。
+真实 I/Q 轨迹|I/Q trajectory|按时间顺序连接真实采样。单载波选点前后各约 6T，OFDM 取所选块去 CP 的 64 点。
+判决域与最小欧氏距离|Decision region / Euclidean distance|判为同一符号的区域。PSK 用角度扇区，方形 QAM 沿 I、Q 轴判最近电平。
+带符号判决裕量|Signed decision margin|相对实际发送点所属区域，求到最近边界的有符号距离。零为边界，负值表示越界。
+误差向量|Error vector|接收复数减参考复数，e = 接收值 − 参考值。向量同时携带幅度与相位偏差。
+误差向量幅度 · EVM|Error vector magnitude|RMS EVM = 100% × √(Σ误差模平方 / Σ参考模平方)。归一化以选中集合为准。
+逐点与峰值 EVM|Point / peak EVM|每一点的误差模除以同组参考 RMS，再乘 100%。取最大值定位最严重的偏离。
+幅度误差与相位误差|Magnitude / phase error|幅差是两模之差。相差取接收值乘参考共轭后的角度，零幅度附近相位无可靠定义。
+概率密度与余辉|Density / persistence|密度按格内计数着色，余辉可叠加兼容快照。实时统计采用当前快照及筛选条件。
+时频 EVM|Time-frequency EVM map|横轴为 OFDM 符号，纵轴为子载波，颜色显示误差。空直流与导频格不是零误差数据点。
+局部频谱|Local FFT spectrum|对选点附近的真实时域窗口做 FFT。相对窗口峰值以 dB 显示，不能把局部幅值当绝对 PSD。
+收发比特表|Transmitted / decided bits|逐映射字核对发送标签和硬判决标签。位置按编码后位流计算，有扰码时还要解扰追溯。
+# 17|文件收发与空口效率|FVUCAMR|文件进度已经到尾，为什么还不能说整份文件成功到达？|先核对负载字节，再核对整体验证与保存结果。用仿真空口时间算净吞吐，用实机耗时判断能否跟上直播。两者即使使用同一批字节，分母也不同。|src/media.cpp|net_bits_per_second_hz
+透明字节传输|Byte-transparent transfer|文本、图片、PDF、音频、视频或任意二进制文件都可按原始字节传输。预览能力取决于文件格式。
+信源编码与转码|Source coding / transcoding|压缩业务内容以降低数据量。视频先转码再传时，信道完整恢复不代表图像与未压缩原片逐像素相同。
+分组与重组|Packetization / reassembly|把连续字节流分成独立可处理的包，按序拼接有效部分。分组边界可以穿过一幅画面。
+帧效率与冗余|Frame efficiency / overhead|有效信息占总发送资源的比例。帧头、校验、训练、导频、前缀和反馈都会消耗资源。
+空口样点数|Transmitted sample count|统计实际发送区间与折算反馈的样点数。接收搜索缓存、画面刷新、游标停顿不增加该计数。
+仿真空口时间|Simulated airtime|恒定 Fs 时用样点数除以 Fs。中途换采样率要分段累加各自的时间。
+链路实际耗时|Wall-clock processing time|本机执行物理链路计算实际花费的时间。它受后端、排队和计算量影响。
+业务净吞吐率|Goodput|单位时间成功交付的有效业务位数。文件报告以实际写出字节 ×8 除以仿真空口时间。
+标称带宽 B|Nominal bandwidth|平台按 0.625Fs 估算。单载波取 (1+0.25)/2，OFDM 取 40/64。它是比较口径。
+净频谱效率 η|Net spectral efficiency|业务净吞吐率除以标称带宽，单位 bit/s/Hz。提高调制阶数也可能增加拒收风险。
+空口进度与交付进度|Air progress / delivery progress|空口进度看样点、码元或块。交付进度看通过校验的有效字节，失败包仍耗费发送时间。
+末字节追踪|Last-byte tracing|从媒体块末尾反查通信包、原始字节、交织位、映射字和子载波。一个末字节只定位补齐该块的位置。
+# 18|录像、摄像头与视频信源|FVUCMR|从相机到屏幕，哪几个尺寸和帧率必须分别读出来？|用采集尺寸判断相机实际输出，用编码尺寸判断送入信道的图像，用接收解码及预览尺寸判断显示细节。省资源预览固定 480×270，不能用它核验 4K 细节。|src/stream.cpp|hevc_nvenc / av1_nvenc
+空间采样与分辨率|Spatial sampling / resolution|一帧图像使用多少行列像素。1280×720 表示横向 1,280、纵向 720 个像素位置。
+时间采样与帧率 · fps|Temporal sampling / frame rate|每秒产生或显示多少幅图像。30 fps 的名义帧周期约 33.33 ms，120 fps 约 8.33 ms。
+采集协商与限帧|Capture negotiation / rate limit|相机实际支持的像素格式、尺寸与帧率决定采集。目标预设可能触发缩放或限帧。
+恒定与可变帧率|CFR / VFR|恒定帧率按固定间隔排图，可变帧率保留实际时间差。采集回调到达时间与曝光时刻不一定相同。
+亮度与色度抽样|Y′CbCr / 4:2:0|亮度保留每个位置，两个色度分量各在 2×2 亮度区域取一组。颜色细节的采样更稀。
+像素格式|NV12 / YUV420P / BGRA|NV12 使用交错色度平面，YUV420P 分平面，BGRA 按通道打包。像素格式与压缩编码分开。
+缩放与帧率转换|Scaling / frame-rate conversion|空间重采样改变尺寸，时间重采样可复制或丢弃帧。放大或补帧不能恢复未采集的细节。
+视频压缩编码|HEVC / H.265 / AV1|通过硬件编码压缩原始画面。连续业务提供 HEVC 和 AV1，文件业务还可选择不转码。
+*帧内、帧间预测与量化|Intra / inter prediction / quantization|利用同帧或邻帧预测图像，再对残差编码。量化误差可能在通信零误码时依然存在。
+关键帧与图像组 · GOP|Keyframe / group of pictures|关键帧便于独立解码和定位。连续发送设置名义 GOP 约一秒并关闭 B 帧，减少重排等待。
+恒定码率与视频缓冲|CBR / VBV|连续视频以目标码率约束编码器。即使采用 CBR，关键帧仍可能短时突发，缓冲区要吸收波动。
+图像编码与独立帧|JPEG / still image coding|M9 将小图逐张压缩用于多业务调度。它和连续音视频页的帧间编码有不同的丢失影响范围。
+# 19|音频采样、语音与播放时钟|FVUCAMR|为什么音频表里的采样帧数，比视频画面数大这么多？|双轨接收采用 48 kHz 双声道。20 ms 对应每声道 960 个样值，合计 960 个采样帧、1,920 个声道样值。M9 的 8 kHz 单声道是另一套口径。|src/av_playback.cpp|AvPlayback
+脉冲编码调制 · PCM|Pulse-code modulation|把声音按时间采样、幅度量化，再用数字表示。这里是音频表示方式，后续仍要进行无线调制。
+量化位深与有符号样值|Bit depth / signed PCM|位深决定可表示的幅度级数。16 位有符号整数常用范围为 −32,768 到 32,767。
+声道与音频采样帧|Channel / sample frame|同一采样时刻所有声道合成一个采样帧。双声道一个采样帧含左、右两个样值。
+原始音频数据率|Raw audio bit rate|采样率 × 位深 × 声道数。48 kHz、16 位、双声道为 1.536 Mbit/s，尚未压缩。
+音频重采样|Audio resampling|在新采样时钟上生成样值。HTTP 双轨输入还会对小幅时间戳偏差进行渐进补偿。
+音频压缩与编码帧|Opus / codec frame|连续流使用低时延 Opus，目标 96 kbit/s，20 ms 一帧，约束可变码率。一个编码帧含多个采样帧。
+环形缓冲与先进先出|Ring buffer / FIFO|麦克风和播放设备以不同节拍工作，应用按时间顺序缓存样值以吸收回调抖动。
+预缓冲与启动储备|Preroll / startup reserve|开始播放前先等音视频积累可用数据。储备越多越能承受短时抖动，也会推迟起播。
+欠载与溢出|Underrun / overflow|设备要读时没有足够 PCM 是欠载。待写数据超过可用容量为溢出。分别检查消费和生产端。
+音频主时钟|Audio master clock|双轨播放参考设备已处理的采样帧推进媒体时间。写入设备队列的时刻早于实际发声。
+削波与静音占比|Clipping / silence ratio|独立语音实验用满幅附近的样值和低电平窗口识别过载或录音缺失。
+波形相关系数|Pearson correlation|独立语音自测比较源与恢复的 PCM 变化是否一致。高相关不能单独证明响度、音色和物理输出无误。
+# 20|直播入口、速率控制与补发|VUCAR|是上游网络慢、空口吞吐不够，还是播放器来不及消费？|若编码目标为 8,000 kbit/s、净空口仅 6,633 kbit/s，单视频就超出 1,367 kbit/s。先查队列和满包吞吐，再观察自动降码率与重新接入。|src/stream.cpp|videoBitrateBudget / retryFromNs
+媒体流地址与直播解析|URL / stream resolution|直播间或短链接需先解析成可读媒体源。网页地址、媒体流和仿真无线载波分属不同层次。
+实时流协议|HTTP(S) / RTSP / RTMP / SRT|这些是媒体输入可使用的应用或传输协议。平台通过媒体工具读取上游，再将内容送入模拟通信链路。
+用户数据报协议 · UDP|User Datagram Protocol|按数据报传送，不保证可靠交付和顺序。可作本机回环源，上游丢包与模拟链路拒收需分查。
+封装与解复用|Mux / demux / Matroska|按时间组织压缩音视频为 MKV 字节流。接收时再分离各轨。容器、编解码器和物理帧各有边界。
+实时节拍与突发|Pacing / burst|网络缓存可能一次释放多帧。按媒体时钟控制输入节奏，避免把缓存突发误当作持续实时流量。
+背压与排队积压|Backpressure / backlog|下游处理变慢，上游待发字节持续增加。先看压缩队列，再查编码速率、计算耗时和空口容量。
+自动视频码率|Adaptive video bitrate|从满包净吞吐估算视频预算，预留封装、音轨和突发余量。它改变源数据量，自适应 QAM 改变映射位宽。
+手动码率与分段续传|Manual rate / segment rollover|自动时输入值作上限，手动时指定目标。需要重建编码管线的调整会保存当前片段并续传。
+肯定确认与否定确认|ACK / NACK|模拟链路按接收校验结果决定继续交付或补发。不能把这种逻辑反馈解释为已生成反向射频波形。
+限次补发 · ARQ|Automatic repeat request|URL 流缺口先阻止后续字节交付，用新空口序号按序补发同一负载。单个缺口最多补发 3 次。
+退避与恢复窗口|Backoff / recovery window|URL 补发等待上限 250 ms，摄像头使用 3 s 窗口。URL 退避期间移动信道继续演变，等待不计为空口占用。
+重连与失锁恢复|Reconnect / reacquisition|直播重连重建媒体输入。载波重锁恢复相位跟踪，分组补发补齐字节。三者成功条件分别检查。
+# 21|音画同步、呈现与画质|FVUCR|已经解码的 180 帧，为什么预览只统计到 116 帧？|先查同一段、同一计数窗口的帧序、队列、停止时的尾帧和提交失败。180 − 116 = 64 只是计数差。用呈现事件与画面编号对齐后，才能判断实际独立画面数。|src/video_quality.cpp|measureQuality / measureSegments
+显示时间戳 · PTS|Presentation timestamp|给出这一帧应在媒体时间轴上的位置。文件回放、画面追踪及音画对齐都需要它。
+时间基与帧刻度|Time base / frame tick|时间戳整数乘以时间基才是秒数。33 ms 与 1/30 s 略有差异，画质比较先统一帧刻度。
+音画同步偏差|A/V skew|比较视频进度和音频参考时钟的差值。绝对偏差衡量分离程度，带符号值还能表明谁领先。
+端到端时延与首帧延迟|End-to-end / startup latency|前者取约定入口到出口的时间差，后者量启动到首幅可用画面的等待。必须指明所用时钟。
+编码、解码与提交帧|Encoded / decoded / submitted|分别在压缩输出、解码输出、应用交给显示路径时计数。比较前先确认各计数覆盖相同片段。
+物理呈现与刷新率|Presentation / refresh rate|屏幕每秒刷新次数以 Hz 计。应用提交后还会经过显示队列，同一幅画面可能维持多个刷新周期。
+丢帧、重复帧与乱序|Drop / duplicate / reorder|按同一来源的帧编号核对缺号、重复和倒序。限帧、队列丢弃和显示漏呈现属于不同环节。
+帧间隔与卡顿|Frame interval / stall|相邻实际提交的时间差。平均帧率可能掩盖长间隔，需同时看峰值和事件位置。
+同帧对齐|Frame alignment|先把参考片调整到目标尺寸、帧率与时间基，保留真实缺口。错位比较会把物体运动算成失真。
+均方误差 · MSE|Mean squared error|对应像素差的平方取平均。相同内容、同一时间、相同尺寸和色彩格式才便于比较。
+峰值信噪比 · PSNR|Peak signal-to-noise ratio|10log₁₀(峰值²/MSE)，单位 dB。多段比较先按像素量汇总归一化误差，再转分贝。
+结构相似性 · SSIM|Structural similarity index|比较局部亮度、对比度和结构。越接近 1 通常越相似，平台跨片段按帧数加权。
+# 22|M9 无线多业务与调度|MR|视频画面停了，为什么温度和声音还可能继续更新？|每帧 1,024 B 业务区中，复用头占 24 B，剩余最多 1,000 B。即使遥测只有 12 B 也占一整帧。切换调度后应分别重开实验比较。|src/services.cpp|mux::simulate
+业务复用与分用|Service multiplexing / demultiplexing|把多种来源的包按顺序送上同一空口，接收端再按业务头拆分。与 OFDM 频率上的并行传输分层理解。
+遥测|Telemetry|传送模拟温度与进程内存读数。只有成功解调并通过校验的新消息才更新接收显示。
+实时音频块|Audio block|M9 使用 8 kHz、16 位、单声道 PCM。每 20 ms 有 160 个样值，共 320 B。可用扫频音观察波形。
+视频消息分片|Image fragmentation|192×108 的 JPEG 图片可以拆成多个片段。接收端按消息标识和片序重组，缺片不能跨图拼接。
+后台数据与提供负载|Bulk traffic / offered load|后台可用持续测试数据或指定文件。提供负载是源送进队列的速率，实际交付率另算。
+先到先发 · FIFO|First in, first out|根据排队顺序选择服务对象。前面的大量后台数据可能使短时限消息等待过久。
+逐包轮转 · RR|Round robin|依次给非空业务队列一次发包机会。发包机会接近不代表有效字节数一定相同。
+优先调度|Priority scheduling|先服务遥测和音频，再兼顾视频与后台。改善时限敏感业务可能以其他业务等待更久为代价。
+排队时延与发送时长|Queueing / transmission delay|消息先等待调度，再占用空口。多业务分组时延从消息产生算到发送完成，含排队。
+队列上限与溢出丢弃|Queue capacity / overflow drop|遥测、音频、视频、后台排队上限依次为 12、12、96、160 包。队满导致的丢弃发生在空口之前。
+有效期、过期与迟到|Deadline / expiry / late arrival|四类队列有效期依次为 100、120、350、1,000 ms。发出前过期丢弃和已发后迟到分别统计。
+第 95 百分位 · P95|95th percentile|对最近最多 512 个通过校验的分组时延统计。约 95% 的样本不超过该值，最大值另看峰值。
+# 23|M8 实验复现与采样证据|FVUCMRI|导入日志看见上一帧，能否据此还原被拒收包中没有解码出的画面？|不能。日志可留存事件和部分已提交画面，实验包按配置另存分组与选定原始数据。先做原参数复算，再改变一个条件。复算结果与原播放现场分别标识。|src/experiment.cpp|Recorder
+运行日志 · JSONL|Event log|按事件记录时刻、运行标识和拒收原因等。开启异常采样后可回看有限画面，普通日志不等于完整录音录像。
+实验包 · .pskexp|Experiment archive|按模式、节点与容量保存参数、收发数据、I/Q 和媒体证据。导入后可在本地检查选定包。
+轻量、标准、完整、长时|Recording modes|轻量以日志为主，标准围绕事件，完整从头记录选定节点，长时优先持续时间轴。均须检查实际覆盖。
+采样节点与原始 I/Q|Signal tap / raw samples|可选择发端、信道或接收端等保存位置。导出按节点排列，复样点依次含两个小端 float32 数。
+仪器快照|Instrument snapshot|从连续业务截取的有限观察窗口。普通快照约每 250 ms 更新，可能错过更短事件。
+触发与预触发窗口|Trigger / pre-trigger|达到拒收、误判、EVM 超限或失锁条件时，保留事件前后观测，便于查明变化先后。
+时间索引与帧包联动|Timestamp / packet index|由实际提交画面的媒体块末字节定位分组，再定位调制位。索引缺失时不能补造样本。
+收发时刻与同 PTS|Wall time / matched PTS|按实际收发时间回看停顿，按相同媒体时间比较原片、调制前码流参考和接收画面。
+连续演示、追踪、冻结|Sweep / follow / freeze|演示扫过完整物理帧，追踪跟随业务结果，冻结保留所选包。仪器速度与真实发送时长独立。
+参数版本与随机状态|Configuration revision / seed|为每包保存实际使用的信道版本、种子与仿真起点。复算移动衰落还要恢复该时刻的状态。
+原参数复算与改参对照|Replay / counterfactual run|原参数复算核对错误位、判决、样点和交付字节。改参对照可按包或整段进行，不覆盖原始画面。
+关联补发与时间缺口|Retry linkage / evidence gap|用 retry_of 找原拒收包，结合 backoff_ns 查退避。没有录到的采样、实际未交付的数据和播放器停顿要分开。
+# 24|计算后端与实时测量|TBFVUCAMRI|为什么打开 GPU 编解码后，任务管理器中的某一条 GPU 曲线可能下降？|分别看通用计算、硬件编码、硬件解码和显示引擎。24 MS/s 的一路复数 float32 原始 I/Q 每秒约 192 MB。记录开销可能影响界面，不能把它解释成无线衰落。|src/cuda_backend.cu|transform / convolve / errors
+计算后端 · CPU / GPU|Compute backend|处理器或图形处理器执行相同数学任务。具体哪些算子走显卡取决于路径，M9 调度时钟在 CPU 上维护。
+并行计算 · CUDA|Compute Unified Device Architecture|将可独立计算的样点或输出元素分配给 GPU 线程。加速的是处理过程，不改变仿真信道的定义。
+核函数与数据并行|Kernel / data parallelism|工程提供 FIR、混频、噪声生成和误位计数核函数。小批量时启动与搬运开销也要计入实耗时。
+快速变换库 · cuFFT|CUDA Fast Fourier Transform|GPU 后端可用该库计算正逆变换。FFT 长度、频率轴和归一化仍须与 CPU 对照。
+浮点误差与数值一致性|Floating-point tolerance|并行求和次序不同会导致末位差异。比较波形要检查数值容差，比较交付则可逐字节核对。
+硬件编码与解码|NVENC / NVDEC|NVIDIA 的视频专用引擎。与运行 DSP 核函数的通用计算单元分开观察，不能只看总占用。
+数据搬运与缓冲带宽|Memory transfer / bandwidth|复制速率和显存容量影响处理极限。原始视频或 I/Q 的内存数据率不同于压缩码流的空口速率。
+全分辨率与省资源预览|Full-resolution / reduced preview|全分辨率路径保留解码尺寸再缩放显示。省资源路径降低预览分辨率，保存的接收码流另行核验。
+流水线与实时性|Pipeline / real-time operation|采集、编码、通信、解码、播放分阶段推进。某阶段持续慢于输入，就会出现排队或丢弃。
+资源采样与界面迟到|Resource sampling / UI lateness|按时间观察处理器、显存、磁盘和定时回调延迟。降低仪表刷新频率与降低视频编码码率是两个控制。
+网卡吞吐与空口净速率|Interface traffic / simulated goodput|真实网卡计数受本机其他流量影响。仿真吞吐按链路样点与有效负载计算，两条曲线的分母和边界不同。
+呈现事件与实机核验|PresentMon / display evidence|对照系统呈现事件、帧号与应用提交时刻，区分重复、排队、丢弃或统计缺口。事件数本身不能证明画面内容不同。
+</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const root=$('root'), q=$('q'), biz=$('biz');
+const names={T:'通带链路',B:'误码实验',F:'文件传输',V:'本机录像',U:'URL 直播',C:'摄像头',A:'独立语音',M:'M9 无线多业务',R:'M8 实验复现',I:'全局仪器'};
+const routes=[
+ ['通带链路','从 3199 追到发送、混频、抽样与判决','01 03 05 13 14'],
+ ['误码实验','区分三种频谱，判读噪声与零误码上限','04 06 07'],
+ ['文件传输','看字节如何变成单载波或多载波信号','09 10 11 12 17'],
+ ['本机录像','查连续收发、帧率、同帧画质与播放','17 18 19 21'],
+ ['直播与摄像头','区分移动信道、编码预算、补发与重连','08 18 20 21'],
+ ['音轨与独立语音','从采样帧查到编码帧和播放设备','01 09 19 21'],
+ ['M9 无线多业务','看遥测、音频、图片与后台文件争用空口','06 08 17 22'],
+ ['信号分析与锁相环','核对载波、抽样时钟、眼图与星座','02 13 14 15 16'],
+ ['M8 与系统资源','从现场日志追查分组、样点和处理瓶颈','07 21 23 24']];
+const topics=$('terms').textContent.trim().split(/^# /m).filter(Boolean).map(section=>{
+ const [header,...rows]=section.trim().split(/\r?\n/),[id,name,uses,ask,example,source,fn]=header.split('|');
+ return {id,name,uses,ask,example,source,fn,rows:rows.map(row=>row.split('|'))};
+});
+const total=topics.reduce((n,t)=>n+t.rows.length,0);
+const group=n=>n<=4?'信号与系统':n<=8?'通带实验与无线信道':n<=12?'分组物理层':n<=16?'同步与信号测量':n<=21?'文件与实时媒体':'调度、复现与计算';
+const digits=n=>String(n).padStart(2,'0');
+const heading=text=>'<div class="top"><div class="tag"><strong>PSK LAB</strong>　数字通信系统仿真平台</div><span>'+text+'</span></div>';
+const footer=(n,left)=>'<footer class="foot"><div class="footleft">'+left+'</div><a class="back" href="#home">返回目录</a><span class="pageno">'+digits(n)+' / '+(topics.length+1)+'</span></footer>';
+const home=document.createElement('section');home.id='home';home.className='sheet front';
+home.innerHTML=heading('1.3.1　/　全业务术语手册')+
+ '<h1>数字信号处理与通信原理术语速查</h1><p class="intro"><b>'+topics.length+' 个主题　·　'+total+' 个中英对照词条</b>　从每秒采几个点，到最后能否看到一幅完整画面。<br>下表按业务给出阅读顺序，数字指向主题。每个主题都配有工程算例或检查方法。</p>'+
+ '<div class="rule"><b>从业务找到原理</b><small>按顺序点击主题编号</small></div><div>'+
+ routes.map(([name,line,ids])=>'<div class="route"><b>'+name+'</b><span>'+line+'</span><div class="steps">'+ids.split(' ').map(i=>'<a href="#s'+i+'">'+i+'</a>').join(' › ')+'</div></div>').join('')+'</div>'+
+ '<div class="rule"><b>主题目录</b><small>编号为主题，P 为页码</small></div><div class="index">'+
+ Array.from({length:topics.length},(_,i)=>topics[(i%2)*12+Math.floor(i/2)]).map(t=>'<a href="#s'+t.id+'"><span class="n">'+t.id+'</span>'+t.name+'<em>P '+digits(+t.id+1)+'</em></a>').join('')+
+ '</div><p class="note"><span class="badge">原理</span>　表示用于解释现象的背景概念，未必是软件独立提供的读数。训练指利用双方已知的参考信号估计信道和同步参数。按业务筛选可查相关主题，实际用到的环节取决于所选链路。</p>'+
+ footer(1,'PSK Lab 1.3.1　·　依据工程版本 aa91a07　·　术语与参数按本实现解释');
+root.append(home);
+const fold=s=>s.normalize('NFKC').toLowerCase().replace(/[\s\-·_/()]/g,'').replaceAll('汉明窗','hamming窗').replaceAll('瑞利信道','瑞利衰落').replaceAll('莱斯信道','莱斯衰落');
+const aliases={'01':'symbol rate 符号率 采样频率 采样速率 波特率','02':'IQ 正交分量','03':'滤波器 频率响应 群时延','04':'功率谱密度 PSD 双边带 频谱辨析','05':'调相 移相键控 2PSK 4PSK 8PSK','07':'误码率实验 误比特率 BER','08':'瑞利信道 莱斯信道 多普勒效应','09':'纠错码 FEC 编码和解码','11':'OFDM 正交频分复用','12':'自适应 OFDM 自适应 QAM 信道估计 16QAM 64QAM 256QAM','14':'锁相环 PLL','16':'矢量信号分析 VSA 星座图','18':'视频编解码 编码器 硬件编码','19':'声音 音频 麦克风','20':'直播 B站 哔哩哔哩 URL','22':'M9 无线多业务','23':'M8 实验复现','24':'GPU CUDA 硬件加速'};
+const entry=[];
+for(const t of topics){
+ const s=document.createElement('section');s.id='s'+t.id;s.className='sheet topic';
+ s.innerHTML=heading(group(+t.id))+'<div class="heading"><span class="sec">'+t.id+'</span><div><h2>'+t.name+'</h2><p>'+t.ask+'</p></div></div><div class="caps"><span>术语与英文</span><span>含义与工程用法</span></div><dl></dl><div class="hint"><b>对照记忆</b><span>'+t.example+'</span></div>'+footer(+t.id+1,'源码　<code>'+t.source+'　/　'+t.fn+'</code>');
+ const list=s.querySelector('dl');
+ for(const [term,en,desc] of t.rows){
+   const row=document.createElement('div');row.className='line';const word=term.replace(/^\*/,'');
+   row.innerHTML='<dt>'+word+(term[0]==='*'?'<span class="badge">原理</span>':'')+'<small>'+en+'</small></dt><dd>'+desc+'</dd>';list.append(row);
+   const sharedPsk=t.id==='05' && (/相移键控|格雷映射|硬判决/.test(word));
+   entry.push({t,s,row,sharedPsk,text:fold([word,en,desc].join(' ')),keys:fold(t.name+' '+t.id+' '+(aliases[t.id]||''))});
+ }
+ root.append(s);t.node=s;
+}
+const none=document.createElement('p');none.className='noresults';none.textContent='没有找到相关词条。请缩短关键词或选择全部业务。';root.append(none);
+for(const [id,name] of Object.entries(names))biz.add(new Option(name,id));
+function filter(){
+ const key=fold(q.value);let n=0;
+ home.hidden=Boolean(key||biz.value);
+ for(const t of topics)t.node.hidden=true;
+ for(const e of entry){
+  const ok=(!biz.value||e.t.uses.includes(biz.value)||e.sharedPsk)&&(!key||e.text.includes(key)||e.keys.includes(key));
+  e.row.hidden=!ok;if(ok){n++;e.s.hidden=false;}
+ }
+ none.hidden=n>0;$('count').textContent=n+' / '+total+' 条';
+}
+function changed(){filter();window.scrollTo(0,0)}
+q.addEventListener('input',changed);biz.addEventListener('change',changed);
+$('reset').onclick=()=>{q.value='';biz.value='';changed();q.focus()};
+$('print').onclick=()=>window.print();
+for(const a of document.querySelectorAll('.back'))a.onclick=()=>{q.value='';biz.value='';filter()};
+filter();
+</script>
+</body>
+</html>
