@@ -13,6 +13,7 @@
 #include <mutex>
 
 class NativePreview;
+class StreamSymbolFeed;
 namespace diagnostics { class ReplayHistory; }
 struct GpuVideoFrame;
 
@@ -196,6 +197,7 @@ private:
 
 struct StreamRequest {
     MediaRequest media;
+    std::shared_ptr<StreamSymbolFeed> symbols;
     int bitrateKbps = 1800;
     int autoBitrateLimitKbps = 0;
     int workers = 2;

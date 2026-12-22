@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "course_symbols.hpp"
 #include "services.hpp"
 #include "experiment.hpp"
 #include "diagnostics.hpp"
@@ -218,7 +219,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     pllButton->setToolTip(QStringLiteral("查看载波同步状态与鉴相误差（Ctrl+L）"));
     topLine->addWidget(pllButton);
     signalPanel_ = new SignalPanel(instrument_, outputRoot_, this, [this]() -> std::optional<psk::SignalSource> {
-        if (livePage_ && workspaces_->currentWidget() == livePage_) return livePage_->signalSource();
+        if (livePage_ && page_==3) return livePage_->signalSource();
         if (page_ == 1) return psk::SignalSource::ber;
         if (page_ == 0 && hasRun()) return observations_.run.carrier.settings.mode == psk::SyncMode::closed
             ? psk::SignalSource::professionalPsk : psk::SignalSource::basicPsk;
@@ -261,7 +262,11 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
         setStatus(message);
         if (closeWhenIdle_) close();
     }, instrument_);
-    workspaces_->addWidget(livePage_);
+    auto* liveScroll=new QScrollArea;
+    liveScroll->setFrameShape(QFrame::NoFrame);
+    liveScroll->setWidgetResizable(true);
+    liveScroll->setWidget(livePage_);
+    workspaces_->addWidget(liveScroll);
     auto* replay=new QTabWidget;
     replay->setObjectName("m8Workspaces");
     replay->addTab(m8::workspace(replay),"分组与媒体");
@@ -410,15 +415,18 @@ QWidget* Window::buildParameters()
     });
     connect(method_, &QComboBox::currentIndexChanged, this, [this](int index) { windowTarget_->setVisible(index != 0); });
     connect(bandwidth_, &QDoubleSpinBox::valueChanged, this, &Window::markChanged);
-    connect(ebN0_, &QDoubleSpinBox::valueChanged, this, &Window::markChanged);
+    connect(ebN0_, &QDoubleSpinBox::valueChanged, this, [this] {
+        if (page_==0 && labViews_->currentWidget()==labSymbols_) syncChanged();
+        else markChanged();
+    });
     connect(seed_, &QSpinBox::valueChanged, this, [this] {
         publishChannel(ChannelProfile::Change::seed);
-        markChanged();
+        syncChanged();
     });
     connect(noise_, &QCheckBox::toggled, ebN0_, &QDoubleSpinBox::setEnabled);
     connect(noise_, &QCheckBox::toggled, this, [this] {
         publishChannel(ChannelProfile::Change::noise);
-        markChanged();
+        syncChanged();
     });
     connect(windowTarget_, &QCheckBox::toggled, this, &Window::markChanged);
     connect(channelButton_, &QPushButton::clicked, this, &Window::editChannel);
@@ -477,6 +485,9 @@ QWidget* Window::buildLab()
     auto* spectrumView = choice(views, QStringLiteral("频谱辨析"), 3);
     spectrumView->setObjectName(QStringLiteral("courseSpectrumStudy"));
     selectors->addWidget(spectrumView);
+    auto* chainView=choice(views,QStringLiteral("码元链路"),4);
+    chainView->setObjectName("courseSymbols");
+    selectors->addWidget(chainView);
     selectors->addStretch();
     selectors->addWidget(label(QStringLiteral("滚轮缩放 · 双击复位"), "muted"));
     column->addLayout(selectors);
@@ -614,6 +625,8 @@ QWidget* Window::buildLab()
     study->addWidget(spectrumExplanation_);
     connect(spectrumModel_, &QComboBox::currentIndexChanged, this, &Window::updateSpectrumStudy);
     labViews_->addWidget(spectrumStudyView_);
+    labSymbols_=new CourseSymbols("course");
+    labViews_->addWidget(labSymbols_);
 
     column->addWidget(labViews_, 1);
     connect(views, &QButtonGroup::idClicked, labViews_, &QStackedWidget::setCurrentIndex);
@@ -886,6 +899,7 @@ void Window::showRun()
     }
     observations_ = std::move(result);
     const auto& run = observations_.run;
+    labSymbols_->showCapture(std::make_shared<CourseCapture>(run,run.constellation.size()));
     lastRunCompleted_ = std::chrono::system_clock::now();
     instrument_->observeRun(run, ++runSequence_, lastRunCompleted_);
     const auto& config = run.config;

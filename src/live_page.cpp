@@ -1,4 +1,5 @@
 #include "live_page.hpp"
+#include "live_symbols.hpp"
 #include "radio_controls.hpp"
 #include "diagnostics.hpp"
 #include "replay.hpp"
@@ -241,6 +242,8 @@ bool StreamDisplay::submit(TimedCaptureFrame frame)
         if (presented_ == previous) return false;
         if (copy) image = image_;
     }
+    submittedIndex_=frame.videoIndex;
+    submittedPts_=frame.ptsMs;
     if (history_) {
         const auto pts = inferredFps_ > 0 ? (frame.videoIndex * 1000 + inferredFps_ / 2) / inferredFps_ : frame.ptsMs;
         if (experiment_) experiment_->submission(frame.videoIndex,pts,presented_,image);
@@ -323,6 +326,7 @@ void StreamDisplay::displayPending(PlaybackBuffer& playback, bool endOfStream)
 
 void StreamDisplay::reset(int pacedFps, bool tracePaint, qint64 captureIndex)
 {
+    submittedIndex_=submittedPts_=-1;
     history_.reset();
     experiment_.reset();
     native_.reset();
@@ -436,6 +440,16 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     column->setSpacing(9);
     auto* heading = new QHBoxLayout;
     heading->addWidget(liveLabel(QStringLiteral("连续音视频链路"), "title"), 1);
+    paths_=liveButton("路径与录制");
+    paths_->setObjectName("livePaths");
+    paths_->setCheckable(true);
+    paths_->setChecked(true);
+    heading->addWidget(paths_);
+    settings_=liveButton("传输设置");
+    settings_->setObjectName("liveSettings");
+    settings_->setCheckable(true);
+    settings_->setChecked(true);
+    heading->addWidget(settings_);
 #ifdef PSKLAB_QT_MULTIMEDIA
     comparisonButton_ = liveButton(QStringLiteral("原片与接收片"));
     comparisonButton_->setObjectName(QStringLiteral("liveCompare"));
@@ -457,7 +471,12 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     panel->setObjectName(QStringLiteral("panel"));
     auto* form = new QVBoxLayout(panel);
     form->setContentsMargins(12, 10, 12, 10);
-    auto* pathRows = new QFormLayout;
+    auto* sourcePanel=new QWidget;
+    auto* pathRows = new QFormLayout(sourcePanel);
+    pathRows->setContentsMargins(0,0,0,0);
+    connect(paths_,&QPushButton::toggled,sourcePanel,&QWidget::setVisible);
+    connect(settings_,&QPushButton::toggled,panel,&QWidget::setVisible);
+    connect(paths_,&QPushButton::clicked,this,[this](bool on){if (on) settings_->setChecked(true);});
     auto* inputRow = new QHBoxLayout;
     source_ = new QComboBox;
     source_->setObjectName(QStringLiteral("liveSource"));
@@ -473,6 +492,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     inputRow->addWidget(input_, 1);
 #ifdef PSKLAB_QT_MULTIMEDIA
     cameraDevice_ = new QComboBox;
+    cameraDevice_->setObjectName("liveCamera");
     cameraDevice_->hide();
     inputRow->addWidget(cameraDevice_, 1);
     auto* mediaDevices = new QMediaDevices(this);
@@ -493,7 +513,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
 #ifdef PSKLAB_QT_MULTIMEDIA
     sourceControls_.push_back(cameraDevice_);
 #endif
-    form->addLayout(pathRows);
+    form->addWidget(sourcePanel);
     auto* audioRow = new QHBoxLayout;
     audio_ = new QCheckBox(QStringLiteral("传输并播放音轨（Opus）"));
     audio_->setObjectName(QStringLiteral("liveAudio"));
@@ -529,6 +549,8 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     recordPrivate_->setObjectName("m8Consent");
     recordPrivate_->setToolTip(QStringLiteral("在标准复现、完整实验和长时同步模式生效。可能含麦克风、画面及原始码流，切换来源后自动取消。"));
     audioRow->addWidget(recordPrivate_);
+    connect(paths_,&QPushButton::toggled,recordPictures_,&QWidget::setVisible);
+    connect(paths_,&QPushButton::toggled,recordPrivate_,&QWidget::setVisible);
     sourceControls_.push_back(recordPrivate_);
     connect(input_, &QLineEdit::textChanged, this, [this] {
         recordPrivate_->setChecked(false);
@@ -647,7 +669,9 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     screen->setObjectName(QStringLiteral("panel"));
     auto* video = new QVBoxLayout(screen);
     video->setContentsMargins(7, 6, 7, 7);
-    video->addWidget(liveLabel(QStringLiteral("接收端播放"), "section"));
+    pictureLabel_=liveLabel(QStringLiteral("接收端播放"), "section");
+    pictureLabel_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    video->addWidget(pictureLabel_);
     image_ = new StreamDisplay;
     image_->setObjectName(QStringLiteral("liveReceivedDisplay"));
     video->addWidget(image_, 1);
@@ -665,7 +689,10 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     tabs->addTab(metrics_,QStringLiteral("链路测量"));
     resources_ = new resources::Panel(true);
     tabs->addTab(resources_,QStringLiteral("系统资源"));
-    result->addWidget(tabs, 2);
+    symbols_=new LiveSymbols;
+    tabs->addTab(symbols_,QStringLiteral("码元链路"));
+    tabs->setCurrentWidget(symbols_);
+    result->addWidget(tabs, 3);
     column->addLayout(result, 1);
     playbackTimer_ = new QTimer(this);
     playbackTimer_->setTimerType(Qt::PreciseTimer);
@@ -972,6 +999,8 @@ void LivePage::start()
         return;
     }
     for (auto* control : sourceControls_) control->setEnabled(false);
+    paths_->setChecked(false);
+    if (window()->height()<890) settings_->setChecked(false);
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (comparison_) comparison_->setRecovered({});
 #endif
@@ -1077,6 +1106,12 @@ bool LivePage::startSegment(const PipelineSettings& settings, QString& error)
     image_->attachHistory(request, recordPictures_->isChecked());
     trace_ = std::make_unique<resources::Trace>();
     resources_->render({});
+    request.symbols=std::make_shared<StreamSymbolFeed>();
+    symbols_->begin(request.symbols, request.audio);
+    pictureLabel_->setText("接收端播放");
+    const auto initialLink=controls_->link();
+    symbols_->pending(initialLink.config,initialLink.revision);
+    symbolRefresh_.start();
     request_ = request;
     instrument_->clear(streamSignalSource(request_));
     uiRefresh_.start();
@@ -1137,6 +1172,8 @@ void LivePage::updateLink()
 {
     if (!controls_ || !playback_ || stop_ || applyTimer_->isActive() || restoringSettings_) return;
     controls_->setLink(linkSettings(controls_->link().config));
+    const auto active=controls_->link();
+    symbols_->pending(active.config,active.revision);
 }
 
 void LivePage::updateDuration()
@@ -1201,6 +1238,14 @@ void LivePage::poll()
         if (metrics_->isVisible()) showStats(stats);
         uiRefresh_.restart();
     }
+    if ((finished && drained) || symbolRefresh_.elapsed()>=100) {
+        const auto index=image_->lastSubmittedIndex();
+        const auto pts=request_.audio || request_.nativePreview ? image_->lastSubmittedPts() : -1;
+        if (index>=0) pictureLabel_->setText(QString("接收端播放   ·   画面 #%1").arg(index)
+            +(pts>=0?QString("   ·   %1 ms").arg(pts):QString()));
+        if (symbols_->isVisible() || (finished && drained)) symbols_->sample(index,pts,finished && drained);
+        symbolRefresh_.restart();
+    }
     if (!image_->previewError().isEmpty()) stop_ = true;
     if (finished && drained) finish(watcher_.result());
     else if (playbackTimer_->isSingleShot()) playbackTimer_->start(image_->nextPreviewPollMs());
@@ -1230,7 +1275,9 @@ void LivePage::finish(StreamResult result)
     diagnostics::streamFinished(request_, result);
     if (request_.media.experiment) request_.media.experiment->finish(result.media,&result);
     result_ = std::move(result);
-    segments_.append(streamReport(request_, result_));
+    auto segment=streamReport(request_,result_);
+    segment.insert("symbol_sync",symbols_->evidence());
+    segments_.append(segment);
     // Never concatenate data after an unrecoverable hole. A fresh URL
     // segment supplies its own container header and decodable first frame.
     // One restart per session avoids polling a persistently bad link.
@@ -1295,6 +1342,8 @@ void LivePage::endSession(const QString& error)
     previousSettings_.reset();
     controls_.reset();
     for (auto* control : sourceControls_) control->setEnabled(true);
+    settings_->setChecked(true);
+    paths_->setChecked(true);
     const auto& media = result_.media;
 #ifdef PSKLAB_QT_MULTIMEDIA
     if (comparison_ && comparison_->isVisible() && source_->currentIndex() == 0) {
@@ -1343,6 +1392,7 @@ void LivePage::startQuality()
 QJsonObject LivePage::runReport() const
 {
     auto report = segments_.isEmpty() ? streamReport(request_, result_) : segments_.last().toObject();
+    report.insert("symbol_sync",symbols_->evidence());
     if (segments_.size() > 1) report.insert(QStringLiteral("segments"), segments_);
     if (restartedAfterGap_) report.insert("live_restart_after_gap",true);
     if (quality_.error.isEmpty() && !quality_.segments.isEmpty()) {

@@ -2,6 +2,7 @@
 
 class QString;
 class Window;
+int checkBusinessSymbols(Window& window,const QString& directory,const QString& source,const QString& mode);
 
 int checkSharedChannel(Window& window,const QString& directory,const QString& video,bool adaptive);
 int checkFileSymbols(Window& window,const QString& directory,const QString& path,bool cuda);

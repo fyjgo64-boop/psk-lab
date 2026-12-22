@@ -87,11 +87,14 @@ private:
     qint64 lastVideoMs_ = -1;
 };
 
+class LiveSymbols;
 class StreamDisplay final : public QWidget {
 public:
     explicit StreamDisplay(QWidget* parent = nullptr);
     void display(QImage image);
     bool submit(TimedCaptureFrame frame);
+    qint64 lastSubmittedIndex() const { return submittedIndex_; }
+    qint64 lastSubmittedPts() const { return submittedPts_; }
     void attachHistory(StreamRequest& request, bool pictures);
     bool canSubmit();
     bool startNativeClock(std::function<void()> poll);
@@ -128,6 +131,7 @@ private:
     std::vector<PaintSample> paintSamples_;
     bool tracePaint_ = false;
     QImage image_;
+    qint64 submittedIndex_=-1,submittedPts_=-1;
     QSize previewFrameSize_;
     QImage captured_;
     qint64 captureIndex_ = -1;
@@ -252,11 +256,15 @@ private:
     QLineEdit* input_ = nullptr;
     QLineEdit* output_ = nullptr;
     StreamDisplay* image_ = nullptr;
+    QLabel* pictureLabel_ = nullptr;
+    LiveSymbols* symbols_ = nullptr;
+    QElapsedTimer symbolRefresh_;
     QTableWidget* metrics_ = nullptr;
     resources::Panel* resources_ = nullptr;
     std::unique_ptr<resources::Trace> trace_;
     QLabel* state_ = nullptr;
     QPushButton* start_ = nullptr;
+    QPushButton *paths_=nullptr,*settings_=nullptr;
     QPushButton* stopButton_ = nullptr;
     QPushButton* qualityButton_ = nullptr;
     QPushButton* exportButton_ = nullptr;

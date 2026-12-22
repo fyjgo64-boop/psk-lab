@@ -32,7 +32,7 @@ int check(QWidget& window,const QString& output)
     if (!main.hasRun()) return 3;
     main.selectPage(3);
     auto* tabs=main.findChild<QTabWidget*>("liveStatusTabs");
-    if (!tabs || tabs->count()!=2) return 4;
+    if (!tabs || tabs->count()!=3 || tabs->widget(2)->objectName()!="liveSymbols") return 4;
     tabs->setCurrentIndex(1);
     auto* panel=static_cast<Panel*>(tabs->widget(1));
     auto* table=panel->findChild<QTableWidget*>("liveResourceTable");

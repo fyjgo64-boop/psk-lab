@@ -1,4 +1,5 @@
 #include "services.hpp"
+#include "file_symbols.hpp"
 #include "radio_controls.hpp"
 #include "window.hpp"
 
@@ -89,7 +90,9 @@ private:
     QComboBox* rate = new QComboBox;
     QComboBox* view = choice({QStringLiteral("遥测温度"),QStringLiteral("分组时延"),QStringLiteral("移动衰落包络"),
         QStringLiteral("信道冲激响应"),QStringLiteral("信道幅频响应"),QStringLiteral("接收音频波形"),
-        QStringLiteral("高斯噪声分布"),QStringLiteral("白噪声功率谱密度")});
+        QStringLiteral("高斯噪声分布"),QStringLiteral("白噪声功率谱密度"),QStringLiteral("码元链路")},8);
+    QComboBox* service=new QComboBox;
+    FileSymbolView* symbols=new FileSymbolView(nullptr,"mux");
     QDoubleSpinBox* snr = new QDoubleSpinBox;
     QDoubleSpinBox* echo = new QDoubleSpinBox;
     QSpinBox* delay = integer(1,80,3,QStringLiteral(" 点"));
@@ -204,7 +207,18 @@ Page::Page(const QString& directory, std::shared_ptr<psk::SignalMonitor> monitor
     halt->setEnabled(false);
     alarm->setObjectName("serviceAlarm");
     summary->setText(QStringLiteral("每个业务独立排队，共用同一空口。降至 0.5 MS/s，比较三种调度策略。"));
-    column->addWidget(summary);
+    auto* band=new QHBoxLayout;
+    band->addWidget(summary,1);
+    auto* stats=new QCheckBox("展开各业务统计");
+    stats->setObjectName("muxCounters");
+    band->addWidget(stats);
+    column->addLayout(band);
+    grid->hide();
+    connect(stats,&QCheckBox::toggled,grid,&QWidget::setVisible);
+    connect(view,&QComboBox::currentIndexChanged,this,[this,stats](int i){
+        stats->setVisible(i==8);
+        grid->setVisible(i!=8 || stats->isChecked());
+    });
     grid->setHorizontalHeaderLabels({QStringLiteral("业务"),QStringLiteral("产生包"),QStringLiteral("待发送"),
         QStringLiteral("队列丢弃"),QStringLiteral("通过 / 发送"),QStringLiteral("拒收"),QStringLiteral("完整消息"),
         QStringLiteral("纠错前 BER"),QStringLiteral("净 kbit/s"),QStringLiteral("P95 ms")});
@@ -227,10 +241,20 @@ Page::Page(const QString& directory, std::shared_ptr<psk::SignalMonitor> monitor
     auto* chart=new QVBoxLayout;
     auto* tools=new QHBoxLayout;
     tools->addWidget(view);
+    service->setObjectName("muxSymbolSource");
+    service->addItems({"随接收画面","当前空口"});
+    for (int i=0;i<services;++i) service->addItem(serviceName(i));
+    tools->addWidget(service);
     tools->addStretch();
-    tools->addWidget(label(QStringLiteral("滚轮缩放 · 双击复位")));
+    auto* hint=label(QStringLiteral("滚轮缩放 · 双击复位"));
+    tools->addWidget(hint);
+    hint->hide();
+    connect(view,&QComboBox::currentIndexChanged,hint,[hint](int i){hint->setVisible(i!=8);});
     chart->addLayout(tools);
     chart->addWidget(plot,1);
+    plot->hide();
+    chart->addWidget(symbols,1);
+    symbols->clearFeed("等待多业务实验开始");
     lower->addLayout(chart,3);
     auto* preview=new QFrame;
     preview->setObjectName("panel");
@@ -276,6 +300,10 @@ Page::Page(const QString& directory, std::shared_ptr<psk::SignalMonitor> monitor
     connect(replay,&QPushButton::clicked,this,[this] {
         static_cast<Window*>(window())->selectPage(4);
         m8::open(*window(),result.last.experiment);
+    });
+    connect(service,&QComboBox::currentIndexChanged,this,[this] {
+        symbols->clearFeed("等待所选业务的分组");
+        showPlot(result.last);
     });
     connect(view,&QComboBox::currentIndexChanged,this,[this] {
         showPlot(result.last);
@@ -368,6 +396,8 @@ void Page::begin()
         return;
     }
     input.recording=m8::options(window());
+    input.symbolView=true;
+    symbols->clearFeed("等待首个业务分组");
     input.seconds=seconds->value();
     input.monitor->clear(psk::SignalSource::multiplex);
     session=std::make_shared<Session>();
@@ -447,6 +477,19 @@ void Page::refresh(const Snapshot& v)
 
 void Page::showPlot(const Snapshot& v)
 {
+    const bool chain=view->currentIndex()==8;
+    service->setVisible(chain);
+    symbols->setVisible(chain);
+    plot->setVisible(!chain);
+    if (chain) {
+        const int choice=service->currentIndex();
+        const int s=choice<2?v.latestService:choice-2;
+        const auto frame=choice==0 && v.picturePacket.trace?v.picturePacket:
+            s>=0?v.symbols[s]:FileTraceFrame{};
+        if (frame.trace) symbols->receive(frame);
+        else if (symbols->following() && symbols->current().trace) symbols->clearFeed("等待当前配置的分组");
+        return;
+    }
     const auto& link=v.settings.link;
     const QColor colors[]{QColor("#4addcd"),QColor("#97abff"),QColor("#ffb766"),QColor("#ec8bb3")};
     QString title=view->currentText(), note, x=QStringLiteral("仿真时间 / s"), y;
@@ -564,7 +607,13 @@ int checkUi(QWidget& window, const QString& screenshot)
         || !state.carrierHistory.relocks || !state.carrierHistory.losses) return 5;
     if (!screenshot.isEmpty() && (QFileInfo::exists(screenshot) || !main.grab().save(screenshot))) return 6;
     auto* view=page->findChild<QComboBox*>("servicePlot");
-    for (int i=1;i<view->count();++i) {
+    auto* service=page->findChild<QComboBox*>("muxSymbolSource");
+    if (!service || !state.picturePacket.trace || state.picturePacket.revision!=state.settings.revision) return 11;
+    for (int s=0;s<services;++s) {
+        service->setCurrentIndex(s+2);
+        if (state.flow[s].dispatched && !state.symbols[s].trace) return 12;
+    }
+    for (int i=0;i<view->count();++i) {
         view->setCurrentIndex(i);
         if (page->grab().isNull()) return 10;
     }

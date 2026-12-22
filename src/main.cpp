@@ -704,6 +704,8 @@ static int runLab(QApplication& app)
     }
     Window window;
     window.show();
+    if (arguments.value(1)=="--test-business-symbols")
+        return checkBusinessSymbols(window,arguments.value(2),arguments.value(3),arguments.value(4));
     if (arguments.value(1) == "--test-channel-ui") return checkSharedChannel(window,arguments.value(2),arguments.value(3),arguments.value(4)=="adaptive");
     if (arguments.value(1) == "--test-symbol-ui") return checkFileSymbols(window,arguments.value(2),arguments.value(3),arguments.value(4)=="cuda");
     if (arguments.value(1) == "--test-resources-ui") return resources::check(window,arguments.value(2));

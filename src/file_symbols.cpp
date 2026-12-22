@@ -106,6 +106,7 @@ public:
     std::shared_ptr<const Trace> frame;
     psk::LinkConfig config;
     int sample=0, tone=0, bit=0;
+    bool packet=false;
     std::function<void(int)> selectSample,selectTone;
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -202,9 +203,10 @@ void TraceCanvas::paintEvent(QPaintEvent*)
             {"接收估计",QString("%1 dB").arg(frame->toneSnr[active],0,'f',1),"训练序列",rx}
         }};
     }
-    const int gap=width()<930?12:19;
+    const bool compact=width()<900;
+    const int gap=compact?10:19;
     const int available=width()-6*gap;
-    const int fontPx=width()>=970?13:11;
+    const int fontPx=width()>=970?13:width()<715?10:11;
     for (int i=0;i<7;++i) {
         const auto& s=stages[i];
         const int x=i*available/7+i*gap, w=(i+1)*available/7-i*available/7;
@@ -215,7 +217,7 @@ void TraceCanvas::paintEvent(QPaintEvent*)
             p.drawLine(tail,30,tip,34);p.drawLine(tail,38,tip,34);
         }
         panel({x,1,w,68},i<4?QColor("#102f38"):i==4?QColor("#302a24"):QColor("#162d49"),s.color.darker(200));
-        draw({x+2,5,w-4,18},s.title,s.color,fontPx,true);
+        draw({x+2,5,w-4,18},compact && s.title=="Hamming · 交织"?"编码 · 交织":s.title,s.color,fontPx,true);
         draw({x+2,25,w-4,20},s.value,ink,fontPx+1,true);
         draw({x+2,46,w-4,17},s.detail,muted,fontPx-1);
     }
@@ -223,15 +225,16 @@ void TraceCanvas::paintEvent(QPaintEvent*)
     waves_={};
     if (!frame) {
         panel({0,79,width(),height()-80},dark,grid);
-        draw({10,92,width()-20,height()-128},"发送文件后，同一空口时刻的码元、传播波形与接收判决将在这里联动显示",muted,14);
+        draw({10,92,width()-20,height()-128},packet?"等待分组 · 码元、传播波形与接收判决将同步显示":
+            "发送文件后，同一空口时刻的码元、传播波形与接收判决将在这里联动显示",muted,14);
         return;
     }
     const auto& f=*frame;
     const int foot=sc?50:88;
     const int bottom=height()-foot;
-    const int scopeWidth=std::min(width()/4,288);
+    const int scopeWidth=std::clamp(width()/4,152,288);
     const int main=width()-scopeWidth-9;
-    const int labelW=width()>1000?126:102;
+    const int labelW=width()>1000?126:compact?88:102;
     const int top=78;
     const int margin=20;
     const int bitsH=40;
@@ -242,7 +245,7 @@ void TraceCanvas::paintEvent(QPaintEvent*)
     const int plotW=main-labelW-8;
     waves_={labelW,top+margin,plotW,bottom-top-margin-6};
     const int n=int(f.samples);
-    const int win=sc?(plotW>575?32:24):240;
+    const int win=sc?(plotW>575?32:plotW>400?24:16):240;
     span_=std::min(n,win);
     first_=std::clamp(sample-span_/2,0,n-span_);
     if (!sc && slot.part!=Part::feedback) {
@@ -400,7 +403,7 @@ void TraceCanvas::paintEvent(QPaintEvent*)
     if (hasBit) {
         const auto byte=origin.byte;
         info=QString("编码位 %1   ·   %2").arg(t->firstBit+bit+1).arg(field(f,byte));
-        if (byte>=12 && byte<12+f.payloadSize)
+        if (!packet && byte>=12 && byte<12+f.payloadSize)
             info+=QString("   ·   文件偏移 %1 B").arg(std::uint64_t(f.sequence)*psk::payloadBytes+byte-12);
         if (c.fec)
             info+=QString("   ·   %1半字  %2 / 7   ·   伴随式 %3").arg(origin.nibble?"低":"高")
@@ -425,12 +428,16 @@ void TraceCanvas::paintEvent(QPaintEvent*)
     else if (slot.part==Part::guard) info="G   保护间隔   ·   根升余弦脉冲拖尾不携带独立数据位";
     else info=sc?"P   每 8 个数据码元插入一个跟踪导频":"P   子载波 ±7 和 ±17 传输跟踪导频   ·   与 36 路数据并行";
     if (decode.isEmpty()) decode="参考与控制时隙不输出独立文件位";
-    draw({4,height()-47,width()-8,22},decode,f.accepted?rx:bad,12,true,left);
-    draw({4,height()-24,width()-8,23},info,wrong?bad:ink,12,false,left);
+    if(compact) {
+        decode.replace("   →   "," → ").replace(" · 收入负载","").replace(" · 拒收本帧","");
+        info.replace("   ·   ","  ");
+    }
+    draw({4,height()-47,width()-8,22},decode,f.accepted?rx:bad,compact?11:12,true,left);
+    draw({4,height()-24,width()-8,23},info,wrong?bad:ink,compact?11:12,false,left);
     setAccessibleDescription(decode+"\n"+info);
 }
 
-FileSymbolView::FileSymbolView(QWidget* parent):QFrame(parent)
+FileSymbolView::FileSymbolView(QWidget* parent,const QString& scope):QFrame(parent),external_(!scope.isEmpty())
 {
     setObjectName("panel");
     auto* layout=new QVBoxLayout(this);
@@ -508,6 +515,7 @@ FileSymbolView::FileSymbolView(QWidget* parent):QFrame(parent)
         timer_->setInterval(speed_->currentData().toInt());
     });
     connect(timer_,&QTimer::timeout,this,[this]{
+        if (followFeed_ && current_.focusPayloadByte>=0) return;
         if (isVisible() && current_.trace && pending_<0) move(1);
     });
     connect(play_,&QPushButton::clicked,this,[this](bool active){
@@ -528,7 +536,11 @@ FileSymbolView::FileSymbolView(QWidget* parent):QFrame(parent)
     connect(bit_,&QSpinBox::valueChanged,this,[this]{pin();updateCursor();});
     connect(frame_,&QSpinBox::valueChanged,this,[this](int n){pin();requestFrame(n-1);});
     connect(follow_,&QPushButton::clicked,this,[this](bool enabled){
-        if (enabled && book_) {
+        if (enabled && external_) {
+            followFeed_=true;
+            if (newest_.trace) receive(newest_,true);
+            if (onResume) onResume();
+        } else if (enabled && book_) {
             pending_=-1;
             display(book_->latest());
             play_->setChecked(true);
@@ -536,6 +548,7 @@ FileSymbolView::FileSymbolView(QWidget* parent):QFrame(parent)
     });
     connect(payload,&QPushButton::clicked,this,[this]{pin();jump(false);});
     connect(error_,&QPushButton::clicked,this,[this]{
+        if(external_) {pin();jump(true);return;}
         if (!book_) return;
         pin();
         const int index=book_->firstErrorFrame();
@@ -553,7 +566,51 @@ FileSymbolView::FileSymbolView(QWidget* parent):QFrame(parent)
             else play_->setChecked(false);
         } else if(pending_>=0) fetch();
     });
+    if (external_) {
+        canvas_->packet=true;
+        canvas_->setMinimumHeight(323);
+        caption_->hide();
+        frame_->hide();
+        count_->hide();
+        restart->hide();
+        layout->setContentsMargins(6,4,6,4);
+        setMinimumWidth(610);
+        setStyleSheet("QPushButton{padding:0 6px;min-height:24px;} QComboBox,QSpinBox{min-height:23px;}");
+        for (auto* child:findChildren<QWidget*>()) {
+            const auto name=child->objectName();
+            if (name.startsWith("symbol") || name.startsWith("frame")) child->setObjectName(scope+"_"+name);
+        }
+        follow_->setToolTip("跟随业务实际分组。取消跟随可冻结码元，收发与接收画面继续。");
+        payload->setToolTip("联动画面或音轨时定位媒体块的末字节，其余情况下定位负载开头");
+        error_->setToolTip("定位观察包内第一个判错的编码位");
+        clearFeed("等待业务分组");
+    } else start({});
+}
+
+void FileSymbolView::clearFeed(const QString& message)
+{
+    newest_={};
     start({});
+    followFeed_=true;
+    readout_->setText(message);
+    readout_->setToolTip({});
+}
+
+void FileSymbolView::receive(const FileTraceFrame& frame,bool force)
+{
+    newest_=frame;
+    if (!frame.trace || (!force && !followFeed_)) return;
+    if (force) {
+        followFeed_=true;
+        follow_->setChecked(true);
+    }
+    if (!force && frame.trace==current_.trace) return;
+    const bool reset=!current_.trace || current_.trace->link.mode!=frame.trace->link.mode;
+    setEnabled(true);
+    error_->setEnabled(frame.trace->errors!=0);
+    if (reset) current_={};
+    display(frame);
+    if (reset || force) play_->setChecked(true);
 }
 
 void FileSymbolView::start(std::shared_ptr<FileTraceBook> book)
@@ -600,6 +657,10 @@ void FileSymbolView::refresh(quint64 frames,bool finished)
 
 void FileSymbolView::pin()
 {
+    if (external_ && followFeed_) {
+        followFeed_=false;
+        if (onPin) onPin();
+    }
     follow_->setChecked(false);
     play_->setChecked(false);
 }
@@ -657,7 +718,8 @@ void FileSymbolView::display(FileTraceFrame frame)
         f.link.mode==psk::PhysicalLink::adaptiveOfdm?"码元链路 · 自适应 OFDM":"码元链路 · 固定 OFDM");
     tone_->setVisible(!serial(f));
     sample_->setRange(0,int(f.samples)-1);
-    if (first) {
+    if (current_.focusPayloadByte>=0) jump(false);
+    else if (first) {
         if(f.payloadSize && (follow_->isChecked() || target_==Target::payload)) jump(false);
         else sample_->setValue(0);
     }
@@ -669,11 +731,26 @@ const psk::SymbolTap* FileSymbolView::selected() const
     return current_.trace?current_.trace->at(sample_->value(),tone_->currentIndex()):nullptr;
 }
 
+int FileSymbolView::selectedPayloadByte() const
+{
+    const auto* tap=selected();
+    if (!tap || !tap->width) return -1;
+    const auto index=tap->firstBit+bit_->value()-1;
+    if (index>=current_.trace->encoded.size()) return -1;
+    const auto offset=int(current_.trace->origin(index).byte)-12;
+    return offset>=0 && offset<int(current_.trace->payloadSize)?offset:-1;
+}
+
 void FileSymbolView::jump(bool error)
 {
     if(!current_.trace) return;
     const auto& f=*current_.trace;
-    const auto target=error?f.firstError():std::optional<std::size_t>(f.link.fec?24:96);
+    auto target=error?f.firstError():std::optional<std::size_t>(f.link.fec?24:96);
+    if (!error && current_.focusPayloadByte>=0) {
+        const auto byte=12+std::size_t(current_.focusPayloadByte);
+        // Column 3 of the interleaved Hamming word holds a data bit.
+        target=f.link.fec?2*(f.encoded.size()/7)+2*byte:8*byte;
+    }
     if(!target || (!error && !f.payloadSize)) return;
     for(int i=0;i<int(f.taps.size());++i) {
         const auto& tap=f.taps[i];
@@ -736,10 +813,15 @@ void FileSymbolView::updateCursor()
         detail=serial(f)?QString("抽样 %1").arg(t->clock+1,0,'f',2)
             :QString("k=%1 · 估计 %2 dB").arg(carrier(t->tone)).arg(f.toneSnr[canvas_->tone],0,'f',1);
     const QString stamp=QString("%1 · 第 %2 帧 · 样点 %3 / %4 · %5 ms    %6    %7    误码 %8 · 修正 %9")
-        .arg(current_.replay?"原参复算":"实采").arg(f.sequence+1).arg(n+1).arg(f.samples)
-        .arg((current_.startSample+n)*1000./f.link.sampleRate,0,'f',6).arg(name,detail).arg(f.errors).arg(f.corrected)
+        .arg(current_.source.isEmpty()?(current_.replay?"原参复算":"实采"):current_.source).arg(f.sequence+1).arg(n+1).arg(f.samples)
+        .arg((current_.airStartSeconds>=0?current_.airStartSeconds+n/f.link.sampleRate:
+             (current_.startSample+n)/f.link.sampleRate)*1000,0,'f',6).arg(name,detail).arg(f.errors).arg(f.corrected)
         +QString("    %1 · 对齐偏移 %2 点").arg(carrierModeLabel(f.link.carrier.mode)).arg(f.timingOffset,0,'f',2);
-    readout_->setText(stamp);
+    if (external_) {
+        readout_->setText(QString("%1  ·  包 #%2  ·  参数 v%3  ·  点 %4  ·  %5  ·  误码 %6")
+            .arg(current_.source).arg(f.sequence).arg(current_.revision).arg(n+1)
+            .arg(partName(slot.part,serial(f))+" "+QString::number(slot.index+1)+(slot.cyclicPrefix?" CP":"")).arg(f.errors));
+    } else readout_->setText(stamp);
     readout_->setToolTip(stamp+"\n"+describeMedium(f.link)+QString("\n定时捕获偏移 %1 点 · 参数版本 %2")
         .arg(f.timingOffset,0,'f',3).arg(current_.revision));
 }

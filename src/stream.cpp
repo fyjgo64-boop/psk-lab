@@ -1,4 +1,5 @@
 #include "stream.hpp"
+#include "live_symbols.hpp"
 #include "diagnostics.hpp"
 #include "replay.hpp"
 #include "experiment.hpp"
@@ -446,6 +447,7 @@ struct ProcessLog {
 
 struct PacketResult {
     psk::Delivery frame;
+    std::shared_ptr<psk::SymbolTrace> trace;
     std::shared_ptr<psk::PacketIq> iq;
     std::unique_ptr<psk::SignalMonitor::Capture> capture;
     QString error;
@@ -1495,6 +1497,8 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
 
     std::optional<std::uint64_t> fixedRevision;
     double fixedAirtime = 0;
+    qint64 nextSymbolNs=0;
+    quint64 tappedRevision=std::numeric_limits<quint64>::max();
     const auto addPacket = [&](const QByteArray& bytes, bool end, qint64 started, bool held=false, qint64 retryNs=0) {
         auto selected = request.controls ? request.controls->link() : LiveStreamControls::LinkRevision{media.link, 0};
         // A transmitter waiting to retry is silent, but the receiver keeps
@@ -1532,7 +1536,13 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             if (request.liveInput) ++liveRetries;
         }
         const auto sentUs = media.experiment ? media.experiment->elapsedUs() : -1;
-        pending.push_back({QtConcurrent::run(&pool, [link = selected.config, bytes, index, end, observation, record = media.experiment] {
+        const auto tapTime=timer.nsecsElapsed();
+        const bool showSymbols=request.symbols && (selected.revision!=tappedRevision || tapTime>=nextSymbolNs || end || retryNs);
+        if (showSymbols) {
+            nextSymbolNs=tapTime+90000000;
+            tappedRevision=selected.revision;
+        }
+        pending.push_back({QtConcurrent::run(&pool, [link = selected.config, bytes, index, end, observation, record = media.experiment, showSymbols] {
             PacketResult packet;
             try {
                 const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.constData());
@@ -1546,6 +1556,10 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 }
                 if (record) packet.iq = record->taps();
                 taps.iq = packet.iq.get();
+                if (showSymbols) {
+                    packet.trace=std::make_shared<psk::SymbolTrace>();
+                    taps.trace=packet.trace.get();
+                }
                 packet.frame = psk::transmit(link, {data, data + bytes.size()}, index, end, taps);
             } catch (const std::exception& error) {
                 packet.error = QString::fromUtf8(error.what());
@@ -1901,6 +1915,9 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
             report.corrections += frame.correctedWords;
             report.samples += frame.samples;
             const double airtime = frame.samples / waiting.link.sampleRate;
+            if (request.symbols)
+                request.symbols->deliver(waiting.link,waiting.linkRevision,waiting.sequence,waiting.last,
+                    waiting.payload,frame,result.airtimeSeconds+result.retryIdleNs*1.e-9,delivered->trace);
             result.airtimeSeconds += airtime;
             if (waiting.link.mode==psk::PhysicalLink::adaptiveOfdm) fixedRevision.reset();
             else {

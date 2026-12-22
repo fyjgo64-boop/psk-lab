@@ -30,6 +30,7 @@ struct Input {
     int seconds = 0;   // 0 = manual stop
     std::shared_ptr<psk::SignalMonitor> monitor;
     m8::Options recording;
+    bool symbolView = false;
 };
 
 struct Counters {
@@ -39,6 +40,9 @@ struct Counters {
 };
 
 struct Snapshot {
+    std::array<FileTraceFrame,services> symbols;
+    FileTraceFrame picturePacket;
+    int latestService=-1;
     psk::CarrierHistory carrierHistory;
     std::array<Counters,services> flow;
     Settings settings;

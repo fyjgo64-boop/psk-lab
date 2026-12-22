@@ -4,6 +4,8 @@
 #include "live_page.hpp"
 #include "window.hpp"
 #include "file_symbols.hpp"
+#include "live_symbols.hpp"
+#include <QTableWidget>
 #include "signal_panel.hpp"
 #include "vector_scope.hpp"
 #include "bilibili_live.hpp"
@@ -1297,6 +1299,172 @@ int checkFileSymbols(Window& window,const QString& directory,const QString& path
     return 0;
 }
 
+// Break a media block across packets, lose its tail and deliver it on a
+// different RF revision. The rejected bytes must never enter the media index.
+static bool checkSymbolPackets()
+{
+    for (int mode=0;mode<3;++mode) {
+        auto feed=std::make_shared<StreamSymbolFeed>();
+        psk::LinkConfig link;
+        link.mode=psk::PhysicalLink(mode);
+        link.fec=mode!=0;
+        link.sampleSnrDb=37;
+        auto stream=rawAvHeader({16,16},30,48000,2);
+        appendRawAvBlock(stream,AvTrack::audio,20,QByteArray(64,'a'));
+        appendRawAvBlock(stream,AvTrack::video,40,QByteArray(768,'v'));
+        const auto split=stream.size()-100;
+        const auto tail=stream.mid(split);
+        if (split<=0 || split>int(psk::payloadBytes)) return false;
+        const auto deliver=[&](quint32 seq,const QByteArray& data,bool tap) {
+            const auto* b=reinterpret_cast<const std::uint8_t*>(data.constData());
+            auto trace=tap?std::make_shared<psk::SymbolTrace>():nullptr;
+            psk::PacketObservation observation;
+            observation.trace=trace.get();
+            const auto frame=psk::transmit(link,{b,b+data.size()},seq,false,observation);
+            feed->deliver(link,seq,seq,false,data,frame,seq*.1,trace);
+            return frame.valid;
+        };
+        if (!deliver(0,stream.left(split),true) || feed->select(0,40,0).mapped
+            || !feed->select(0,40,2).mapped) return false;
+        link.sampleSnrDb=-5;
+        if (deliver(1,tail,false) || feed->select(0,40,0).mapped) return false;
+        LiveSymbols widget;
+        widget.begin(feed,true);
+        widget.sample(0,40,true);
+        if (!control<QLabel>(widget,"live_frameReadout")->text().contains("拒收包")) return false;
+        link.sampleSnrDb=35;
+        if (!deliver(2,tail,true) || feed->select(0,41,0).mapped || feed->select(0,40,2).mapped) return false;
+        const auto selected=feed->select(0,40,0);
+        if (!selected.mapped || selected.media.sequence!=2 || selected.media.video!=0
+            || selected.media.end!=stream.size() || selected.media.packetStart!=split
+            || !feed->select(0,-1,0).mapped || feed->select(0,40,1).mapped) return false;
+        widget.sample(0,40,true);
+        const auto report=widget.evidence();
+        if (report.value("mismatches").toInt() || report.value("matched").toInt()!=1
+            || report.value("last_match").toObject().value("selected_byte").toInteger()!=stream.size()-1) return false;
+    }
+    return true;
+}
+
+int checkBusinessSymbols(Window& window,const QString& directory,const QString& source,const QString& mode)
+{
+    if (!waitFor([&]{return window.hasRun();})) return 1;
+    const QDir folder(directory);
+    if (!directory.isEmpty() && !QDir().mkpath(directory)) return 2;
+    const auto save=[&](const QString& name){
+        const auto path=folder.filePath(name+".png");
+        return directory.isEmpty() || (!QFileInfo::exists(path) && window.grab().save(path));
+    };
+    if (source.isEmpty()) {
+        if (!checkSymbolPackets()) return 26;
+        window.selectPage(0);
+        control<QPushButton>(window,"courseSymbols")->click();
+        auto* cursor=control<QSlider>(window,"courseSymbolCursor");
+        if (!cursor->isVisible() || cursor->maximum()<2) return 3;
+        cursor->setValue(2);
+        if (!save("course-symbols")) return 4;
+        window.selectPage(1);
+        control<QPushButton>(window,"berSymbols")->click();
+        auto* sweep=control<QPushButton>(window,"sweepButton");
+        sweep->click();
+        if (!waitFor([&]{return sweep->isEnabled();},35000)) return 5;
+        auto* points=control<QTableWidget>(window,"berPoints");
+        auto* sample=control<QSlider>(window,"berSymbolCursor");
+        if (points->rowCount()!=28 || !sample->isVisible() || sample->maximum()!=127) return 6;
+        for (int i=0;i<points->rowCount();++i) {
+            points->setCurrentCell(i,0);
+            sample->setValue(127-i);
+            if (control<QWidget>(window,"berSymbolDiagram")->grab().isNull()) return 7;
+        }
+        return save("ber-symbols")?0:8;
+    }
+    QTemporaryDir temp(QCoreApplication::applicationDirPath()+"/symbols-XXXXXX");
+    if (directory.isEmpty() || !temp.isValid()) return 9;
+    qputenv("PSKLAB_EXPERIMENT_DIR",temp.path().toUtf8());
+    window.selectPage(3);
+    auto* page=static_cast<LivePage*>(control<QWidget>(window,"livePage"));
+    auto* input=control<QComboBox>(*page,"liveSource");
+    if (mode=="cuda") {
+        auto* backend=control<QComboBox>(window,"courseBackend");
+        if (backend->count()<2) return 27;
+        backend->setCurrentIndex(1);
+    }
+    const bool camera=source.startsWith("camera:");
+    const bool url=source.startsWith("https://") || source.startsWith("http://");
+    const bool audio=mode=="audio";
+    if (camera) {
+        auto* devices=control<QComboBox>(*page,"liveCamera");
+        if (!devices) return 10;
+        input->setCurrentIndex(1);
+        const int selected=devices->findText(source.mid(7),Qt::MatchContains);
+        if (selected<0) return 11;
+        devices->setCurrentIndex(selected);
+    } else {
+        if (url) input->setCurrentIndex(input->findData("live-url"));
+        control<QLineEdit>(*page,"liveInput")->setText(source);
+    }
+    control<QComboBox>(window,"m8Recording")->setCurrentIndex(0);
+    control<QLineEdit>(*page,"liveOutput")->setText(temp.filePath("rx.mkv"));
+    control<QCheckBox>(*page,"liveAudio")->setChecked(audio);
+    control<QComboBox>(*page,"livePreset")->setCurrentIndex(1);
+    control<QComboBox>(*page,"livePreviewMode")->setCurrentIndex(mode=="economy"?2:1);
+    control<QComboBox>(*page,"liveLink")->setCurrentIndex(2);
+    control<QComboBox>(*page,"liveSampleRate")->setCurrentIndex(4);
+    control<QSpinBox>(*page,"liveSeconds")->setValue(9);
+    auto* snr=control<QDoubleSpinBox>(*page,"liveSnr");
+    snr->setValue(37);
+    auto* display=static_cast<StreamDisplay*>(control<QWidget>(*page,"liveReceivedDisplay"));
+    auto* symbols=static_cast<LiveSymbols*>(control<QWidget>(*page,"liveSymbols"));
+    auto* follow=control<QPushButton>(*page,"live_symbolFollow");
+    auto* choice=control<QComboBox>(*page,"liveSymbolSource");
+    const auto match=[&]{return symbols->evidence().value("last_match").toObject();};
+    const auto finish=[&](int code){
+        if (page->running()) page->requestStop();
+        if (!waitFor([&]{return !page->running();},20000)) return 23;
+        const auto report=page->runReport();
+        QSaveFile file(folder.filePath("session.json"));
+        const auto data=QJsonDocument(report).toJson();
+        if (QFileInfo::exists(file.fileName()) || !file.open(QIODevice::WriteOnly)
+            || file.write(data)!=data.size() || !file.commit()) return 24;
+        if (!code && (!report.value("recovered").toBool() || !report.value("written").toBool()
+            || report.value("tx_sha256")!=report.value("rx_sha256") || symbols->evidence().value("mismatches").toInt())) code=25;
+        if (code) qWarning()<<"Symbol test"<<code<<control<QLabel>(*page,"liveState")->text()
+            <<control<QLabel>(*page,"liveSymbolStatus")->text();
+        return code;
+    };
+    control<QPushButton>(*page,"liveStart")->click();
+    if (!waitFor([&]{return !page->running() || (display->presentedFrames()>15 && match().value("snr_db")==37);},30000)
+        || !page->running() || !display->isVisible() || !symbols->isVisible()) return finish(12);
+    const auto previous=match();
+    follow->click();
+    const auto at=display->presentedFrames();
+    if (!waitFor([&]{return display->presentedFrames()>at+8;}) || match()!=previous) return finish(13);
+    follow->click();
+    choice->setCurrentIndex(1);
+    const int count=symbols->evidence().value("direct_air_updates").toInt();
+    snr->setValue(35);
+    control<QDoubleSpinBox>(*page,"liveEcho")->setValue(.06);
+    if (!waitFor([&]{return symbols->evidence().value("direct_air_updates").toInt()>count
+         && control<QLabel>(*page,"liveSymbolStatus")->text().contains("35 dB");},4000)) return finish(14);
+    if (audio) {
+        choice->setCurrentIndex(2);
+        if (!waitFor([&]{return match().value("track")=="audio";},4000)) return finish(15);
+    }
+    choice->setCurrentIndex(0);
+    if (!waitFor([&]{return match().value("track")=="video" && match().value("snr_db")==35
+        && match().value("revision").toInteger()>previous.value("revision").toInteger()
+        && match().value("block_end").toInteger()>match().value("start_byte").toInteger()
+        && match().value("block_end").toInteger()<=match().value("end_byte").toInteger();},5000)) return finish(16);
+    if (!camera && !url && !save("live-symbols")) return finish(17);
+    if (!waitFor([&]{return !page->running();},24000)) return finish(18);
+    const auto info=symbols->evidence();
+    if (info.value("displayed_video_index")!=match().value("video")
+        || match().value("selected_byte").toInteger()+1!=match().value("block_end").toInteger()
+        || (info.value("displayed_pts_ms").toInteger()>=0 && info.value("displayed_pts_ms")!=match().value("pts_ms"))
+        || (audio && !info.value("audio_matches").toInt())) return finish(19);
+    return finish(0);
+}
+
 int checkSharedChannel(Window& window,const QString& directory,const QString& video,bool adaptive)
 {
     if (!waitFor([&]{return window.hasRun();})) return 1;
@@ -1485,6 +1653,15 @@ int checkSharedChannel(Window& window,const QString& directory,const QString& vi
         auto* display=static_cast<StreamDisplay*>(control<QWidget>(*live,"liveReceivedDisplay"));
         if (!waitFor([&]{return display->presentedFrames()>=12;},20000)) return 19;
         apply(true,37);
+        if (!waitFor([&]{
+            const auto chain=live->runReport().value("symbol_sync").toObject();
+            const auto packet=chain.value("last_match").toObject();
+            return packet.value("snr_db").toDouble()==37 && packet.value("revision").toInteger()>0
+                && packet.value("selected_byte").toInteger()+1==packet.value("block_end").toInteger()
+                && packet.value("block_end").toInteger()>packet.value("start_byte").toInteger()
+                && packet.value("block_end").toInteger()<=packet.value("end_byte").toInteger()
+                && chain.value("mismatches").toInt()==0;
+        },9000) || !save(window,"live-symbols")) return 32;
         if (!waitFor([&]{return !live->running();},25000)) return 20;
         const auto report=live->runReport();
         QSaveFile file(QDir(directory).absoluteFilePath("session.json"));

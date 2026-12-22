@@ -19,6 +19,8 @@ class QLabel;
 class QLineEdit;
 class QMediaPlayer;
 class FileSymbolView;
+class CourseSymbols;
+struct CourseCapture;
 class QPushButton;
 class QSlider;
 class QSpinBox;
@@ -56,6 +58,7 @@ private:
     struct SweepResult {
         psk::Configuration config;
         std::vector<psk::ErrorPoint> points;
+        std::vector<std::shared_ptr<const CourseCapture>> captures;
         QString error;
     };
 
@@ -127,6 +130,7 @@ private:
     QWidget* sidebar_ = nullptr;
     QWidget* labCharts_ = nullptr;
     QStackedWidget* labViews_ = nullptr;
+    CourseSymbols *labSymbols_=nullptr,*berSymbols_=nullptr;
     QLabel* engine_ = nullptr;
     QLabel* status_ = nullptr;
     QLineEdit* id_ = nullptr;

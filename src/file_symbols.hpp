@@ -17,12 +17,18 @@ class TraceCanvas;
 // playback, and selecting an older capture never changes the RF experiment.
 class FileSymbolView final : public QFrame {
 public:
-    explicit FileSymbolView(QWidget* parent=nullptr);
+    explicit FileSymbolView(QWidget* parent=nullptr,const QString& scope={});
     void start(std::shared_ptr<FileTraceBook> book);
     void refresh(quint64 frames, bool finished);
     void configure(const psk::LinkConfig& link);
     const FileTraceFrame& current() const { return current_; }
     const psk::SymbolTap* selected() const;
+    void clearFeed(const QString& message);
+    void receive(const FileTraceFrame& frame,bool force=false);
+    bool following() const { return followFeed_; }
+    std::function<void()> onPin;
+    std::function<void()> onResume;
+    int selectedPayloadByte() const;
 private:
     void display(FileTraceFrame frame);
     void updateCursor();
@@ -46,5 +52,7 @@ private:
     int pending_=-1, loading_=-1;
     Target target_=Target::payload;
     bool finished_=false;
+    bool external_=false,followFeed_=true;
+    FileTraceFrame newest_;
     std::shared_ptr<FileTraceBook> loadingBook_;
 };

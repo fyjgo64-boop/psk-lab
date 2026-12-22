@@ -473,6 +473,7 @@ Result simulate(const Input& input, const ReadSettings& settings, const Observer
         clock.start();
         auto previous = std::numeric_limits<quint64>::max();
         double refresh = 0, nextNoise = 0;
+        std::array<double,services> nextSymbol{};
         const auto pace = [&] {
             if (paced) {
                 while (!stop) {
@@ -504,6 +505,10 @@ Result simulate(const Input& input, const ReadSettings& settings, const Observer
                 changes.append(entry);
                 if (media.experiment) media.experiment->action(QStringLiteral("多业务设置"),entry);
                 nextNoise=0;
+                nextSymbol.fill(0);
+                snap.symbols={};
+                snap.picturePacket={};
+                snap.latestService=-1;
                 previous=opt.revision;
             }
             snap.settings=opt;
@@ -548,6 +553,7 @@ Result simulate(const Input& input, const ReadSettings& settings, const Observer
                 const auto bytes=message.packet();
                 queuedBytes-=bytes.size();
                 const auto us=message.us;
+                const bool pictureEnd=s==video && message.part+1==message.count();
                 if (++message.part==message.count()) queues[s].pop_front();
                 auto& c=snap.flow[s];
                 ++c.dispatched;
@@ -557,8 +563,15 @@ Result simulate(const Input& input, const ReadSettings& settings, const Observer
                 auto iq=media.experiment?media.experiment->taps():nullptr;
                 const auto sentUs=media.experiment?media.experiment->elapsedUs():-1;
                 psk::Signal noise;
+                auto trace=input.symbolView && (pictureEnd || snap.now>=nextSymbol[s])
+                    ?std::make_shared<psk::SymbolTrace>():nullptr;
                 const auto frame=psk::transmit(link,{p,p+bytes.size()},seq,false,
-                    {input.monitor.get(),psk::SignalSource::multiplex,false,nullptr,iq.get(),snap.now>=nextNoise?&noise:nullptr});
+                    {input.monitor.get(),psk::SignalSource::multiplex,false,nullptr,iq.get(),snap.now>=nextNoise?&noise:nullptr,trace.get()});
+                if (trace) {
+                    snap.symbols[s]={trace,0,opt.revision,false,{},snap.now,serviceName(s)+" · 实采"};
+                    snap.latestService=s;
+                    nextSymbol[s]=snap.now+.1;
+                }
                 if (!noise.empty()) {
                     measureNoise(snap,noise,link);
                     nextNoise=snap.now+.25;
@@ -582,7 +595,13 @@ Result simulate(const Input& input, const ReadSettings& settings, const Observer
                         (snap.now-us/1e6)*1000,queuedBytes,sentUs);
                 }
                 if (frame.valid && !frame.finalFrame) {
+                    const auto before=snap.frameAt;
                     rx.accept(frame.payload,snap,sources.file);
+                    if (trace && snap.frameAt!=before) {
+                        snap.picturePacket=snap.symbols[video];
+                        snap.picturePacket.focusPayloadByte=int(bytes.size())-1;
+                        snap.picturePacket.source=QString("JPEG %1 ms · 末包实采").arg(qRound(snap.frameAt*1000));
+                    }
                 } else {
                     ++metrics.dropped;
                     diagnostics::packetRejected(media,nullptr,link,opt.revision,seq,false,bytes,frame,metrics.dropped);

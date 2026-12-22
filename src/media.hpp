@@ -28,6 +28,9 @@ struct FileTraceFrame {
     quint64 startSample = 0, revision = 0;
     bool replay = false;
     QString error;
+    double airStartSeconds=-1; // Streaming links may change Fs or include retransmission backoff.
+    QString source;
+    int focusPayloadByte=-1; // Byte which completed the selected video/audio block.
 };
 
 class FileTraceBook {

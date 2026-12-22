@@ -1,4 +1,5 @@
 #include "experiment.hpp"
+#include "file_symbols.hpp"
 #include "radio_controls.hpp"
 #include "resource_trace.hpp"
 #include "services.hpp"
@@ -165,6 +166,7 @@ const QStringList causes{QStringLiteral("末帧标志"),QStringLiteral("帧头")
                          QStringLiteral("CRC32"),QStringLiteral("长度")};
 
 struct Trial {
+    std::shared_ptr<psk::SymbolTrace> symbols;
     psk::LinkConfig link;
     psk::SignalSnapshot snapshot;
     QJsonObject result;
@@ -173,7 +175,7 @@ struct Trial {
 };
 
 Trial calculate(const Archive& archive, const Row& row, const std::optional<psk::LinkConfig>& overrideLink,
-                bool instrument = true, qint64 selectedFocus = -1)
+                bool instrument = true, qint64 selectedFocus = -1, bool symbols=false)
 {
     Trial t;
     const auto data = archive.load(row);
@@ -195,6 +197,10 @@ Trial calculate(const Archive& archive, const Row& row, const std::optional<psk:
         const auto focus=selectedFocus>=0?selectedFocus:m.value("vector").toObject().value("focus").toInteger(-1);
         if (!overrideLink && focus>=0 && focus<65536) t.snapshot.focusDecision=std::size_t(focus);
         if (instrument) observation.replay = &t.snapshot;
+        if (symbols) {
+            t.symbols=std::make_shared<psk::SymbolTrace>();
+            observation.trace=t.symbols.get();
+        }
         psk::PacketIq iq;
         t.hasIq = archive.iq.contains(row.id);
         if (t.hasIq && instrument) {
@@ -316,7 +322,8 @@ private:
                               QStringLiteral("帧与分组联动")},"m8Sync");
     QComboBox* plotMode_ = combo({QStringLiteral("频谱与星座"),QStringLiteral("收发波形"),QStringLiteral("收发频谱"),
         QStringLiteral("均衡与判决"),QStringLiteral("信道与载波"),QStringLiteral("眼图与 EVM"),QStringLiteral("锁相环 · PLL"),
-        QStringLiteral("同步前后眼图"),QStringLiteral("矢量诊断 · 联动")},"m8Plot");
+        QStringLiteral("同步前后眼图"),QStringLiteral("矢量诊断 · 联动"),QStringLiteral("码元链路")},"m8Plot");
+    FileSymbolView* symbols_=nullptr;
     VectorScope* vectors_ = nullptr;
     QComboBox* eyeAxis_ = combo({"I","Q"},"m8EyeAxis");
     QLabel* eyeStats_ = label({},"m8EyeStats");
@@ -415,6 +422,10 @@ Page::Page(QWidget* parent) : QWidget(parent)
     vectors_->pause=[this]{pause();};
     vectors_->hide();
     graphs->addWidget(vectors_,1);
+    symbols_=new FileSymbolView(body_,"m8");
+    symbols_->onPin=[this]{pause();};
+    symbols_->hide();
+    graphs->addWidget(symbols_,1);
     content->addLayout(graphs,4);
     eyeStats_->setWordWrap(true);
     eyeStats_->setToolTip(eyeHelp());
@@ -516,7 +527,8 @@ Page::Page(QWidget* parent) : QWidget(parent)
     connect(sync_,&QComboBox::currentIndexChanged,this,[this]{showTime(cursor_);});
     connect(plotMode_,&QComboBox::currentIndexChanged,this,[this](int i){
         carrier_->setVisible(i==6);
-        refreshPlots(false);
+        if (i==9) renderPacket(false);
+        else refreshPlots(false);
     });
     connect(mode_,&QComboBox::currentIndexChanged,this,[this]{psk_->setEnabled(mode_->currentIndex()!=2);});
     connect(run_,&QPushButton::clicked,this,[this]{
@@ -606,6 +618,7 @@ bool Page::importFile(const QString& path,const QString& expectedRun)
     packet_={};
     trial_={};
     vectors_->clear();
+    symbols_->clearFeed("等待导入实验包");
     events_->clear();
     slider_->marks.clear();
     for (auto* w : {left_,right_}) { w->image={};w->caption.clear();w->note.clear();w->update(); }
@@ -893,6 +906,7 @@ void Page::showTime(qint64 us,int pinned)
     current_=i;
     if (i<0) {
         vectors_->clear();
+        symbols_->clearFeed("等待首包");
         detail_->setText(QStringLiteral("尚无分组判决"));
         status_->setText(QStringLiteral("正在等待首包"));
         eyeStats_->hide();
@@ -983,9 +997,10 @@ void Page::renderPacket(bool keepScale)
         .arg(vector.value("peak_pct").toDouble(),0,'f',2).arg(vector.value("peak_index").toInteger());
     detail_->setText(line);
     detail_->setToolTip(QString::fromUtf8(QJsonDocument(m).toJson()));
-    trial_=calculate(*archive_,r,override_,true,selectedFocus_);
+    trial_=calculate(*archive_,r,override_,true,selectedFocus_,plotMode_->currentIndex()==9);
     if (!trial_.error.isEmpty()) {
         vectors_->clear();
+        symbols_->clearFeed(trial_.error);
         status_->setText(trial_.error);
         eyeStats_->hide();
         eyeAxis_->hide();
@@ -1018,8 +1033,15 @@ void Page::refreshPlots(bool keepScale)
     eyeStats_->setVisible(eyes);
     eyeAxis_->setVisible(eyes);
     const bool vector=plotMode_->currentIndex()==8;
+    const bool chain=plotMode_->currentIndex()==9;
     vectors_->setVisible(vector);
-    tx_->setVisible(!vector);rx_->setVisible(!vector);
+    symbols_->setVisible(chain);
+    tx_->setVisible(!vector && !chain);rx_->setVisible(!vector && !chain);
+    if (chain) {
+        symbols_->receive({trial_.symbols,0,quint64(packet_.fields.value("revision").toInteger()),true,{},
+            packet_.fields.value("air0").toDouble()*1.e-6,override_?"改参复算":"原参复算"},true);
+        return;
+    }
     if (vector) {
         auto frame=std::make_shared<psk::SignalSnapshot>(snap);
         frame->captureId=frame->sequence+1;
@@ -1445,6 +1467,9 @@ int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot
     // image, payload or I/Q file, including for camera and live recordings.
     auto* plot=page->findChild<QComboBox*>("m8Plot");
     const int startPacket=page->current();
+    plot->setCurrentIndex(9);
+    if (!page->trial().symbols || !page->findChild<QWidget*>("m8_symbolDiagram")
+        || page->trial().symbols->sequence!=page->trial().snapshot.sequence) return 31;
     plot->setCurrentIndex(7);
     for (int mode=0; mode<3; ++mode) {
         const int position = mode * int(a.packets.size()-1) / 2;
