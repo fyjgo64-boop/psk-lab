@@ -225,5 +225,3 @@ private:
     QLabel* mediaTime_ = nullptr;
     LivePage* livePage_ = nullptr;
 };
-
-QString labStyle();

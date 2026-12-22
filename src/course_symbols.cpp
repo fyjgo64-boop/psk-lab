@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "course_symbols.hpp"
 
 #include <QHBoxLayout>
@@ -27,8 +28,9 @@ public:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.fillRect(rect(),QColor("#101f31"));
-        const QColor tx("#56deca"),rx("#9bb9ff"),warn("#ffbc72"),ink("#e2eefe"),muted("#9fbbd5");
+        p.fillRect(rect(),labtheme::colors().surface);
+        const auto& palette=labtheme::colors();
+        const auto &tx=palette.tx,&rx=palette.rx,&warn=palette.warning,&ink=palette.text,&muted=palette.muted;
         if (!data) {
             p.setPen(muted);
             p.drawText(rect(),Qt::AlignCenter,"完成实验后选择测量点查看码元");
@@ -78,8 +80,8 @@ public:
             const int begin=std::max(0,int(std::ceil(t-2.5*d.sps)));
             const int end=std::min(int(a.size()),int(std::floor(t+2.5*d.sps))+1);
             const int mid=(x0+x1)/2;
-            p.fillRect(QRectF(mid-.5*d.sps*step,y-.48*h,d.sps*step,.96*h),QColor("#21394d"));
-            p.setPen(QColor("#31475e"));
+            p.fillRect(QRectF(mid-.5*d.sps*step,y-.48*h,d.sps*step,.96*h),labtheme::wash(tx));
+            p.setPen(palette.border);
             p.drawLine(QPointF(x0,y),QPointF(x1,y));
             p.setPen(i==3?warn:ink);
             p.drawText(10,qRound(y)+4,names[i]);

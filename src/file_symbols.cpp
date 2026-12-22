@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "file_symbols.hpp"
 #include "carrier_report.hpp"
 
@@ -22,8 +23,6 @@ namespace {
 using Trace=psk::SymbolTrace;
 using Tap=psk::SymbolTap;
 using Part=psk::FrameSample::Part;
-const QColor tx("#51dfc6"),rx("#8ebaff"),amber("#ffbf65"),bad("#ff8189"),
-             ink("#ecf4ff"),muted("#a0b5cd"),grid("#253e55"),dark("#0b1929");
 QString word(unsigned value,int width) {
     return QString::number(value,2).rightJustified(width,'0');
 }
@@ -132,6 +131,9 @@ void TraceCanvas::mousePressEvent(QMouseEvent* e)
 
 void TraceCanvas::paintEvent(QPaintEvent*)
 {
+    const auto& palette=labtheme::colors();
+    const auto &tx=palette.tx,&rx=palette.rx,&amber=palette.warning,&bad=palette.error,
+               &ink=palette.text,&muted=palette.muted,&grid=palette.grid,&dark=palette.field;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const auto draw=[&](QRect box,const QString& str,QColor col,int size=12,bool bold=false,
@@ -216,7 +218,7 @@ void TraceCanvas::paintEvent(QPaintEvent*)
             const int tip=feedback?x-gap+2:x-3,tail=tip+(feedback?4:-4);
             p.drawLine(tail,30,tip,34);p.drawLine(tail,38,tip,34);
         }
-        panel({x,1,w,68},i<4?QColor("#102f38"):i==4?QColor("#302a24"):QColor("#162d49"),s.color.darker(200));
+        panel({x,1,w,68},labtheme::wash(s.color),labtheme::wash(s.color,45));
         draw({x+2,5,w-4,18},compact && s.title=="Hamming · 交织"?"编码 · 交织":s.title,s.color,fontPx,true);
         draw({x+2,25,w-4,20},s.value,ink,fontPx+1,true);
         draw({x+2,46,w-4,17},s.detail,muted,fontPx-1);
@@ -259,7 +261,7 @@ void TraceCanvas::paintEvent(QPaintEvent*)
     draw({9,top,96,margin},"共用样点轴",muted,11,false,left);
     draw({labelW,top,plotW/3,margin},QString("%1").arg(first_+1),muted,11,false,left);
     draw({labelW+plotW/2-122,top,74,margin},"I  同相",tx,11,true);
-    draw({labelW+plotW/2-48,top,74,margin},"Q  正交",QColor("#c6a1ff"),11,true);
+    draw({labelW+plotW/2-48,top,74,margin},"Q  正交",palette.violet,11,true);
     draw({labelW+plotW/2+26,top,96,margin},QString("%1 MS/s").arg(c.sampleRate/1e6),ink,11);
     draw({labelW,top,plotW-2,margin},QString("%1").arg(first_+span_),muted,11,false,Qt::AlignRight|Qt::AlignVCenter);
     draw({8,top+margin,labelW-8,20},sc?"映射字":"映射字  k="+carrier(toneAt(tone)),tx,11,false,left);
@@ -272,14 +274,14 @@ void TraceCanvas::paintEvent(QPaintEvent*)
         const auto l=qRound(xAt(start)), r=qRound(xAt(end));
         const bool active=sample>=start && sample<end;
         if(!sc && a.part!=Part::feedback)
-            p.fillRect(l,plotTop,qRound(xAt(start+16))-l,chartH,QColor("#273244"));
+            p.fillRect(l,plotTop,qRound(xAt(start+16))-l,chartH,palette.raised);
         if(a.part==Part::feedback) {
-            p.fillRect(l,top+margin,r-l,bottom-top-margin-6,QColor("#352d22"));
+            p.fillRect(l,top+margin,r-l,bottom-top-margin-6,labtheme::wash(amber));
         } else {
             p.setPen(grid);
             p.drawLine(l,top+margin,l,bottom-6);
             const bool error=item && mismatch(f,*item);
-            if (active || error) p.fillRect(l,top+margin,r-l,bitsH,error?QColor("#562d3d"):QColor("#194a50"));
+            if (active || error) p.fillRect(l,top+margin,r-l,bitsH,error?labtheme::wash(bad,27):labtheme::wash(tx,25));
             if (item && item->width) {
                 const int px=std::min(13,std::max(9,(r-l-1)*5/(3*item->width)));
                 draw({l,top+margin,r-l,20},word(item->txWord,item->width),tx,px,active);
@@ -304,11 +306,11 @@ void TraceCanvas::paintEvent(QPaintEvent*)
         const auto y=plotTop+row*chartH/4,h=plotTop+(row+1)*chartH/4-y;
         const double mid=y+h*.5,scale=(h-6)*.5/peak;
         p.setPen(grid);p.drawLine(6,y,main-6,y);
-        p.setPen(QColor("#254358"));p.drawLine(labelW,qRound(mid),main-8,qRound(mid));
+        p.setPen(palette.border);p.drawLine(labelW,qRound(mid),main-8,qRound(mid));
         draw({8,y+1,labelW-9,h/2},names[row],ink,11,false,left);
         draw({8,y+h/2,labelW-9,h/2},addr?iq(z[*addr]):"无正向采样",muted,11,false,left);
         for (int q=1;q>=0;--q) {
-            const auto color=q?QColor("#c6a1ff"):tx;
+            const auto color=q?palette.violet:tx;
             QPainterPath line;
             bool connected=false;
             for (int i=first_;i<first_+span_;++i) {
@@ -347,14 +349,14 @@ void TraceCanvas::paintEvent(QPaintEvent*)
         const auto pt=[&](psk::Complex v) {
             return center+QPointF(v.real(),-v.imag())*(radius/extent);
         };
-        p.setPen(QColor("#35516b")); p.setBrush(Qt::NoBrush);
+        p.setPen(palette.border); p.setBrush(Qt::NoBrush);
         p.drawLine(center-QPointF(radius,0),center+QPointF(radius,0));
         p.drawLine(center-QPointF(0,radius),center+QPointF(0,radius));
         p.drawEllipse(center,radius/extent,radius/extent);
         draw({int(center.x()+radius),int(center.y()-20),13,17},"I",muted,10);
         draw({int(center.x()+2),int(center.y()-radius),14,15},"Q",muted,10);
         if (hasWord) {
-            p.setPen(Qt::NoPen);p.setBrush(QColor("#59768b"));
+            p.setPen(Qt::NoPen);p.setBrush(palette.disabled);
             for (const auto z:psk::constellationAlphabet(1<<t->width))
                 p.drawEllipse(pt(z),1.65,1.65);
             // The cloud contains received decisions on this same tone, not
@@ -393,7 +395,7 @@ void TraceCanvas::paintEvent(QPaintEvent*)
             const int x=tones_.left()+j*tones_.width()/40;
             const int w=tones_.left()+(j+1)*tones_.width()/40-x;
             const auto color=!s?grid:mismatch(f,*s)?bad:!s->width?amber:rx;
-            p.fillRect(x,y,w-1,32,selected?ink:color.darker(320));
+            p.fillRect(x,y,w-1,32,selected?ink:labtheme::wash(color));
             draw({x,y,w-1,16},QString::number(index),selected?dark:ink,10,selected);
             draw({x,y+15,w-1,17},!s?"–":s->width?QString::number(s->width):slot.part==Part::training?"T":"P",
                  selected?dark:color,11,true);

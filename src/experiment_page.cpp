@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "experiment.hpp"
 #include "file_symbols.hpp"
 #include "radio_controls.hpp"
@@ -387,7 +388,7 @@ Page::Page(QWidget* parent) : QWidget(parent)
     middle->addWidget(right_,1);
     detail_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     detail_->setAlignment(Qt::AlignTop|Qt::AlignLeft);
-    detail_->setStyleSheet("background:#112134; border:1px solid #263c55; border-radius:8px; padding:8px;");
+    detail_->setProperty("card",true);
     detailTabs_->setObjectName("m8DetailsTabs");
     detailTabs_->setMinimumWidth(264);
     detailTabs_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
@@ -705,8 +706,8 @@ void Page::finishImport()
                 ? QStringLiteral("直播源含损坏数据，已保留可核对时间戳的画面。")
                 : shortLive ? QString{} : note;
         info_->setText((shortLive ? QStringLiteral("直播提前结束，未达到设定时长。") : QString{}) + sourceStatus);
-        info_->setStyleSheet("color:#ffb15b");
-    } else info_->setStyleSheet({});
+        labtheme::tint(info_,labtheme::Tone::Warning);
+    } else labtheme::tint(info_,labtheme::Tone::Text);
 }
 
 void Page::pause()

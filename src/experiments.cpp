@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "window.hpp"
 #include "course_symbols.hpp"
 #include "carrier_report.hpp"
@@ -55,6 +56,20 @@ public:
     {
         setResizeMode(QQuickWidget::SizeRootObjectToView);
         graph->setWidget(this);
+    }
+
+    void updateTheme()
+    {
+        if (auto* theme=graph->activeTheme()) {
+            const auto& palette=labtheme::colors();
+            theme->setColorScheme(palette.light ? QGraphsTheme::ColorScheme::Light : QGraphsTheme::ColorScheme::Dark);
+            theme->setSeriesColors({palette.tx});
+        }
+    }
+    void changeEvent(QEvent* event) override
+    {
+        QQuickWidget::changeEvent(event);
+        if (event->type()==QEvent::StyleChange && graph) updateTheme();
     }
 
     // Destroy the item before the QQuickWidget tears down its scene and engine.
@@ -268,10 +283,7 @@ void Window::updateBerSurface()
         berSurfaceSeries_ = new QSurface3DSeries;
         berSurfaceSeries_->setDrawMode(QSurface3DSeries::DrawSurfaceAndWireframe);
         graph->addSeries(berSurfaceSeries_);
-        if (auto* theme = graph->activeTheme()) {
-            theme->setColorScheme(QGraphsTheme::ColorScheme::Dark);
-            theme->setSeriesColors({QColor("#49bdba")});
-        }
+        widget->updateTheme();
         graph->axisX()->setTitle(QStringLiteral("Eb/N₀ (dB)"));
         graph->axisY()->setTitle(QStringLiteral("log₁₀(BER)"));
         graph->axisZ()->setTitle(QStringLiteral("采样率 (kHz)"));

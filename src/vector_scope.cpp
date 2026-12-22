@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "vector_scope.hpp"
 #include "carrier_report.hpp"
 #include "signal_report.hpp"
@@ -24,8 +25,6 @@
 namespace {
 using namespace psk;
 enum Display { Scatter, Density, Path, Amplitude, Phase, Evm, Histogram, Heat, BitsView, MagHist, PhaseHist };
-const QColor ink("#e5f2ff"), muted("#9fbad1"), grid("#294159"), field("#102136"),
-             mint("#50dec9"), gold("#ffcd81"), red("#ff706d"), violet("#bc9afa");
 QString num(double d,int digits=2) { return QString::number(d,'f',digits); }
 QString bits(unsigned word,int width) { return QString::number(word,2).rightJustified(width,'0'); }
 QJsonArray iq(Complex z) { return {z.real(),z.imag()}; }
@@ -323,17 +322,18 @@ void VectorScope::select(int row)
 
 void VectorCanvas::paintEvent(QPaintEvent*)
 {
+    const auto& palette=labtheme::colors();
     hits_.clear();cells_.clear();table_={};
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     QFont f=font();f.setPixelSize(12);p.setFont(f);
-    p.setPen(ink);
-    p.fillRect(rect(),field);
+    p.setPen(palette.text);
+    p.fillRect(rect(),palette.surface);
     if (!v.data_ || v.stats_.points.empty()) {
         p.drawText(rect(),Qt::AlignCenter,"无匹配的判决样点");return;
     }
     const double split=width()*.53;
-    p.setPen(grid);p.drawLine(QPointF(split,6),QPointF(split,height()-6));
+    p.setPen(palette.grid);p.drawLine(QPointF(split,6),QPointF(split,height()-6));
     const QRectF left(10,4,split-20,height()-8);
     if (v.mode_->currentIndex()<=Path) drawIQ(p,left);
     else drawErrors(p,left);
@@ -360,6 +360,7 @@ void VectorCanvas::mousePressEvent(QMouseEvent* e)
 
 void VectorCanvas::drawIQ(QPainter& p,QRectF rect)
 {
+    const auto& palette=labtheme::colors();
     const auto& s=*v.data_;
     const auto& stats=v.stats_;
     const auto& focus=stats.points[v.selected_];
@@ -387,18 +388,18 @@ void VectorCanvas::drawIQ(QPainter& p,QRectF rect)
     const auto xy=[&](Complex z) {
         return box.center()+QPointF(z.real(),-z.imag())*(side/(2*bound));
     };
-    p.setPen(ink);
+    p.setPen(palette.text);
     const auto title=mode==Path
         ?QStringLiteral("%1 · 连续 %2 点 · 起点 n=%3").arg(signalNodeName(v.waveformNode(),s.mode)).arg(v.samples_.samples.size()).arg(v.samples_.first)
         :QStringLiteral("%1 判决域 · %2 帧 / %3 点 · 红色误判").arg(modulationOrderName(m)).arg(v.persistence_.size()).arg(points.size());
     p.drawText(rect,Qt::AlignTop|Qt::AlignHCenter,title);
-    p.setPen(grid); p.drawRect(box);
+    p.setPen(palette.grid); p.drawRect(box);
     for (int i=-1;i<=1;++i) {
-        p.setPen(i?grid:QColor("#4d6a83"));
+        p.setPen(i?palette.grid:palette.disabled);
         const double x=bound*.5*i;
         p.drawLine(xy({x,-bound}),xy({x,bound}));p.drawLine(xy({-bound,x}),xy({bound,x}));
     }
-    p.setPen(muted);
+    p.setPen(palette.muted);
     p.drawText(box.topLeft()+QPointF(-27,10),"Q");
     p.drawText(box.bottomRight()+QPointF(6,-2),"I");
     p.drawText(rect,Qt::AlignBottom|Qt::AlignHCenter,QStringLiteral("−%1    ·    0    ·    +%1").arg(num(bound)));
@@ -410,14 +411,14 @@ void VectorCanvas::drawIQ(QPainter& p,QRectF rect)
             const auto pt=xy(v.samples_.samples[i]);
             p.setPen(QPen(QColor::fromHsvF(float(.66-.23*double(i)/n),.68f,.95f),1.3));
             if (i) p.drawLine(xy(v.samples_.samples[i-1]),pt);
-            p.setBrush(i?mint:gold);
+            p.setBrush(i?palette.tx:palette.warning);
             p.drawEllipse(pt,1.7,1.7);
             if (!s.fftSize) {
                 const double at=double(i+v.samples_.first);
                 const bool tx=v.samples_.source==s.shapedNode();
                 const auto delay=v.samples_.source==psk::SignalNode::channel ? s.receiverDelay : 0.;
                 if (std::abs(at-(tx?d.nominalSample:d.sampleIndex-delay))<=.5) {
-                    p.setBrush(Qt::NoBrush);p.setPen(gold);p.drawEllipse(pt,5,5);
+                    p.setBrush(Qt::NoBrush);p.setPen(palette.warning);p.drawEllipse(pt,5,5);
                 }
             }
         }
@@ -439,7 +440,7 @@ void VectorCanvas::drawIQ(QPainter& p,QRectF rect)
                 QColor::fromHsvF(float(.64-.59*t),.82f,.99f));
         }
         p.restore();
-        p.setPen(muted);p.drawText(rect,Qt::AlignBottom|Qt::AlignRight,
+        p.setPen(palette.muted);p.drawText(rect,Qt::AlignBottom|Qt::AlignRight,
             QStringLiteral("峰 %1%").arg(num(100.*maximum/points.size(),1)));
         p.save();p.setClipRect(box.adjusted(-2,-2,2,2));
     } else {
@@ -462,27 +463,28 @@ void VectorCanvas::drawIQ(QPainter& p,QRectF rect)
         const auto point=xy(s.decisions[x.index].received);
         hits_.append({point,i});
         if (!pass && mode==Density) continue;
-        p.setPen(Qt::NoPen);p.setBrush(pass?red:x.order==m?mint:violet);
+        p.setPen(Qt::NoPen);p.setBrush(pass?palette.error:x.order==m?palette.tx:palette.violet);
         const double r=pass?3:1.95;
         p.drawEllipse(point,r,r);
     }
-    p.setPen(gold);p.setBrush(Qt::NoBrush);
+    p.setPen(palette.warning);p.setBrush(Qt::NoBrush);
     const double r=std::clamp(side/std::sqrt(m)/6.,1.4,4.);
     for(auto z:constellationAlphabet(m)) p.drawEllipse(xy(z),r,r);
-    p.setPen(QPen(ink,1.5));p.drawLine(xy(d.sent),xy(d.received));
+    p.setPen(QPen(palette.text,1.5));p.drawLine(xy(d.sent),xy(d.received));
     p.drawEllipse(xy(d.received),6,6);
     p.restore();
 }
 
 void VectorCanvas::drawErrors(QPainter& p,QRectF rect)
 {
+    const auto& palette=labtheme::colors();
     const auto& a=v.stats_;
     const auto& s=*v.data_;
     const int mode=v.mode_->currentIndex(),n=int(a.points.size());
     const auto& active=a.points[v.selected_];
     const auto& d=s.decisions[active.index];
     const auto box=rect.adjusted(35,24,-7,-25);
-    p.setPen(ink);
+    p.setPen(palette.text);
     if (mode==BitsView) {
         const int rows=std::max(1,int((rect.height()-23)/21));
         tableFirst_=std::clamp(v.selected_-rows/2,0,std::max(0,n-rows));
@@ -496,8 +498,8 @@ void VectorCanvas::drawErrors(QPainter& p,QRectF rect)
         for(int i=tableFirst_;i<std::min(n,tableFirst_+rows);++i) {
             const auto& x=a.points[i];const auto& q=s.decisions[x.index];
             const double top=table_.top()+21*(i-tableFirst_);
-            if (i==v.selected_) p.fillRect(QRectF(rect.x(),top,rect.width(),21),grid.lighter(135));
-            p.setPen(x.wrong()?red:i==v.selected_?ink:mint);
+            if (i==v.selected_) p.fillRect(QRectF(rect.x(),top,rect.width(),21),palette.grid.lighter(135));
+            p.setPen(x.wrong()?palette.error:i==v.selected_?palette.text:palette.tx);
             line({QString::number(q.symbol),q.tone?QString::number(q.tone):"—",QString::number(x.order),
                 bits(x.tx,x.width),bits(x.rx,x.width),num(x.margin,3)},top);
         }
@@ -516,9 +518,9 @@ void VectorCanvas::drawErrors(QPainter& p,QRectF rect)
             p.fillRect(bin,QColor::fromHsvF(float(.64*(1-x.evm/peak)),.86f,.98f));
             cells_.append({bin,i});
         }
-        p.setPen(QPen(ink,2));
+        p.setPen(QPen(palette.text,2));
         p.drawRect(QRectF(box.left()+(d.symbol-first)*w,box.top()+(20-d.tone)*h,w,h));
-        p.setPen(muted);
+        p.setPen(palette.muted);
         for (int k:{20,10,0,-10,-20}) p.drawText(QPointF(rect.x(),box.top()+(20.5-k)*h+4),QString::number(k));
         for(int i=0;i<cols;++i) p.drawText(QPointF(box.left()+(i+.5)*w-5,box.bottom()+17),QString::number(first+i));
         return;
@@ -532,7 +534,7 @@ void VectorCanvas::drawErrors(QPainter& p,QRectF rect)
     const auto value=[&](const VectorPoint& x){return phase?x.phase.value_or(0):mag?x.magnitude:x.evm;};
     const auto fraction=[&](const VectorPoint& x){return (value(x)-lo)/(hi-lo);};
     p.drawText(rect,Qt::AlignTop|Qt::AlignHCenter,v.mode_->currentText()+QStringLiteral(" · %1 至 %2").arg(num(lo),num(hi))+(phase?"°":"%"));
-    p.setPen(grid);p.drawRect(box);
+    p.setPen(palette.grid);p.drawRect(box);
     if(hist) {
         std::array<int,24> counts{},indices{};
         const auto bin=[&](const VectorPoint& x){return std::clamp(int(24*fraction(x)),0,23);};
@@ -543,41 +545,42 @@ void VectorCanvas::drawErrors(QPainter& p,QRectF rect)
         for(int j=0;j<24;++j) if(counts[j]) {
             const double w=box.width()/24,h=box.height()*counts[j]/high;
             const QRectF bar(box.x()+j*w,box.bottom()-h,w-1,h);
-            p.fillRect(bar,j==bin(active)?gold:mint);
+            p.fillRect(bar,j==bin(active)?palette.warning:palette.tx);
             cells_.append({bar,indices[j]});
         }
-        p.setPen(muted);p.drawText(rect,Qt::AlignBottom|Qt::AlignHCenter,
+        p.setPen(palette.muted);p.drawText(rect,Qt::AlignBottom|Qt::AlignHCenter,
             QStringLiteral("每格 %1 · 最高 %2 点 · 当前格 %3 点").arg(num((hi-lo)/24,3)).arg(high).arg(counts[bin(active)]));
     } else {
         const double zero=box.bottom()+box.height()*lo/(hi-lo);
         p.drawLine(QPointF(box.x(),zero),QPointF(box.right(),zero));
-        p.setPen(muted);p.drawText(rect,Qt::AlignBottom|Qt::AlignHCenter,QStringLiteral("筛选后点序 1 – %1").arg(n));
+        p.setPen(palette.muted);p.drawText(rect,Qt::AlignBottom|Qt::AlignHCenter,QStringLiteral("筛选后点序 1 – %1").arg(n));
         for(int i=0;i<n;++i) {
             const auto& x=a.points[i]; if(phase && !x.phase) continue;
             QPointF pt(box.left()+box.width()*i/std::max(1,n-1),box.bottom()-box.height()*fraction(x));
             hits_.append({pt,i});
-            p.setPen(x.wrong()?red:mint);p.drawLine(QPointF(pt.x(),zero),pt);
-            if (i==v.selected_) {p.setPen(gold);p.drawEllipse(pt,5,5);}
+            p.setPen(x.wrong()?palette.error:palette.tx);p.drawLine(QPointF(pt.x(),zero),pt);
+            if (i==v.selected_) {p.setPen(palette.warning);p.drawEllipse(pt,5,5);}
         }
     }
 }
 
 void VectorCanvas::drawLinked(QPainter& p,QRectF rect)
 {
+    const auto& palette=labtheme::colors();
     const auto& s=*v.data_;
     const auto& points=v.stats_.points;
     const auto& d=s.decisions[points[v.selected_].index];
     const auto section=[&](int i,const QString& title) {
         const double h=rect.height()/3.;
         QRectF r(rect.x(),rect.y()+i*h,rect.width(),h);
-        p.setPen(ink);p.drawText(r,Qt::AlignTop,p.fontMetrics().elidedText(title,Qt::ElideRight,int(r.width())));
+        p.setPen(palette.text);p.drawText(r,Qt::AlignTop,p.fontMetrics().elidedText(title,Qt::ElideRight,int(r.width())));
         r.adjust(1,19,-1,-5);
-        p.fillRect(r,QColor("#091929"));p.setPen(grid);p.drawRect(r);
+        p.fillRect(r,palette.field);p.setPen(palette.grid);p.drawRect(r);
         return r;
     };
     const auto cursor=[&](QPointF pt) {
-        p.setPen(gold);p.drawLine(QPointF(pt.x(),p.clipBoundingRect().top()),QPointF(pt.x(),p.clipBoundingRect().bottom()));
-        p.setBrush(gold);p.drawEllipse(pt,3,3);p.setBrush(Qt::NoBrush);
+        p.setPen(palette.warning);p.drawLine(QPointF(pt.x(),p.clipBoundingRect().top()),QPointF(pt.x(),p.clipBoundingRect().bottom()));
+        p.setBrush(palette.warning);p.drawEllipse(pt,3,3);p.setBrush(Qt::NoBrush);
     };
     if (!s.fftSize) {
         const auto& traces=v.eye_.traces();
@@ -591,7 +594,7 @@ void VectorCanvas::drawLinked(QPainter& p,QRectF rect)
             QPolygonF line;
             for(int i=0;i<int(t.samples.size());++i)
                 line.append({box.left()+box.width()*i/(t.samples.size()-1),y(t.samples[i])});
-            p.setPen(pass?QPen(mint,1.7):QPen(QColor(116,163,221,42),.8));
+            p.setPen(pass?QPen(palette.tx,1.7):QPen(QColor(116,163,221,42),.8));
             if(!line.isEmpty())p.drawPolyline(line);
             const QPointF center(box.center().x(),y(t.center));
             if(pass) cursor(center);
@@ -607,7 +610,7 @@ void VectorCanvas::drawLinked(QPainter& p,QRectF rect)
         for(int j=0;j<int(points.size());++j) {
             const auto& sample=s.decisions[points[j].index]; if(sample.symbol!=d.symbol)continue;
             const QPointF pt(box.x()+box.width()*(sample.tone+21)/42.,box.bottom()-(box.height()-4)*points[j].evm/max);
-            p.setPen(QPen(points[j].wrong()?red:mint,3));p.drawLine(QPointF(pt.x(),box.bottom()),pt);
+            p.setPen(QPen(points[j].wrong()?palette.error:palette.tx,3));p.drawLine(QPointF(pt.x(),box.bottom()),pt);
             hits_.append({pt,j}); if(j==v.selected_) cursor(pt);
         }
         p.restore();
@@ -627,7 +630,7 @@ void VectorCanvas::drawLinked(QPainter& p,QRectF rect)
         };
         QPolygonF line;
         for(std::size_t i=0;i<spec.hz.size();++i) line.append(pos(i));
-        p.setPen(violet);p.drawPolyline(line);
+        p.setPen(palette.violet);p.drawPolyline(line);
         if (s.fftSize) {
             p.save();p.setClipRect(box);
             for(int j=0;j<int(points.size());++j) {
@@ -639,14 +642,14 @@ void VectorCanvas::drawLinked(QPainter& p,QRectF rect)
             }
             p.restore();
         }
-    } else {p.setPen(muted);p.drawText(box,Qt::AlignCenter,"没有覆盖该点的连续采样");}
+    } else {p.setPen(palette.muted);p.drawText(box,Qt::AlignCenter,"没有覆盖该点的连续采样");}
     const auto& pll=carrier(s);
     auto key=d.symbol+1;
     const auto at=std::find_if(pll.begin(),pll.end(),[&](const auto& x){return x.symbol==key;});
     const auto pllBox=section(2,at==pll.end() ? QStringLiteral("PLL · 当前点没有环路观测") :
         QStringLiteral("PLL · #%1 · %2 · 鉴相 %3° · %4 Hz").arg(key).arg(carrierStateLabel(at->state),num(at->errorDeg),num(at->estimateHz)));
     if (pll.empty()) {
-        p.setPen(muted);p.drawText(pllBox,Qt::AlignCenter,"理想同步旁路");return;
+        p.setPen(palette.muted);p.drawText(pllBox,Qt::AlignCenter,"理想同步旁路");return;
     }
     const double start=double(pll.front().symbol),span=std::max(1.,pll.back().symbol-start);
     double scale=1;
@@ -667,7 +670,7 @@ void VectorCanvas::drawLinked(QPainter& p,QRectF rect)
             if(!s.fftSize || s.decisions[points[k].index].tone==d.tone) hits_.append({pt,int(k)});
         }
     }
-    p.setPen(mint);p.drawPolyline(line);
+    p.setPen(palette.tx);p.drawPolyline(line);
     if(at!=pll.end()) cursor(position(*at));
     p.restore();
 }

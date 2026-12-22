@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "window.hpp"
 #include "continuous_page.hpp"
 #include "services.hpp"
@@ -657,24 +658,15 @@ int liveExperiment(QApplication& app, const QStringList& arguments)
 
 } // namespace
 
+int checkThemes(Window& window,const QString& directory);
+
 static int runLab(QApplication& app)
 {
     app.setApplicationName(QStringLiteral("PSK Lab"));
     app.setApplicationVersion(QStringLiteral(PSKLAB_VERSION));
     app.setStyle(QStringLiteral("Fusion"));
     app.setFont(QFont(QStringLiteral("Microsoft YaHei UI"), 10));
-    QPalette palette;
-    palette.setColor(QPalette::Window, QColor("#0b1625"));
-    palette.setColor(QPalette::WindowText, QColor("#e5eefc"));
-    palette.setColor(QPalette::Base, QColor("#0d1b2b"));
-    palette.setColor(QPalette::AlternateBase, QColor("#15283e"));
-    palette.setColor(QPalette::Text, QColor("#e5eefc"));
-    palette.setColor(QPalette::Button, QColor("#192b42"));
-    palette.setColor(QPalette::ButtonText, QColor("#e5eefc"));
-    palette.setColor(QPalette::Highlight, QColor("#2c6668"));
-    palette.setColor(QPalette::HighlightedText, QColor("#f0f7ff"));
-    app.setPalette(palette);
-    app.setStyleSheet(labStyle());
+    labtheme::initialize();
 
     const QStringList arguments = app.arguments();
     if (arguments.value(1) == QStringLiteral("--transfer")) return fileExperiment(arguments);
@@ -706,6 +698,7 @@ static int runLab(QApplication& app)
     Window window;
     if (arguments.size()==1 || arguments.value(1)=="--test-continuous-ui") window.openEngineering();
     window.show();
+    if (arguments.value(1)=="--test-themes") return checkThemes(window,arguments.value(2));
     if (arguments.value(1)=="--test-continuous-ui") return checkContinuousPage(window,arguments.value(2));
     if (arguments.value(1)=="--test-passband-dsp") return checkPassbandDsp(window,arguments.value(2));
     if (arguments.value(1)=="--test-business-symbols")

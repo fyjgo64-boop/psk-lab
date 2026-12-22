@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "signal_panel.hpp"
 #include "vector_scope.hpp"
 #include "plot.hpp"
@@ -382,7 +383,7 @@ SignalPanel::SignalPanel(std::shared_ptr<psk::SignalMonitor> monitor, QString ou
     placeholder_->setWordWrap(true);
     placeholder_->setMargin(28);
     placeholder_->setObjectName(QStringLiteral("signalPlaceholder"));
-    placeholder_->setStyleSheet(QStringLiteral("background: #112134; border: 1px solid #263c55; border-radius: 12px; color: #9cb0c8;"));
+    placeholder_->setProperty("card",true);
     contents_->addWidget(placeholder_);
     plot_->setObjectName(QStringLiteral("signalPlot"));
     plot_->enableRealtimeDrawing();

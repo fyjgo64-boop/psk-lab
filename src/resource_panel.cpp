@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "resource_trace.hpp"
 #include "system_probe.hpp"
 
@@ -39,20 +40,21 @@ public:
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
-        p.fillRect(rect(),QColor("#0b1829"));
+        p.fillRect(rect(),labtheme::colors().surface);
         const QRectF plot=QRectF(rect()).adjusted(10,26,-10,-7);
         if (plot.width()<=0 || plot.height()<=0) return;
-        p.setPen(QColor("#29415b"));
+        p.setPen(labtheme::colors().grid);
         for (int i=0;i<=2;i++) {
             const auto y=plot.top()+i*plot.height()/2;
             p.drawLine(QPointF(plot.left(),y),QPointF(plot.right(),y));
         }
         p.setRenderHint(QPainter::Antialiasing);
-        const QColor cpu("#4bdcca"),gpu("#97b1ff"),incident("#ffb66d");
+        const auto& palette=labtheme::colors();
+        const auto &cpu=palette.tx, &gpu=palette.rx, &incident=palette.warning;
         p.setPen(cpu); p.drawText(10,17,"CPU");
         p.setPen(gpu); p.drawText(55,17,"GPU");
         p.setPen(incident); p.drawText(100,17,QStringLiteral("异常"));
-        p.setPen(QColor("#aac1d6"));
+        p.setPen(palette.muted);
         p.drawText(rect().adjusted(0,2,-10,0),Qt::AlignRight|Qt::AlignTop,QStringLiteral("0–100%"));
         if (samples.isEmpty()) return;
         const double end=samples.last().toObject().value("us").toDouble();
@@ -143,7 +145,7 @@ void Panel::render(const QJsonArray& recent)
               issue.isEmpty()?QStringLiteral("累计长间隔 %1 次").arg(number(r,"total_stalls",{},0)):issue);
     line_->setText(banner);
     line_->setToolTip(banner);
-    line_->setStyleSheet(issue.isEmpty()?"color:#9db7d0":"color:#ffb66d");
+    labtheme::tint(line_,issue.isEmpty()?labtheme::Tone::Muted:labtheme::Tone::Warning);
     int row=0;
     const auto put=[&](const QString& label,const QString& text,const QString& tip=QString()) {
         if (table_->rowCount()<=row) {

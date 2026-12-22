@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "services.hpp"
 #include "file_symbols.hpp"
 #include "radio_controls.hpp"
@@ -462,7 +463,7 @@ void Page::refresh(const Snapshot& v)
         for (int j=0;j<grid->columnCount();++j) {
             auto* item=grid->item(i,j);
             item->setText(values[j]);
-            item->setForeground(QColor((j==3 && c.discarded) || (j==5 && c.good<c.dispatched) ? "#ffb766":"#dceaf8"));
+            labtheme::tint(item,(j==3 && c.discarded) || (j==5 && c.good<c.dispatched) ? labtheme::Tone::Warning:labtheme::Tone::Text);
         }
     }
     if (v.now>0) {
@@ -473,7 +474,7 @@ void Page::refresh(const Snapshot& v)
     const double age=v.now-v.receivedAt;
     receipt->setText(v.receivedAt<0?QStringLiteral("等待接收遥测"):
         QStringLiteral("%1 °C    /    进程 %2 MiB").arg(decimal(v.temperature,2),decimal(v.memoryMiB)));
-    receipt->setStyleSheet(v.temperature>=35?"color:#ffb766;":"color:#4addcd;");
+    labtheme::tint(receipt,v.temperature>=35?labtheme::Tone::Warning:labtheme::Tone::Success);
     sensorNote->setText(v.receivedAt<0?QStringLiteral("模拟温度与实测进程内存"):
         QStringLiteral("#%1    时延 %2 ms    距上次 %3 s").arg(v.reading).arg(decimal(v.sensorDelay),decimal(age)));
     if (v.frame.isNull()) picture->setText(QStringLiteral("尚无可解码的接收帧"));

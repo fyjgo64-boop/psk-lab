@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "plot.hpp"
 
 #include <QFontMetrics>
@@ -12,12 +13,6 @@
 #include <limits>
 
 namespace {
-
-const QColor panel("#112134");
-const QColor edge("#263c55");
-const QColor grid("#22364c");
-const QColor text("#edf4ff");
-const QColor secondary("#9cb0c8");
 
 double tickStep(double span, int count)
 {
@@ -198,6 +193,7 @@ bool Plot::paintProbe(QPainter& painter, const QRectF& plot) const
     QStringList lines{heading, QStringLiteral("I %1    Q %2").arg(tick(sample.x()),tick(sample.y()))};
     painter.save();
     painter.setClipRect(plot);
+    const auto& text=labtheme::colors().text;
     painter.setPen(QPen(text,1.4));
     painter.setBrush(Qt::NoBrush);
     painter.drawEllipse(screen,5,5);
@@ -215,8 +211,8 @@ bool Plot::paintProbe(QPainter& painter, const QRectF& plot) const
     const int h = static_cast<int>(lines.size()) * metrics.lineSpacing() + 16;
     const double x = screen.x() + 14 + w < width()-6 ? screen.x()+14 : std::max(6.,screen.x()-14-w);
     const double y = std::clamp(screen.y()-h/2, 6., std::max(6.,height()-h-6.));
-    painter.setPen(selected->color);
-    painter.setBrush(QColor("#091525"));
+    painter.setPen(labtheme::signalColor(selected->color));
+    painter.setBrush(labtheme::colors().field);
     painter.drawRoundedRect(QRectF(x,y,w,h),6,6);
     painter.setPen(text);
     painter.drawText(QRectF(x+12,y+8,w-24,h-16),Qt::AlignVCenter | Qt::AlignLeft,lines.join('\n'));
@@ -225,6 +221,8 @@ bool Plot::paintProbe(QPainter& painter, const QRectF& plot) const
 
 void Plot::paintEvent(QPaintEvent*)
 {
+    const auto& palette=labtheme::colors();
+    const auto &panel=palette.surface,&edge=palette.border,&grid=palette.grid,&text=palette.text,&secondary=palette.muted;
     const auto began = std::chrono::steady_clock::now();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
@@ -264,9 +262,9 @@ void Plot::paintEvent(QPaintEvent*)
         legendRight -= labelWidth;
         p.setPen(secondary);
         p.drawText(QPointF(legendRight, 31), it->name);
-        p.setPen(QPen(it->color, 2, it->pen));
+        p.setPen(QPen(labtheme::signalColor(it->color), 2, it->pen));
         if (iq) {
-            if (!it->reference) p.setBrush(it->color);
+            if (!it->reference) p.setBrush(labtheme::signalColor(it->color));
             const qreal r = it->reference ? 4.5 : 2.25;
             p.drawEllipse(QPointF(legendRight - 12, 27), r, r);
             p.setBrush(Qt::NoBrush);
@@ -282,14 +280,14 @@ void Plot::paintEvent(QPaintEvent*)
     const double dy = iq ? dx : logLabels_ ? std::max(1.0, tickStep(view_.height(), 5)) : tickStep(view_.height(), 5);
     for (double x = std::ceil(view_.left() / dx - 1e-10) * dx; x <= view_.right() + dx * 1e-8; x += dx) {
         const auto position = toScreen({x, 0}, plot).x();
-        p.setPen(iq && std::abs(x) < 1e-10 ? edge.lighter(185) : grid);
+        p.setPen(iq && std::abs(x) < 1e-10 ? palette.disabled : grid);
         p.drawLine(QPointF(position, plot.top()), QPointF(position, plot.bottom()));
         p.setPen(secondary);
         p.drawText(QRectF(position - 34, plot.bottom() + 5, 68, 18), Qt::AlignHCenter, tick(x));
     }
     for (double y = std::ceil(view_.top() / dy - 1e-10) * dy; y <= view_.bottom() + dy * 1e-8; y += dy) {
         const auto position = toScreen({0, y}, plot).y();
-        p.setPen(std::abs(y) < 1e-10 ? edge.lighter(iq ? 185 : 125) : grid);
+        p.setPen(std::abs(y) < 1e-10 ? (iq ? palette.disabled : edge) : grid);
         p.drawLine(QPointF(plot.left(), position), QPointF(plot.right(), position));
         p.setPen(secondary);
         p.drawText(QRectF(10, position - 9, plot.left() - 18, 18), Qt::AlignRight | Qt::AlignVCenter,
@@ -310,14 +308,14 @@ void Plot::paintEvent(QPaintEvent*)
         if (iq) {
             // An open ring leaves even a coincident, noiseless sample visible.
             const qreal r = trace.reference ? std::clamp(plot.width()/80., 3.5, 6.) : 2.1;
-            p.setBrush(trace.reference ? QBrush(Qt::NoBrush) : QBrush(trace.color));
-            p.setPen(trace.reference ? QPen(trace.color, 1.65) : QPen(Qt::NoPen));
+            p.setBrush(trace.reference ? QBrush(Qt::NoBrush) : QBrush(labtheme::signalColor(trace.color)));
+            p.setPen(trace.reference ? QPen(labtheme::signalColor(trace.color), 1.65) : QPen(Qt::NoPen));
             for (const auto& point : trace.points) {
                 if (view_.contains(point)) p.drawEllipse(toScreen(point, plot), r, r);
             }
             continue;
         }
-        p.setPen(QPen(trace.color, trace.dotOnly || realtimeDrawing_ ? 1 : 1.6, trace.pen));
+        p.setPen(QPen(labtheme::signalColor(trace.color), trace.dotOnly || realtimeDrawing_ ? 1 : 1.6, trace.pen));
         const qreal radius = trace.dotOnly ? 3.2 : 2.8;
         if (trace.stems) {
             for (const auto& point : trace.points) {
@@ -359,7 +357,7 @@ void Plot::paintEvent(QPaintEvent*)
             }
         }
         if (trace.dots || trace.dotOnly) {
-            p.setBrush(trace.pen == Qt::DashLine ? panel : trace.color);
+            p.setBrush(trace.pen == Qt::DashLine ? panel : labtheme::signalColor(trace.color));
             for (const auto& point : trace.points) {
                 if (std::isfinite(point.y())) {
                     p.drawEllipse(toScreen(point, plot), radius, radius);
@@ -380,7 +378,7 @@ void Plot::paintEvent(QPaintEvent*)
         const QPointF anchor(std::clamp(cursor_->x() + 8, plot.left(), std::max(plot.left(),plot.right() - labelWidth)),
                              std::clamp(cursor_->y() - 28, plot.top(), plot.bottom() - 23));
         const QRectF tip(anchor, QSizeF(labelWidth, 23));
-        p.setBrush(QColor("#091525"));
+        p.setBrush(labtheme::colors().field);
         p.setPen(edge);
         p.drawRoundedRect(tip, 5, 5);
         p.setPen(text);

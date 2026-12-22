@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "continuous_page.hpp"
 #include "psklab/continuous_lab.hpp"
 #include "plot.hpp"
@@ -194,10 +195,11 @@ public:
     explicit Page(const QString& folder):root(folder)
     {
         setObjectName("continuousPage");
-        setStyleSheet("QWidget#continuousPage { background: #0b1624; }");
         auto* row=new QHBoxLayout(this);
-        row->setContentsMargins(0,10,0,0);
+        row->setContentsMargins(0,5,0,0);
+        row->setSpacing(14);
         auto* side=new QScrollArea;
+        side->setObjectName("engineeringSidebar");
         side->setWidgetResizable(true);
         side->setFrameShape(QFrame::NoFrame);
         side->setFixedWidth(290);
@@ -374,8 +376,8 @@ public:
         for (int col=0;col<cells.size();++col) {
             auto* item=new QTableWidgetItem(cells[col]);
             item->setTextAlignment(Qt::AlignCenter);
-            if (col==7 || col==1) item->setForeground((r.event==Event::lost || r.event==Event::badCrc ||
-                r.event==Event::badHeader || r.event==Event::truncated)?QColor("#ffb064"):QColor("#4addcd"));
+            if (col==7 || col==1) labtheme::tint(item,(r.event==Event::lost || r.event==Event::badCrc ||
+                r.event==Event::badHeader || r.event==Event::truncated)?labtheme::Tone::Warning:labtheme::Tone::Success);
             table->setItem(row,col,item);
         }
     }

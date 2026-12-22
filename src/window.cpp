@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "window.hpp"
 #include "continuous_page.hpp"
 #include "course_symbols.hpp"
@@ -163,9 +164,9 @@ QPixmap mark()
     QPainter p(&badge);
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor("#143841"));
+    p.setBrush(labtheme::colors().selected);
     p.drawRoundedRect(badge.rect(), 10, 10);
-    p.setPen(QPen(teal, 2.25, Qt::SolidLine, Qt::RoundCap));
+    p.setPen(QPen(labtheme::colors().accent, 2.25, Qt::SolidLine, Qt::RoundCap));
     QPainterPath sine;
     sine.moveTo(7, 21);
     sine.cubicTo(12, 21, 13, 11, 17, 11);
@@ -195,8 +196,8 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
 
     auto* top = panel("top");
     auto* topLine = new QHBoxLayout(top);
-    topLine->setContentsMargins(21, 13, 24, 13);
-    topLine->setSpacing(12);
+    topLine->setContentsMargins(18, 10, 18, 10);
+    topLine->setSpacing(8);
     auto* logo = label({});
     logo->setPixmap(mark());
     topLine->addWidget(logo);
@@ -205,7 +206,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     brand->addWidget(label(QStringLiteral("PSK Lab"), "brand"));
     brand->addWidget(label(QStringLiteral("数字通信系统仿真平台"), "muted"));
     topLine->addLayout(brand);
-    topLine->addSpacing(27);
+    topLine->addSpacing(14);
     pages_ = new QButtonGroup(this);
     topLine->addWidget(choice(pages_, QStringLiteral("通带链路"), 0, "nav"));
     topLine->addWidget(choice(pages_, QStringLiteral("误码实验"), 1, "nav"));
@@ -250,7 +251,12 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     connect(instrumentShortcut, &QShortcut::activated, instrumentButton, &QPushButton::click);
     engine_ = label(gpuName_.isEmpty() ? QStringLiteral("CPU 后端") : QStringLiteral("CPU / CUDA 可用"), "engine");
     engine_->setToolTip(gpuName_);
-    topLine->addWidget(engine_);
+    auto* theme=labtheme::selector(top);
+    topLine->addWidget(theme);
+    connect(theme,&QComboBox::currentIndexChanged,this,[this,logo]{
+        logo->setPixmap(mark());
+        setWindowIcon(QIcon(mark()));
+    });
     outer->addWidget(top);
 
     auto* body = row(18);
@@ -260,7 +266,13 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     workspaces_ = new QStackedWidget;
     passbandTabs_=new QTabWidget;
     passbandTabs_->setObjectName("passbandWorkspaces");
-    passbandTabs_->addTab(buildLab(),"指导书与单帧对照");
+    auto* courseScroll=new QScrollArea;
+    courseScroll->setFrameShape(QFrame::NoFrame);
+    courseScroll->setWidgetResizable(true);
+    auto* course=buildLab();
+    course->setMinimumHeight(710);
+    courseScroll->setWidget(course);
+    passbandTabs_->addTab(courseScroll,"指导书与单帧对照");
     passbandTabs_->addTab(continuousPage(outputRoot_),"工程模式 · 连续 BPSK");
     workspaces_->addWidget(passbandTabs_);
     workspaces_->addWidget(buildBer());
@@ -293,10 +305,12 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     auto* bottomLine = new QHBoxLayout(bottom);
     bottomLine->setContentsMargins(19, 5, 19, 5);
     status_ = label(QStringLiteral("就绪"), "muted");
+    status_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     bottomLine->addWidget(status_, 1);
     bottomLine->addWidget(m8::recordingControls(this));
     bottomLine->addWidget(diagnostics::logButton(this));
-    bottomLine->addWidget(label(QStringLiteral("Qt %1   /   本机仿真").arg(QString::fromLatin1(qVersion())), "muted"));
+    bottomLine->addWidget(engine_);
+    bottomLine->addWidget(label(QStringLiteral("Qt %1").arg(QString::fromLatin1(qVersion())), "muted"));
     outer->addWidget(bottom);
 
     connect(pages_, &QButtonGroup::idClicked, this, &Window::selectPage);
@@ -499,7 +513,7 @@ QWidget* Window::buildLab()
 {
     auto* page = new QWidget;
     auto* column = new QVBoxLayout(page);
-    column->setContentsMargins(0, 0, 0, 0);
+    column->setContentsMargins(0, 5, 0, 0);
     column->setSpacing(11);
     auto* header = row();
     auto* title = new QVBoxLayout;
@@ -597,11 +611,11 @@ QWidget* Window::buildLab()
     auto* charts = new QVBoxLayout(labCharts_);
     charts->setContentsMargins(0, 0, 0, 0);
     charts->setSpacing(8);
-    auto* nodes = row(5);
+    auto* nodes = row(2);
     auto* chain = new QButtonGroup(this);
     for (int i = 0; i < static_cast<int>(psk::courseNodeCodes.size()); ++i) {
         const QString code = QString(QLatin1Char(psk::courseNodeCodes[i]));
-        auto* item = choice(chain, QStringLiteral("%1  %2").arg(code, nodeNames.at(i)), i, "node");
+        auto* item = choice(chain, QStringLiteral("%1 %2").arg(code, nodeNames.at(i)), i, "node");
         item->setAccessibleName(nodeNames.at(i));
         item->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         nodes->addWidget(item, 1);
@@ -1352,62 +1366,4 @@ void Window::closeEvent(QCloseEvent* event)
     signalPanel_->close();
     if (livePage_) livePage_->closePreviews();
     QMainWindow::closeEvent(event);
-}
-
-QString labStyle()
-{
-    return QStringLiteral(R"QSS(
-        QWidget { color: #e5eefc; font-size: 13px; }
-        QTabWidget#liveStatusTabs::pane, QTabWidget#m8DetailsTabs::pane, QTabWidget#m8Workspaces::pane { background: #112134; border: 1px solid #263c55; }
-        QTabWidget#liveStatusTabs QTabBar::tab, QTabWidget#m8DetailsTabs QTabBar::tab, QTabWidget#m8Workspaces QTabBar::tab {
-            background: #102033; color: #a9c1dd; padding: 6px 14px; border-bottom: 2px solid #263c55;
-        }
-        QTabWidget#liveStatusTabs QTabBar::tab:selected, QTabWidget#m8DetailsTabs QTabBar::tab:selected, QTabWidget#m8Workspaces QTabBar::tab:selected {
-            color: #60e1d1; background: #172e45; border-bottom: 2px solid #4bdcca;
-        }
-        QMainWindow, QWidget#shell, QWidget#dialog, QDialog, QScrollArea, QScrollArea > QWidget > QWidget { background: #0b1625; }
-        QFrame#top { background: #101f31; border-bottom: 1px solid #25394f; }
-        QFrame#bottom { background: #101f31; border-top: 1px solid #25394f; }
-        QFrame#panel, QFrame#sidebar { background: #112134; border: 1px solid #263c55; border-radius: 11px; }
-        QFrame#sidebar QScrollArea, QFrame#sidebar QScrollArea > QWidget > QWidget { background: #112134; }
-        QFrame#rule { background: #263c55; }
-        QLabel#brand { font-size: 22px; font-weight: 700; color: #f2f7ff; }
-        QLabel#title { font-size: 24px; font-weight: 700; color: #f2f7ff; }
-        QLabel#section { font-size: 17px; font-weight: 700; color: #f2f7ff; }
-        QLabel#muted { color: #a1b4cb; font-size: 12px; }
-        QLabel#metric, QLabel#metricAccent { font-size: 28px; font-weight: 700; color: #eef5ff; }
-        QLabel#metricAccent { color: #4addcd; }
-        QLabel#arrow { color: #5d7895; font-size: 19px; }
-        QLabel#bits { color: #c9e8f2; font-family: Consolas; font-size: 13px; }
-        QLabel#engine { color: #8ce8dc; background: #163136; border: 1px solid #245256; border-radius: 8px; padding: 6px 10px; }
-        QPushButton { color: #dce8f9; background: #192b42; border: 1px solid #304661; border-radius: 7px; min-height: 28px; padding: 1px 10px; }
-        QPushButton:hover { color: #fff; background: #243b54; border-color: #587394; }
-        QPushButton:pressed { background: #102438; }
-        QPushButton:focus { border-color: #6bbebc; }
-        QPushButton:checked { background: #183b44; border-color: #307c7b; color: #97f3e6; }
-        QPushButton:disabled { color: #6d829a; border-color: #26384d; background: #172539; }
-        QPushButton[primary="true"] { color: #09272a; background: #4addcd; border-color: #4addcd; font-weight: 700; }
-        QPushButton[primary="true"]:hover { background: #77f0e1; }
-        QPushButton[primary="true"]:disabled { background: #254c53; color: #8eb9bc; border-color: #315b61; }
-        QPushButton#nav { background: transparent; border-color: transparent; min-height: 34px; padding: 0 13px; }
-        QPushButton#nav:hover { background: #1a2f47; }
-        QPushButton#nav:checked { background: #1a3a44; color: #9af3e7; border: 1px solid #2d5057; }
-        QPushButton#select { min-height: 27px; }
-        QPushButton#node { min-height: 31px; padding: 1px 5px; }
-        QLineEdit, QComboBox, QAbstractSpinBox { background: #0c1a2b; border: 1px solid #314763; border-radius: 6px; min-height: 28px; padding: 0 7px; selection-background-color: #326970; }
-        QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus { border-color: #4ca79f; }
-        QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled { color: #647c98; }
-        QComboBox QAbstractItemView { background: #112134; border: 1px solid #314763; selection-background-color: #28515d; }
-        QCheckBox { spacing: 7px; }
-        QCheckBox::indicator { width: 14px; height: 14px; }
-        QTableWidget { background: #102033; alternate-background-color: #15283e; border: 1px solid #263c55; border-radius: 6px; gridline-color: #273d54; }
-        QHeaderView::section { background: #1b3047; color: #bcd0e9; border: 0; padding: 6px 8px; }
-        QTableWidget::item:selected { background: #28515d; color: #e5eefc; }
-        QProgressBar { background: #0d1b2b; border: 1px solid #2a405a; border-radius: 6px; min-height: 14px; text-align: center; }
-        QProgressBar::chunk { background: #297a76; border-radius: 5px; }
-        QScrollBar:vertical { background: #112134; width: 8px; }
-        QScrollBar::handle:vertical { background: #38506b; border-radius: 3px; min-height: 22px; }
-        QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
-        QToolTip { background: #1b3047; color: #e5eefc; border: 1px solid #395573; }
-    )QSS");
 }

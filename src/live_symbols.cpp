@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "live_symbols.hpp"
 #include "file_symbols.hpp"
 #include "carrier_report.hpp"
@@ -129,7 +130,7 @@ LiveSymbols::LiveSymbols(QWidget* parent):QWidget(parent)
     status_=new QLabel("等待开始收发");
     status_->setObjectName("liveSymbolStatus");
     status_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-    status_->setStyleSheet("color:#add4fa;font-size:12px");
+    status_->setProperty("compact",true);
     row->addWidget(status_,1);
     layout->addLayout(row);
     graph_=new FileSymbolView(this,"live");

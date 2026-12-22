@@ -1,3 +1,4 @@
+#include "lab_theme.hpp"
 #include "fir_inspector.hpp"
 #include "plot.hpp"
 
@@ -180,7 +181,7 @@ void FirInspector::refresh()
                 item->setTextAlignment(Qt::AlignRight|Qt::AlignVCenter);
             }
             item->setText(cells[col]);
-            item->setForeground(QColor(inside ? col==5?"#59dcca":"#e0eefa" : "#91a4bb"));
+            labtheme::tint(item,inside ? col==5?labtheme::Tone::Success:labtheme::Tone::Text : labtheme::Tone::Muted);
         }
     }
     table_->setUpdatesEnabled(true);
