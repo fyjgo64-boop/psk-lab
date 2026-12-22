@@ -576,7 +576,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     seconds_->setToolTip(QStringLiteral("运行中修改按本次实验已处理的媒体时长计时。"));
     snr_ = new QDoubleSpinBox;
     snr_->setObjectName(QStringLiteral("liveSnr"));
-    snr_->setRange(-10, 60);
+    snr_->setRange(-30, 60);
     snr_->setValue(37);
     snr_->setSuffix(QStringLiteral(" dB"));
     snr_->setKeyboardTracking(false);
@@ -902,14 +902,25 @@ LivePage::PipelineSettings LivePage::pipelineSettings() const
     return settings;
 }
 
+void LivePage::applyChannel(const ChannelProfile& profile)
+{
+    const QSignalBlocker blockSnr(snr_),blockEcho(echo_);
+    if (profile.full()) {
+        snr_->setValue(profile.packetSnr);
+        echo_->setValue(profile.path.echoGain);
+    }
+    snr_->setEnabled(profile.path.noise);
+    radio_->restore(profile);
+    updateLink();
+}
+
 psk::LinkConfig LivePage::linkSettings(psk::LinkConfig link) const
 {
+    radio_->configure(link);
     link.mode = static_cast<psk::PhysicalLink>(link_->currentIndex());
     link.sampleRate = sampleRate_->currentData().toInt() * 1e6;
     link.sampleSnrDb = snr_->value();
     link.echoGain = echo_->value();
-    link.radio = radio_->settings();
-    link.carrier = radio_->carrier();
     link.fec = fec_->isChecked();
     return link;
 }
@@ -943,9 +954,6 @@ void LivePage::start()
     psk::LinkConfig link;
     link.modulation = config.modulation;
     link.backend = config.backend;
-    link.seed = config.channel.seed;
-    link.echoSamples = config.channel.echoSamples;
-    link.fadeDepth = config.channel.fadeDepth;
     controls_ = std::make_shared<LiveStreamControls>(linkSettings(link));
     updateDuration();
     baseOutput_ = file.absoluteFilePath();

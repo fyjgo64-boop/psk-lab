@@ -2,6 +2,7 @@
 
 #include "psklab/dsp.hpp"
 #include "psklab/carrier.hpp"
+#include "psklab/radio.hpp"
 
 #include <array>
 #include <functional>
@@ -31,6 +32,7 @@ struct Channel {
     double echoGain = 0;
     int echoSamples = 3;
     double fadeDepth = 0;
+    Radio radio;
 };
 
 struct Configuration {

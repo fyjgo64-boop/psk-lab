@@ -27,6 +27,7 @@
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QProgressBar>
 #include <QSaveFile>
 #include <QSlider>
 #include <QSpinBox>
@@ -775,7 +776,7 @@ int checkSignalPanel(Window& window, const QString& directory)
     modulation->setCurrentIndex(modulation->findData(4));
     QTimer::singleShot(0, &window, [&] {
         auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        control<QCheckBox>(*dialog, "recoverSync")->setChecked(true);
+        control<QComboBox>(*dialog, "channelMode")->setCurrentIndex(2);
         control<QDoubleSpinBox>(*dialog, "channelPhase")->setValue(40);
         dialog->accept();
     });
@@ -1168,4 +1169,195 @@ int checkReceivedVideo(Window& window, const QString& directory, const QString& 
 #else
     return 2;
 #endif
+}
+
+int checkSharedChannel(Window& window,const QString& directory,const QString& video,bool adaptive)
+{
+    if (!waitFor([&]{return window.hasRun();})) return 1;
+    QTemporaryDir work(QCoreApplication::applicationDirPath()+"/channel-XXXXXX");
+    if (!work.isValid()) return 2;
+    qputenv("PSKLAB_EXPERIMENT_DIR",work.path().toUtf8());
+    const auto save=[&](QWidget& widget,const QString& name) {
+        if (directory.isEmpty()) return true;
+        const auto file=QDir(directory).absoluteFilePath(name+".png");
+        return QDir().mkpath(directory) && !QFileInfo::exists(file) && widget.grab().save(file);
+    };
+    // One byte across the frame boundary must take two full physical bursts.
+    MediaRequest r;
+    r.input=work.filePath("input.bin");
+    QFile input(r.input);
+    const QByteArray bytes(1025,'K');
+    if (!input.open(QIODevice::WriteOnly) || input.write(bytes)!=bytes.size()) return 3;
+    input.close();
+    for (int mode=0;mode<3;++mode) {
+        r.link.mode=psk::PhysicalLink(mode);
+        r.link.sampleSnrDb=37;
+        r.output=work.filePath(QString::number(mode)+".bin");
+        QVector<FileProgress> sent;
+        const auto result=transferFile(r,[&](const FileProgress& p,const QString&){sent.append(p);});
+        if (!result.written || sent.size()!=2 || sent.first().permille()!=500 || result.permille()!=1000
+            || sent.last().bits!=29120 || result.plannedFrames!=2 || result.recoveredBytes!=1025
+            || (mode==2)!=(result.plannedIntervals==0) || !result.air.dataIntervals) return 4;
+        if (mode==0 && (result.air.dataIntervals!=14560 || result.samples!=29392)) return 5;
+        if (mode==1 && (result.air.dataIntervals!=406 || result.samples!=32640)) return 6;
+        if (mode==2 && (result.air.feedbackBits!=216 || result.air.mappedSymbols!=36*result.air.dataIntervals)) return 7;
+    }
+    MediaRequest empty;
+    empty.input=work.filePath("empty.bin");
+    empty.output=work.filePath("empty-received.bin");
+    QFile zero(empty.input);
+    if (!zero.open(QIODevice::WriteOnly)) return 27;
+    zero.close();
+    empty.link.noise=false;
+    empty.link.sampleSnrDb=-30;
+    empty.link.fec=false;
+    const auto eof=transferFile(empty);
+    if (!eof.written || eof.frames!=1 || eof.bits!=8320 || eof.permille()!=1000
+        || eof.recoveredBytes!=0 || !eof.samples || m8::parseConfig(m8::configJson(empty.link)).noise) return 28;
+    r.output=work.filePath("cancel.bin");
+    bool stop=false;
+    const auto cancelled=transferFile(r,[&](const FileProgress&,const QString&){stop=true;},[&]{return stop;});
+    if (!cancelled.cancelled || cancelled.permille()!=500 || QFileInfo::exists(r.output)) return 8;
+    r.fileControls=std::make_shared<FileLinkControls>();
+    r.fileControls->settings=r.link;
+    const auto rejected=transferFile(r,[&](const FileProgress& p,const QString&){
+        if (p.frames==1) {
+            const std::lock_guard lock(r.fileControls->mutex);
+            r.fileControls->settings.sampleSnrDb=-25;
+            ++r.fileControls->revision;
+        }
+    });
+    if (rejected.written || rejected.revision!=1 || rejected.dropped!=1 || rejected.permille()!=1000
+        || rejected.recoveredBytes!=1024 || QFileInfo::exists(r.output)) return 9;
+
+    window.selectPage(5);
+    auto* mux=control<QWidget>(window,"wirelessPage");
+    auto* live=static_cast<LivePage*>(control<QWidget>(window,"livePage"));
+    auto* start=control<QPushButton>(window,"transferStart");
+    bool saved=false;
+    const auto apply=[&](bool commit,double snr,bool fromMux=false) {
+        QTimer::singleShot(0,&window,[&,commit,snr] {
+            auto* d=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            control<QComboBox>(*d,"channelMode")->setCurrentIndex(2);
+            control<QComboBox>(*d,"radioModel")->setCurrentIndex(2);
+            control<QDoubleSpinBox>(*d,"radioK")->setValue(18);
+            control<QDoubleSpinBox>(*d,"channelPacketSnr")->setValue(snr);
+            control<QDoubleSpinBox>(*d,"channelEcho")->setValue(.07);
+            control<QSpinBox>(*d,"channelTaps")->setValue(5);
+            control<QDoubleSpinBox>(*d,"channelFade")->setValue(.04);
+            control<QDoubleSpinBox>(*d,"channelTiming")->setValue(.25);
+            control<QSpinBox>(*d,"channelFrameDelay")->setValue(2);
+            control<QDoubleSpinBox>(*d,"channelHz")->setValue(5);
+            control<QDoubleSpinBox>(*d,"channelPhase")->setValue(15);
+            control<QSpinBox>(*d,"channelSeed")->setValue(1123);
+            if (commit && !saved) saved=save(*d,"shared-channel");
+            commit ? d->accept() : d->reject();
+        });
+        control<QPushButton>(window,fromMux?"serviceChannelSettings":"channelSettings")->click();
+    };
+    apply(true,38.25,true);
+    apply(false,-10,true);
+    if (!saved || control<QDoubleSpinBox>(window,"transferSnr")->value()!=38.25
+        || control<QDoubleSpinBox>(*mux,"serviceSnr")->value()!=38.25
+        || control<QSpinBox>(*mux,"serviceDelay")->value()!=5
+        || control<QDoubleSpinBox>(*live,"liveSnr")->value()!=38.25
+        || control<QDoubleSpinBox>(*live,"liveEcho")->value()!=.07
+        || control<QComboBox>(window,"courseSyncMode")->currentIndex()!=2) return 10;
+    for (auto* page:{mux,static_cast<QWidget*>(live)})
+        if (control<QComboBox>(*page,"radioModel")->currentIndex()!=2
+            || control<QComboBox>(*page,"carrierMode")->currentIndex()!=2
+            || control<QDoubleSpinBox>(*page,"carrierHz")->value()!=5) return 11;
+    window.selectPage(2);
+    control<QComboBox>(window,"m8Recording")->setCurrentIndex(1);
+    control<QLineEdit>(window,"transferInput")->setText(r.input);
+    const auto path=work.filePath("received.bin");
+    control<QLineEdit>(window,"transferOutput")->setText(path);
+    control<QComboBox>(window,"transferLink")->setCurrentIndex(1);
+    control<QComboBox>(window,"transferSampleRate")->setCurrentIndex(1);
+    start->click();
+    if (!waitFor([&]{return start->isEnabled();})) return 12;
+    auto* bar=control<QProgressBar>(window,"transferAirProgress");
+    QFile output(path);
+    control<QPushButton>(window,"transferTimeline")->click();
+    auto* cursor=control<QSlider>(window,"frameSample");
+    auto* desc=control<QLabel>(window,"frameReadout");
+    if (cursor->maximum()!=32719 || !desc->text().contains(QStringLiteral("循环前缀"))) return 25;
+    cursor->setValue(4*80+16);
+    if (!desc->text().contains(QStringLiteral("数据块 #1")) || !desc->text().contains(QStringLiteral("导频并行"))) return 26;
+    if (bar->value()!=1000 || !bar->text().contains("810 / 810")
+        || !control<QLabel>(window,"transferMedium")->text().contains(QStringLiteral("莱斯"))
+        || !output.open(QIODevice::ReadOnly) || output.readAll()!=bytes || !save(window,"file-air")) return 13;
+    const auto archive=m8::Archive::read(m8::latest());
+    if (!archive || !archive->error.isEmpty() || archive->packets.size()!=2) return 14;
+    const auto link=m8::parseConfig(archive->load(archive->packets[1],false).fields.value("link").toObject());
+    if (link.echoGain!=.07 || link.echoSamples!=5 || link.fadeDepth!=.04 || link.seed!=1123
+        || link.sampleRate!=4e6 || link.sampleSnrDb!=38.25 || link.radio.model!=psk::Fading::rician
+        || link.radio.kDb!=18 || link.carrier.hz!=5 || link.delaySymbols!=.25 || link.frameDelaySymbols!=2
+        || link.radio.startSeconds<=0) return 15;
+    if (m8::checkWorkspace(window,archive->path,{})) return 16;
+    apply(true,-20);
+    if (!control<QLabel>(window,"m8Status")->text().contains(QStringLiteral("改参对照"))) return 17;
+    control<QPushButton>(window,"m8Original")->click();
+    if (control<QDoubleSpinBox>(window,"m8Snr")->value()!=38.25) return 18;
+
+    window.selectPage(5);
+    apply(true,39,true);
+    control<QSpinBox>(*mux,"serviceSeconds")->setValue(2);
+    auto* serviceStart=control<QPushButton>(*mux,"serviceStart");
+    serviceStart->click();
+    QTimer adjust;
+    adjust.setSingleShot(true);
+    QObject::connect(&adjust,&QTimer::timeout,&window,[&]{apply(true,37,true);});
+    adjust.start(700);
+    if (!waitFor([&]{return serviceStart->isEnabled();})) return 29;
+    const auto services=m8::Archive::read(m8::latest());
+    if (!services || !services->error.isEmpty() || services->packets.size()<2
+        || services->header.value("payload_format")!="m9-mux-1") return 30;
+    const auto first=m8::parseConfig(services->load(services->packets.first(),false).fields.value("link").toObject());
+    const auto last=m8::parseConfig(services->load(services->packets.last(),false).fields.value("link").toObject());
+    if (first.sampleSnrDb!=39 || last.sampleSnrDb!=37 || last.radio.model!=psk::Fading::rician
+        || last.fadeDepth!=.04 || last.frameDelaySymbols!=2 || last.echoSamples!=5) return 31;
+
+    if (!video.isEmpty()) {
+        window.selectPage(3);
+        apply(true,39);
+        control<QComboBox>(window,"m8Recording")->setCurrentIndex(0);
+        control<QLineEdit>(*live,"liveInput")->setText(QFileInfo(video).absoluteFilePath());
+        control<QLineEdit>(*live,"liveOutput")->setText(work.filePath("movie.mkv"));
+        control<QComboBox>(*live,"livePreset")->setCurrentIndex(0);
+        control<QComboBox>(*live,"liveLink")->setCurrentIndex(adaptive?2:1);
+        control<QComboBox>(*live,"livePreviewMode")->setCurrentIndex(2);
+        control<QSpinBox>(*live,"liveSeconds")->setValue(6);
+        control<QCheckBox>(*live,"liveAudio")->setChecked(false);
+        control<QPushButton>(*live,"liveStart")->click();
+        auto* display=static_cast<StreamDisplay*>(control<QWidget>(*live,"liveReceivedDisplay"));
+        if (!waitFor([&]{return display->presentedFrames()>=12;},20000)) return 19;
+        apply(true,37);
+        if (!waitFor([&]{return !live->running();},25000)) return 20;
+        const auto report=live->runReport();
+        QSaveFile file(QDir(directory).absoluteFilePath("session.json"));
+        const auto data=QJsonDocument(report).toJson();
+        if (directory.isEmpty() || QFileInfo::exists(file.fileName()) || !file.open(QIODevice::WriteOnly)
+            || file.write(data)!=data.size() || !file.commit()) return 21;
+        auto segments=report.value("segments").toArray();
+        if (segments.isEmpty()) segments.append(report);
+        bool changed=false;
+        for (const auto& segment:segments) {
+            const auto s=segment.toObject();
+            if (!s.value("written").toBool() || !s.value("recovered").toBool()
+                || s.value("tx_sha256")!=s.value("rx_sha256") || s.value("packet_errors").toInt(-1)!=0) return 22;
+            for (const auto& entry:s.value("link_changes").toArray()) {
+                const auto update=entry.toObject();
+                const auto active=m8::parseConfig(update.value("channel").toObject());
+                if (active.sampleSnrDb==37 && update.value("first_packet").toInteger()>0) changed=true;
+                if (active.sampleSnrDb!=(changed?37:39) || active.frameDelaySymbols!=2 || active.delaySymbols!=.25
+                    || active.radio.model!=psk::Fading::rician || active.echoSamples!=5 || active.echoGain!=.07) return 23;
+            }
+        }
+        if (!changed) return 24;
+    }
+    window.selectPage(0);
+    if (!waitFor([&]{return control<QPushButton>(window,"run")->isEnabled();})) return 32;
+    std::fprintf(stderr,"Shared channel, frame clock, cancellation, rejection, M8 replay and UI verified.\n");
+    return 0;
 }

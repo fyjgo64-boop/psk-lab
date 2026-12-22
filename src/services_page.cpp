@@ -20,6 +20,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -74,6 +75,7 @@ public:
         watcher.waitForFinished();
     }
     bool running() const { return bool(session); }
+    void applyChannel(const ChannelProfile& profile);
     Result result;
 private:
     QString root;
@@ -88,7 +90,7 @@ private:
     QComboBox* view = choice({QStringLiteral("遥测温度"),QStringLiteral("分组时延"),QStringLiteral("移动衰落包络"),
         QStringLiteral("信道冲激响应"),QStringLiteral("信道幅频响应"),QStringLiteral("接收音频波形"),
         QStringLiteral("高斯噪声分布"),QStringLiteral("白噪声功率谱密度")});
-    QSpinBox* snr = integer(-30,60,37," dB");
+    QDoubleSpinBox* snr = new QDoubleSpinBox;
     QDoubleSpinBox* echo = new QDoubleSpinBox;
     QSpinBox* delay = integer(1,80,3,QStringLiteral(" 点"));
     QSpinBox* seed = integer(0,2147483647,3199,{});
@@ -138,6 +140,9 @@ Page::Page(const QString& directory, std::shared_ptr<psk::SignalMonitor> monitor
     top->addWidget(label(QStringLiteral("无线多业务"),"title"));
     top->addWidget(label(QStringLiteral("M9   /   单链路时分复用")));
     top->addStretch();
+    auto* settings=new QPushButton(QStringLiteral("信道与同步设置"));
+    settings->setObjectName("serviceChannelSettings");
+    top->addWidget(settings);
     for (auto* b:{replay,saveFile,saveAudio,save}) {b->setEnabled(false);top->addWidget(b);}
     column->addLayout(top);
 
@@ -157,6 +162,13 @@ Page::Page(const QString& directory, std::shared_ptr<psk::SignalMonitor> monitor
     rate->setCurrentIndex(3);
     rate->setObjectName("serviceRate");
     view->setObjectName("servicePlot");
+    snr->setObjectName("serviceSnr");
+    snr->setRange(-30,60);
+    snr->setSuffix(" dB");
+    snr->setValue(37);
+    snr->setKeyboardTracking(false);
+    echo->setObjectName("serviceEcho");
+    delay->setObjectName("serviceDelay");
     echo->setRange(0,.95);
     echo->setSingleStep(.05);
     echo->setKeyboardTracking(false);
@@ -270,7 +282,8 @@ Page::Page(const QString& directory, std::shared_ptr<psk::SignalMonitor> monitor
         plot->resetScale();
     });
     for (auto* w:{mode,rate,policy}) connect(w,&QComboBox::currentIndexChanged,this,&Page::read);
-    for (auto* w:{sensor,bulkRate,snr,seed,delay}) connect(w,&QSpinBox::valueChanged,this,&Page::read);
+    connect(snr,&QDoubleSpinBox::valueChanged,this,&Page::read);
+    for (auto* w:{sensor,bulkRate,seed,delay}) connect(w,&QSpinBox::valueChanged,this,&Page::read);
     connect(echo,&QDoubleSpinBox::valueChanged,this,&Page::read);
     for (auto* w:{audioOn,videoOn,alarm,fec}) connect(w,&QCheckBox::toggled,this,&Page::read);
     radio->changed=[this] {read();};
@@ -306,6 +319,20 @@ Page::Page(const QString& directory, std::shared_ptr<psk::SignalMonitor> monitor
     read();
 }
 
+void Page::applyChannel(const ChannelProfile& profile)
+{
+    const QSignalBlocker a(snr),b(echo),c(delay),d(seed);
+    radio->restore(profile);
+    if (profile.full()) {
+        snr->setValue(profile.packetSnr);
+        echo->setValue(profile.path.echoGain);
+        delay->setValue(profile.path.echoSamples);
+    }
+    snr->setEnabled(profile.path.noise);
+    if (profile.full() || profile.change==ChannelProfile::Change::seed) seed->setValue(int(profile.path.seed));
+    read();
+}
+
 void Page::read()
 {
     Settings opt;
@@ -315,6 +342,7 @@ void Page::read()
     opt.alarm=alarm->isChecked();
     opt.pcm=audioOn->isChecked();
     opt.picture=videoOn->isChecked();
+    radio->configure(opt.link);
     opt.link.mode=static_cast<psk::PhysicalLink>(mode->currentIndex());
     opt.link.sampleRate=rate->currentData().toDouble();
     opt.link.sampleSnrDb=snr->value();
@@ -322,8 +350,6 @@ void Page::read()
     opt.link.seed=seed->value();
     opt.link.echoGain=echo->value();
     opt.link.echoSamples=delay->value();
-    opt.link.radio=radio->settings();
-    opt.link.carrier=radio->carrier();
     if (session) {
         const std::lock_guard lock(session->gate);
         opt.revision=session->settings.revision+1;
@@ -438,6 +464,8 @@ void Page::showPlot(const Snapshot& v)
         note=QStringLiteral("各包起点的模型增益 · 不含回波与噪声");
         y="dB";
         lines.append({{},colors[0],v.gain,Qt::SolidLine,true,true});
+    } else if (view->currentIndex()>=6 && !v.settings.link.noise) {
+        note=QStringLiteral("高斯白噪声已关闭");
     } else if (view->currentIndex()==6) {
         note=QStringLiteral("I 路按理论标准差归一化 · %1 点 · 区间宽度 0.25").arg(v.noiseCount);
         x="I / σ"; y=QStringLiteral("概率密度");
@@ -489,6 +517,12 @@ void Page::showPlot(const Snapshot& v)
 QWidget* workspace(const QString& root, std::shared_ptr<psk::SignalMonitor> monitor)
 {
     return new Page(root,std::move(monitor));
+}
+
+void applyChannel(QWidget& window,const ChannelProfile& profile)
+{
+    auto* page=static_cast<Page*>(window.findChild<QWidget*>("wirelessPage"));
+    if (page) page->applyChannel(profile);
 }
 
 int checkUi(QWidget& window, const QString& screenshot)

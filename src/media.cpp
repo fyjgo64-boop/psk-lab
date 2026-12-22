@@ -132,11 +132,38 @@ CodecRun ffmpeg(const QStringList& arguments, const QString& directory, const Tr
 
 } // namespace
 
+int FileProgress::permille() const
+{
+    const auto n=plannedIntervals ? air.dataIntervals : bits;
+    const auto total=plannedIntervals ? plannedIntervals : plannedWireBits;
+    return total ? int(std::min<quint64>(1000,n*1000/total)) : 0;
+}
+
+QString describeMedium(const psk::LinkConfig& link)
+{
+    QStringList terms{QStringLiteral("仿真无线空口")};
+    const auto& radio=link.radio;
+    if (radio.model==psk::Fading::none)
+        terms << (link.echoGain>0 ? QStringLiteral("静态双径") : QStringLiteral("静态直达"));
+    else {
+        terms << (radio.model==psk::Fading::rayleigh ? QStringLiteral("瑞利 · 无直射")
+            : QStringLiteral("莱斯 K=%1 dB").arg(radio.kDb));
+        terms << QStringLiteral("%1 MHz / %2 km/h / 最大多普勒 %3 Hz")
+            .arg(radio.carrierMHz).arg(radio.speedKmh).arg(radio.dopplerHz(),0,'f',1);
+    }
+    if (link.echoGain>0)
+        terms << QStringLiteral("回波 %1 / %2 μs").arg(link.echoGain).arg(link.echoSamples*1e6/link.sampleRate,0,'f',3);
+    if (link.fadeDepth>0) terms << QStringLiteral("周期衰落 %1").arg(link.fadeDepth);
+    terms << (link.noise ? QStringLiteral("AWGN %1 dB").arg(link.sampleSnrDb) : QStringLiteral("无加性噪声"));
+    return terms.join(QStringLiteral("  ·  "));
+}
+
 static MediaResult runTransfer(const MediaRequest& request, const TransferProgress& progress,
                                const TransferCancelled& cancelled)
 {
     MediaResult result;
     result.output = request.output;
+    result.lastLink=request.link;
     const bool video = request.codec != VideoCodec::passthrough;
     const QFileInfo source(request.input);
     const QFileInfo destination(request.output);
@@ -162,7 +189,7 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
             result.message = scratch->errorString();
             return result;
         }
-        if (progress) progress(0, QStringLiteral("正在使用 NVENC 编码"));
+        if (progress) progress(result, QStringLiteral("正在使用 NVENC 编码，尚未发射"));
         inputPath = scratch->filePath(QStringLiteral("encoded.mp4"));
         const QString codec = request.codec == VideoCodec::hevc ? QStringLiteral("hevc_nvenc") : QStringLiteral("av1_nvenc");
         QStringList arguments{QStringLiteral("-y"), QStringLiteral("-i"), source.absoluteFilePath(),
@@ -196,11 +223,16 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
         return result;
     }
     result.sourceBytes = input.size();
+    result.plannedFrames=std::max<quint64>(1,(quint64(result.sourceBytes)+psk::payloadBytes-1)/psk::payloadBytes);
+    if (result.plannedFrames>quint64(UINT32_MAX)+1) {
+        result.message=QStringLiteral("文件超出物理帧序号范围。");
+        return result;
+    }
     QCryptographicHash txHash(QCryptographicHash::Sha256);
     QCryptographicHash rxHash(QCryptographicHash::Sha256);
     QElapsedTimer timer;
     timer.start();
-    int lastProgress = -1;
+    qint64 nextUpdate=0;
     psk::PacketObservation observation;
     if (request.instrument) observation = {request.instrument.get(), fileSignalSource(source, video)};
     bool instrumentStarted=false;
@@ -224,10 +256,10 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
         psk::Delivery frame;
         auto link = request.link;
         quint64 revision=0;
-        if(request.carrierControls) {
-            const std::lock_guard lock(request.carrierControls->mutex);
-            link.carrier=request.carrierControls->settings;
-            revision=request.carrierControls->revision;
+        if(request.fileControls) {
+            const std::lock_guard lock(request.fileControls->mutex);
+            link=request.fileControls->settings;
+            revision=request.fileControls->revision;
         }
         link.radio.startSeconds += result.samples / link.sampleRate;
         try {
@@ -248,6 +280,16 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
             result.message = QString::fromUtf8(error.what());
             return result;
         }
+        if (!result.frames) {
+            result.plannedWireBits=frame.wireBits*result.plannedFrames;
+            if (link.mode!=psk::PhysicalLink::adaptiveOfdm)
+                result.plannedIntervals=frame.air.dataIntervals*result.plannedFrames;
+        }
+        result.lastLink=link;
+        result.revision=revision;
+        result.air+=frame.air;
+        result.lastFrame=frame.air;
+        result.lastFrameSamples=frame.samples;
         ++result.frames;
         result.bits += frame.wireBits;
         result.errors += frame.bitErrors;
@@ -271,15 +313,14 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
             diagnostics::packetRejected(request, nullptr, link, revision, static_cast<quint32>(result.frames - 1),
                                         last, bytes, frame, result.dropped, input.pos(), result.sourceBytes);
         }
-        const int percent = result.sourceBytes > 0
-            ? static_cast<int>(100.0 * input.pos() / result.sourceBytes) : 100;
-        if (progress && lastProgress != percent) {
-            lastProgress = percent;
-            progress(percent, QStringLiteral("正在分帧、调制和恢复"));
+        if (progress && (last || timer.elapsed()>=nextUpdate)) {
+            nextUpdate=timer.elapsed()+33;
+            progress(result,last ? QStringLiteral("已发完，正在校验接收文件")
+                                 : QStringLiteral("正在发射与解调"));
         }
     } while (!input.atEnd());
     result.linkMs = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-    if (result.dropped || result.recoveredBytes != result.sourceBytes || rxHash.result() != txHash.result()) {
+    if (result.dropped || result.frames!=result.plannedFrames || result.recoveredBytes != result.sourceBytes || rxHash.result() != txHash.result()) {
         output.cancelWriting();
         result.message = QStringLiteral("收到 %1 / %2 帧，文件完整性校验失败。").arg(result.frames - result.dropped).arg(result.frames);
         return result;
@@ -292,7 +333,7 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
     result.written = true;
     result.message = QStringLiteral("接收文件已通过 CRC32 和 SHA-256 完整性验证。");
     if (video) {
-        if (progress) progress(100, QStringLiteral("正在用 NVDEC 校验接收视频"));
+        if (progress) progress(result, QStringLiteral("文件校验通过，正在用 NVDEC 校验接收视频"));
         const auto decode = ffmpeg({QStringLiteral("-hwaccel"), QStringLiteral("cuda"),
             QStringLiteral("-hwaccel_output_format"), QStringLiteral("cuda"), QStringLiteral("-i"),
             destination.absoluteFilePath(), QStringLiteral("-map"), QStringLiteral("0:v:0"),
@@ -330,7 +371,20 @@ bool writeMediaReport(const QString& filename, const MediaRequest& request, cons
     const double netRate = airSeconds > 0 ? netBits / airSeconds : 0.0;
     QJsonArray allocation;
     for (const auto count : result.tones) allocation.append(static_cast<qint64>(count));
+    const auto& air=result.air;
+    const QJsonObject transmission{
+        {"medium","simulated_wireless"},{"description",describeMedium(result.lastLink)},
+        {"interval_unit",cfg.mode==psk::PhysicalLink::singleCarrier ? "psk_symbol" : "ofdm_block"},
+        {"planned_frames",qint64(result.plannedFrames)},{"planned_wire_bits",qint64(result.plannedWireBits)},
+        {"planned_data_intervals",result.plannedIntervals ? QJsonValue(qint64(result.plannedIntervals)) : QJsonValue::Null},
+        {"sent_data_intervals",qint64(air.dataIntervals)},{"mapped_symbols",qint64(air.mappedSymbols)},
+        {"training_intervals",qint64(air.training)},{"pilot_symbols",qint64(air.pilots)},
+        {"guard_intervals",qint64(air.guards)},{"feedback_bpsk_bits",qint64(air.feedbackBits)},
+        {"cyclic_prefix_samples",qint64(air.prefixSamples)},{"tx_permille",result.permille()},
+        {"last_frame_samples",qint64(result.lastFrameSamples)},
+        {"last_revision",qint64(result.revision)},{"last_link",m8::configJson(result.lastLink)}};
     const QJsonObject metrics{
+        {"transmission",transmission},{"initial_link",m8::configJson(cfg)},
         {"version", QCoreApplication::applicationVersion()}, {"run_id", request.runId},
         {"experiment",request.experiment ? QFileInfo(request.experiment->path()).fileName() : QString{}},
         {"input", request.input}, {"output", result.output}, {"written", result.written}, {"message", result.message},

@@ -185,7 +185,10 @@ Trial calculate(const Archive& archive, const Row& row, const std::optional<psk:
     try {
         const auto original = parseConfig(m.value("link").toObject());
         t.link = overrideLink ? *overrideLink : original;
-        t.link.radio = original.radio;
+        // Older ideal/static packets omit radio metadata. When applying
+        // mobility to those packets recover their original air-clock origin.
+        t.link.radio.startSeconds = overrideLink && !m.value("link").toObject().contains("radio")
+            ? m.value("air0").toDouble()*1.e-6 : original.radio.startSeconds;
         const auto* p = reinterpret_cast<const std::uint8_t*>(data.bytes.constData());
         const bool last = m.value("last").toBool();
         psk::PacketObservation observation;
@@ -245,6 +248,18 @@ public:
     bool importComplete() const { return load_->isEnabled(); }
     int current() const { return current_; }
     const Trial& trial() const { return trial_; }
+    bool applyChannel(const ChannelProfile& profile)
+    {
+        if (!ready() || current_<0 || compare_.isRunning()) return false;
+        pause();
+        auto link=alternative();
+        profile.apply(link);
+        override_=link;
+        setControls(link);
+        batchResult_={};
+        renderPacket(false);
+        return true;
+    }
     const Archive& archive() const { return *archive_; }
     bool bothImages() const { return !left_->image.isNull() && !right_->image.isNull(); }
 
@@ -899,6 +914,7 @@ void Page::setControls(const psk::LinkConfig& c)
     psk_->setCurrentIndex(int(c.modulation)==2?0:int(c.modulation)==4?1:2);
     psk_->setEnabled(c.mode!=psk::PhysicalLink::adaptiveOfdm);
     snr_->setValue(c.sampleSnrDb);
+    snr_->setEnabled(c.noise);
     echo_->setValue(c.echoGain);
     delay_->setValue(c.echoSamples);
     fec_->setChecked(c.fec);
@@ -940,14 +956,18 @@ void Page::renderPacket(bool keepScale)
         left_->update();right_->update();
     }
     const auto decision=accepted ? QStringLiteral("通过") : QStringLiteral("拒收 · ")+causes.value(result.value("failure").toInt());
-    auto line=QStringLiteral("分组 #%1    %2\n%3  ·  %4 dB  ·  %5 MS/s\n回波 %6  ·  延迟 %7 点  ·  FEC %8\n"
+    auto line=QStringLiteral("分组 #%1    %2\n%3  ·  %4  ·  %5 MS/s\n回波 %6  ·  延迟 %7 点  ·  FEC %8\n"
         "发送 / 接收   %9 / %10 B\n首次样点  %11\n累计空口  %12 ms\n通信延迟  %13 ms\n缓冲  %14 KiB\n纠错前错位  %15 / %16\n非零综合征  %17")
-        .arg(r.id).arg(decision,modes.value(link.value("mode").toInt())).arg(link.value("snr").toDouble())
+        .arg(r.id).arg(decision,modes.value(link.value("mode").toInt()))
+        .arg(link.value("awgn").toBool(true)?QStringLiteral("%1 dB").arg(link.value("snr").toDouble()):QStringLiteral("不加噪"))
         .arg(link.value("fs").toDouble()/1e6).arg(link.value("echo").toDouble()).arg(link.value("delay").toInt())
         .arg(link.value("fec").toBool()?QStringLiteral("开"):QStringLiteral("关"))
         .arg(n).arg(r.bytes-n).arg(m.value("sample").toInteger()).arg(m.value("air").toDouble()/1000,0,'f',3)
         .arg(m.value("delay_ms").toDouble(),0,'f',2).arg(m.value("queued").toDouble()/1024,0,'f',1)
         .arg(result.value("errors").toInteger()).arg(result.value("bits").toInteger()).arg(result.value("corrections").toInteger());
+    if (link.contains("timing_t") || link.contains("frame_offset_t"))
+        line+=QStringLiteral("\n定时偏移 %1 T  ·  整帧偏移 %2 T")
+            .arg(link.value("timing_t").toDouble()).arg(link.value("frame_offset_t").toInt());
     if (m.contains("retry_of"))
         line += QStringLiteral("\n补发分组 #%1  ·  原始字节偏移 %2").arg(m.value("retry_of").toInteger()).arg(m.value("tx").toInteger());
     if (link.contains("radio") && link.value("radio").toObject().value("model")!="none") {
@@ -1197,6 +1217,11 @@ Options options(QWidget* parent)
 }
 
 QWidget* workspace(QWidget* parent) { return new Page(parent); }
+bool applyChannel(QWidget& window,const ChannelProfile& profile)
+{
+    auto* page=pageOf(window);
+    return page && page->applyChannel(profile);
+}
 bool open(QWidget& window,const QString& path,const QString& expectedRun)
 {
     auto* page=pageOf(window);
@@ -1477,8 +1502,15 @@ int checkWorkspace(QWidget& window,const QString& path,const QString& screenshot
     }
     for (int i=7;i>=0;--i) {plot->setCurrentIndex(i);QApplication::processEvents();}
     const auto original=page->trial().link.sampleSnrDb;
-    page->findChild<QDoubleSpinBox*>("m8Snr")->setValue(original<0?37:-8);
-    page->findChild<QPushButton*>("m8Apply")->click();
+    if (page->trial().link.noise) {
+        page->findChild<QDoubleSpinBox*>("m8Snr")->setValue(original<0?37:-8);
+        page->findChild<QPushButton*>("m8Apply")->click();
+    } else {
+        // An SNR edit alone has no physical effect with AWGN disabled.
+        ChannelProfile noisy;
+        noisy.packetSnr=original==-25 ? -20 : -25;
+        if (!page->applyChannel(noisy)) return 7;
+    }
     if (page->trial().link.sampleSnrDb==original || page->trial().matches) return 7;
     page->findChild<QPushButton*>("m8Original")->click();
     if (!page->trial().matches || page->trial().link.sampleSnrDb!=original) return 8;

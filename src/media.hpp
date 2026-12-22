@@ -15,9 +15,9 @@ namespace m8 { class Recorder; }
 
 // The file worker reads this mailbox only at a packet boundary. No worker
 // touches a QWidget and previously submitted packets remain reproducible.
-struct FileCarrierControls {
+struct FileLinkControls {
     std::mutex mutex;
-    psk::CarrierSettings settings;
+    psk::LinkConfig settings;
     quint64 revision=0;
 };
 
@@ -36,21 +36,35 @@ struct MediaRequest {
     QString runId = QUuid::createUuid().toString(QUuid::Id128);
     std::shared_ptr<m8::Recorder> experiment;
     bool multiplex = false;
-    std::shared_ptr<FileCarrierControls> carrierControls;
+    std::shared_ptr<FileLinkControls> fileControls;
 };
 
-struct MediaResult {
-    QString message;
-    QString output;
-    QByteArray sha256;
+// A snapshot after complete physical bursts. Frame padding makes wireBits
+// predictable even for an empty file. Future adaptive allocations are unknown.
+struct FileProgress {
+    psk::AirUsage air, lastFrame;
+    quint64 lastFrameSamples=0;
+    psk::LinkConfig lastLink;
+    quint64 revision = 0;
+    quint64 plannedFrames = 0;
+    quint64 plannedWireBits = 0;
+    quint64 plannedIntervals = 0; // zero if adaptive
+    quint64 samples = 0;
     qint64 sourceBytes = 0;
     qint64 recoveredBytes = 0;
     quint64 frames = 0;
     quint64 dropped = 0;
     quint64 bits = 0;
+    double airSeconds() const { return samples/lastLink.sampleRate; }
+    int permille() const;
+};
+
+struct MediaResult : FileProgress {
+    QString message;
+    QString output;
+    QByteArray sha256;
     quint64 errors = 0;
     quint64 corrections = 0;
-    quint64 samples = 0;
     std::size_t gpuBytes = 0;
     std::array<std::size_t, 6> tones{};
     double linkMs = 0;
@@ -64,7 +78,8 @@ struct MediaResult {
     psk::CarrierHistory carrierHistory;
 };
 
-using TransferProgress = std::function<void(int percent, const QString& phase)>;
+QString describeMedium(const psk::LinkConfig& link);
+using TransferProgress = std::function<void(const FileProgress& progress, const QString& phase)>;
 using TransferCancelled = std::function<bool()>;
 MediaResult transferFile(const MediaRequest& request, const TransferProgress& progress = {},
                          const TransferCancelled& cancelled = {});

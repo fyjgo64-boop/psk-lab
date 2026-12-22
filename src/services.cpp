@@ -351,6 +351,13 @@ void measureNoise(Snapshot& snap, const psk::Signal& samples, const psk::LinkCon
     // Capture the actual additive term, excluding deterministic echoes and
     // multiplicative fading. Use the model sigma, not a fitted sample variance.
     snap.noiseSampleRate=cfg.sampleRate;
+    if (!cfg.noise) {
+        snap.expectedPower=snap.noisePower=0;
+        snap.noiseCount=0;
+        snap.density.clear();
+        snap.spectrum.clear();
+        return;
+    }
     snap.expectedPower=std::pow(10.,-cfg.sampleSnrDb/10.);
     snap.noiseCount=int(samples.size());
     const double sigma=std::sqrt(snap.expectedPower/2);

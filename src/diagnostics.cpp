@@ -142,6 +142,7 @@ QJsonObject linkFields(const psk::LinkConfig& link)
     return {{"link", static_cast<int>(link.mode)}, {"psk_order", static_cast<int>(link.modulation)},
             {"snr_db", link.sampleSnrDb}, {"sample_rate_hz", link.sampleRate}, {"fec", link.fec},
             {"seed", QString::number(link.seed)}, {"echo_gain", link.echoGain}, {"echo_samples", link.echoSamples},
+            {"awgn",link.noise},{"timing_t",link.delaySymbols},{"frame_offset_t",link.frameDelaySymbols},
             {"fade_depth", link.fadeDepth}, {"radio", m8::radioJson(link.radio)}, {"carrier",carrierJson(link.carrier)},
             {"backend", link.backend == psk::Backend::cuda ? "CUDA" : "CPU"}};
 }
@@ -221,7 +222,7 @@ void simulationFailure(const char* stage, const QString& message, const psk::Con
         {"filter_method", static_cast<int>(cfg.filterMethod)}, {"bandwidth", cfg.bandwidth}, {"sync", cfg.recoverSync},
         {"eb_n0_db", c.ebN0Db}, {"noise", c.noise}, {"seed", QString::number(c.seed)}, {"phase_deg", c.phaseDegrees},
         {"offset_hz", c.frequencyHz}, {"delay_symbols", c.delaySymbols}, {"frame_delay_symbols", c.frameDelaySymbols},
-        {"clock_ppm", c.clockPpm}, {"echo_gain", c.echoGain}, {"echo_samples", c.echoSamples}, {"fade_depth", c.fadeDepth},
+        {"radio",m8::radioJson(c.radio)}, {"clock_ppm", c.clockPpm}, {"echo_gain", c.echoGain}, {"echo_samples", c.echoSamples}, {"fade_depth", c.fadeDepth},
         {"carrier",carrierJson(cfg.carrier)}, {"bits_per_point", bits}, {"all_rates", allRates}});
 }
 

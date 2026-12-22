@@ -9,6 +9,7 @@
 
 class QWidget;
 class QFile;
+struct ChannelProfile;
 struct StreamRequest;
 struct StreamResult;
 
@@ -27,6 +28,7 @@ QString latest();
 QWidget* recordingControls(QWidget* parent);
 Options options(QWidget* parent);
 QWidget* workspace(QWidget* parent);
+bool applyChannel(QWidget& window,const ChannelProfile& profile);
 bool open(QWidget& window, const QString& path, const QString& expectedRun = {});
 int checkWorkspace(QWidget& window, const QString& path, const QString& screenshot);
 int checkVectors(QWidget& window, const QString& path, const QString& report);

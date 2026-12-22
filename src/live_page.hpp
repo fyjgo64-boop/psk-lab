@@ -19,6 +19,7 @@
 class CameraCapture;
 class VideoCompare;
 class AvPlayback;
+struct ChannelProfile;
 class RadioControls;
 class QCheckBox;
 class QComboBox;
@@ -156,6 +157,7 @@ public:
     QJsonObject runReport() const;
     void requestStop();
     void closePreviews();
+    void applyChannel(const ChannelProfile& profile);
 
 private:
     struct PipelineSettings {

@@ -143,7 +143,8 @@ void observePassband(SignalSnapshot& data, const Run& run)
     if (!run.recoveredId.empty() || data.source == SignalSource::ber) data.acquisitionId = data.captureId;
     data.eyeSettings = {double(cfg.filterOrder), double(cfg.filterMethod), double(cfg.courseWindowTarget),
         cfg.bandwidth, double(ch.noise), ch.ebN0Db, ch.delaySymbols, double(ch.frameDelaySymbols),
-        ch.echoGain, double(ch.echoSamples), ch.fadeDepth, double(!run.recoveredId.empty())};
+        ch.echoGain, double(ch.echoSamples), ch.fadeDepth, double(!run.recoveredId.empty()),
+        double(ch.radio.model), ch.radio.carrierMHz, ch.radio.speedKmh, ch.radio.kDb};
     data.carrier = run.carrier;
     data.carrierHistory.append(data.sequence,run.carrier,run.bitErrors==0);
     data.sampleRate = run.config.sampleRate;

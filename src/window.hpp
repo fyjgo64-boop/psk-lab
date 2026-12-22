@@ -1,6 +1,7 @@
 #pragma once
 
 #include "media.hpp"
+#include "radio_controls.hpp"
 #include "plot.hpp"
 #include "psklab/simulation.hpp"
 #include "psklab/eye.hpp"
@@ -27,7 +28,6 @@ class QSurface3DSeries;
 class LivePage;
 class PdfPreview;
 class SignalPanel;
-class RadioControls;
 
 class Window final : public QMainWindow {
 public:
@@ -64,6 +64,15 @@ private:
     QWidget* buildBer();
     QWidget* buildMedia();
     void editChannel();
+    void publishChannel(ChannelProfile::Change change);
+    void updateFileLink();
+    void showAirProgress(const FileProgress& progress);
+    void showFrameSample();
+    FileProgress airSnapshot_;
+    QSlider* frameSample_=nullptr;
+    QLabel* frameReadout_=nullptr;
+    QPushButton* frameDetails_=nullptr;
+    double commonSnr_=37;
     psk::Configuration configuration() const;
     void markChanged();
     void syncChanged();
@@ -96,6 +105,7 @@ private:
     int selectedFilter_ = 0;
     bool phaseView_ = false;
     bool dirty_ = false;
+    bool channelSweepPending_=false;
     bool repeatRun_ = false;
     std::shared_ptr<std::atomic_bool> repeatSweep_;
     bool closeWhenIdle_ = false;
@@ -186,6 +196,9 @@ private:
     QPushButton* cancelButton_ = nullptr;
     QProgressBar* progress_ = nullptr;
     QLabel* transferStatus_ = nullptr;
+    QLabel* airStatus_ = nullptr;
+    QLabel* medium_ = nullptr;
+    QComboBox* fileRate_ = nullptr;
     QTableWidget* report_ = nullptr;
     QStackedWidget* previews_ = nullptr;
     QLabel* preview_ = nullptr;

@@ -671,8 +671,10 @@ QStringList encodeArguments(const StreamRequest& request, int width, bool device
     arguments << QStringLiteral("-c:v") << codec << QStringLiteral("-preset") << QStringLiteral("p1")
         << QStringLiteral("-tune") << QStringLiteral("ll") << QStringLiteral("-rc") << QStringLiteral("cbr")
         << QStringLiteral("-b:v") << bitrate << QStringLiteral("-maxrate") << bitrate
-        // Keep high-rate file and dual-track encode bursts proportional to 125 ms of the target bitrate.
-        << QStringLiteral("-bufsize") << QStringLiteral("%1k").arg(request.bitrateKbps / (request.audio || highRateFile ? 8 : 2))
+        // A half-second of VBV at the target bitrate can occupy most of a
+        // narrow BPSK link's backlog at each keyframe, even at 30 fps.
+        << QStringLiteral("-bufsize") << QStringLiteral("%1k").arg(request.bitrateKbps
+            / (request.audio || highRateFile || (fileInput && request.controls) ? 8 : 2))
         << QStringLiteral("-g") << fps << QStringLiteral("-bf") << QStringLiteral("0")
         << QStringLiteral("-rc-lookahead") << QStringLiteral("0") << QStringLiteral("-zerolatency") << QStringLiteral("1")
         << QStringLiteral("-delay") << QStringLiteral("0") << QStringLiteral("-f") << QStringLiteral("matroska")
@@ -1209,6 +1211,7 @@ void LiveStreamControls::setLink(const psk::LinkConfig& link)
         && old.echoGain == link.echoGain && old.sampleRate == link.sampleRate && old.radio.sameSettings(link.radio)
         && old.carrier == link.carrier && old.modulation==link.modulation && old.echoSamples==link.echoSamples
         && old.seed==link.seed && old.fadeDepth==link.fadeDepth && old.backend==link.backend
+        && old.noise==link.noise && old.delaySymbols==link.delaySymbols && old.frameDelaySymbols==link.frameDelaySymbols
         && old.mobileLoading==link.mobileLoading) return;
     link_.config = link;
     ++link_.revision;
@@ -1507,7 +1510,9 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                 // payload to the same size. After the first measured frame
                 // of a revision we can schedule one job per worker. A NACK
                 // discards those jobs, so only actual RF attempts advance time.
-                if (!request.liveInput || fixedRevision!=selected.revision ||
+                // Source type does not affect a padded physical frame's length.
+                // Adaptive OFDM remains serial while its next allocation is unknown.
+                if (fixedRevision!=selected.revision ||
                     pending.front().linkRevision!=selected.revision ||
                     pending.size()>=std::size_t(result.workers)) return false;
                 for (std::size_t i=0;i<pending.size();++i) airStart+=fixedAirtime;
@@ -1887,6 +1892,7 @@ StreamResult streamVideo(const StreamRequest& request, const StreamPreview& prev
                     {"decoded_frames",report.decodedFrames},{"decoded_pcm",result.audio.decodedSamples},
                     {"wall_ms",ms(now)},{"link",int(link.mode)},{"sample_rate_hz",link.sampleRate},
                     {"snr_db",link.sampleSnrDb},{"echo_gain",link.echoGain},{"fec",link.fec},
+                    {"channel",m8::configJson(link)},
                     {"radio",m8::radioJson(link.radio)},{"carrier",carrierJson(link.carrier)}});
             }
             report.frames++;
@@ -2392,6 +2398,7 @@ QJsonObject streamReport(const StreamRequest& request, const StreamResult& resul
         {"psk_order", static_cast<int>(media.link.modulation)}, {"link", static_cast<int>(media.link.mode)},
         {"fec", media.link.fec}, {"seed", static_cast<qint64>(media.link.seed)}, {"echo_gain", media.link.echoGain},
         {"echo_samples", media.link.echoSamples}, {"fade_depth", media.link.fadeDepth},
+        {"initial_channel",m8::configJson(media.link)},
         {"radio",m8::radioJson(media.link.radio)},
         {"carrier",carrierJson(media.link.carrier)},{"carrier_history",carrierSummary(stats.carrierHistory)},
         {"backend", media.link.backend == psk::Backend::cuda ? "CUDA" : "CPU"}

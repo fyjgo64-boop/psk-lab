@@ -6,6 +6,8 @@
 #include <atomic>
 #include <functional>
 
+struct ChannelProfile;
+
 namespace mux {
 
 enum Service { telemetry, audio, video, bulk, services };
@@ -68,6 +70,7 @@ Result simulate(const Input& input, const ReadSettings& settings, const Observer
 QString describePayload(QByteArrayView packet);
 QString serviceName(int service);
 QWidget* workspace(const QString& root, std::shared_ptr<psk::SignalMonitor> monitor);
+void applyChannel(QWidget& window,const ChannelProfile& profile);
 int checkUi(QWidget& window, const QString& screenshot);
 int checkServices(const QString& movie, const QString& destination);
 

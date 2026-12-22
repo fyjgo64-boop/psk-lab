@@ -271,7 +271,9 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
         replay->setCurrentIndex(1);
     }),"仪器快照");
     workspaces_->addWidget(replay);
-    workspaces_->addWidget(mux::workspace(outputRoot_,instrument_));
+    auto* services=mux::workspace(outputRoot_,instrument_);
+    workspaces_->addWidget(services);
+    connect(services->findChild<QPushButton*>("serviceChannelSettings"),&QPushButton::clicked,this,&Window::editChannel);
     body->addWidget(workspaces_, 1);
     outer->addLayout(body, 1);
 
@@ -376,11 +378,13 @@ QWidget* Window::buildParameters()
     channelForm->addRow(QStringLiteral("载波同步"),courseMode_);
     connect(courseMode_,&QComboBox::currentIndexChanged,this,[this](int index) {
         courseCarrier_.mode=static_cast<psk::SyncMode>(index);
+        publishChannel(ChannelProfile::Change::mode);
         syncChanged();
     });
     stack->addLayout(channelForm);
     channelButton_ = button(QStringLiteral("信道与同步设置"));
     channelButton_->setObjectName(QStringLiteral("channelSettings"));
+    channelButton_->setToolTip(QStringLiteral("通带、误码扫描、文件、连续音视频、M8 对照复算和无线多业务共用信道设置。"));
     stack->addWidget(channelButton_);
     stack->addStretch();
     scroll->setWidget(scrolled);
@@ -406,9 +410,15 @@ QWidget* Window::buildParameters()
     connect(method_, &QComboBox::currentIndexChanged, this, [this](int index) { windowTarget_->setVisible(index != 0); });
     connect(bandwidth_, &QDoubleSpinBox::valueChanged, this, &Window::markChanged);
     connect(ebN0_, &QDoubleSpinBox::valueChanged, this, &Window::markChanged);
-    connect(seed_, &QSpinBox::valueChanged, this, &Window::markChanged);
+    connect(seed_, &QSpinBox::valueChanged, this, [this] {
+        publishChannel(ChannelProfile::Change::seed);
+        markChanged();
+    });
     connect(noise_, &QCheckBox::toggled, ebN0_, &QDoubleSpinBox::setEnabled);
-    connect(noise_, &QCheckBox::toggled, this, &Window::markChanged);
+    connect(noise_, &QCheckBox::toggled, this, [this] {
+        publishChannel(ChannelProfile::Change::noise);
+        markChanged();
+    });
     connect(windowTarget_, &QCheckBox::toggled, this, &Window::markChanged);
     connect(channelButton_, &QPushButton::clicked, this, &Window::editChannel);
     connect(runButton_, &QPushButton::clicked, this, &Window::startRun);
@@ -621,82 +631,155 @@ QWidget* Window::buildLab()
     return page;
 }
 
+void Window::publishChannel(ChannelProfile::Change change)
+{
+    const auto cfg=configuration();
+    ChannelProfile profile{cfg.channel,cfg.carrier,commonSnr_,change};
+    // Remember inactive offsets so that switching away from ideal restores them.
+    profile.path.delaySymbols=channel_.delaySymbols;
+    profile.path.frameDelaySymbols=channel_.frameDelaySymbols;
+    profile.carrier.hz=channel_.frequencyHz;
+    profile.carrier.phaseDeg=channel_.phaseDegrees;
+    profile.carrier.clockPpm=channel_.clockPpm;
+    const QSignalBlocker snr(packetSnr_),echo(packetEcho_);
+    if (profile.full()) {
+        packetSnr_->setValue(profile.packetSnr);
+        packetEcho_->setValue(profile.path.echoGain);
+    }
+    packetSnr_->setEnabled(profile.path.noise);
+    packetRadio_->restore(profile);
+    updateFileLink();
+    livePage_->applyChannel(profile);
+    mux::applyChannel(*this,profile);
+    if (profile.full() && page_==4) m8::applyChannel(*this,profile);
+}
+
 void Window::editChannel()
 {
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("dialog"));
-    dialog.setWindowTitle(QStringLiteral("信道与同步设置"));
-    dialog.setMinimumWidth(410);
+    dialog.setWindowTitle(QStringLiteral("信道与同步设置 · 全部业务"));
     auto* content = new QVBoxLayout(&dialog);
-    content->setContentsMargins(17, 17, 17, 17);
-    auto* rows = new QFormLayout;
-    rows->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    auto* phase = number(-360, 360, 5, channel_.phaseDegrees, QStringLiteral(" °"), 1);
-    phase->setObjectName(QStringLiteral("channelPhase"));
-    auto* offset = number(-40, 40, 1, channel_.frequencyHz, QStringLiteral(" Hz"), 1);
-    auto* delay = number(-0.48, 0.48, 0.05, channel_.delaySymbols, QStringLiteral(" T"));
-    auto* frameDelay = new QSpinBox;
-    frameDelay->setRange(0, psk::maxFrameDelaySymbols);
-    frameDelay->setSuffix(QStringLiteral(" T"));
-    frameDelay->setValue(channel_.frameDelaySymbols);
-    auto* ppm = number(-1000, 1000, 25, channel_.clockPpm, QStringLiteral(" ppm"), 0);
-    auto* echo = number(0, 0.95, 0.05, channel_.echoGain);
-    auto* echoDelay = new QSpinBox;
-    echoDelay->setRange(1, 80);
-    echoDelay->setValue(channel_.echoSamples);
-    echoDelay->setSuffix(QStringLiteral(" 样点"));
-    auto* fade = number(0, 0.9, 0.05, channel_.fadeDepth);
-    rows->addRow(QStringLiteral("载波初相"), phase);
-    rows->addRow(QStringLiteral("载波频偏"), offset);
-    rows->addRow(QStringLiteral("定时偏移"), delay);
-    rows->addRow(QStringLiteral("整帧起点偏移"), frameDelay);
-    rows->addRow(QStringLiteral("接收时钟偏差"), ppm);
-    rows->addRow(QStringLiteral("回波增益"), echo);
-    rows->addRow(QStringLiteral("回波延时"), echoDelay);
-    rows->addRow(QStringLiteral("周期衰落深度"), fade);
-    content->addLayout(rows);
+    content->setContentsMargins(17,17,17,17);
+    content->setSpacing(12);
+    content->addWidget(label(QStringLiteral("无线传播与载波同步"),"title"));
+    auto* fading=new FadingControls;
+    fading->restore(channel_.radio);
+    content->addWidget(fading);
+    auto* columns=new QHBoxLayout;
+    columns->setSpacing(24);
+    auto* path=new QFormLayout;
+    auto* sync=new QFormLayout;
+    for (auto* form:{path,sync}) {
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setVerticalSpacing(7);
+        columns->addLayout(form,1);
+    }
+    content->addLayout(columns);
+    auto* awgn=new QCheckBox(QStringLiteral("高斯白噪声"));
+    awgn->setObjectName("channelNoise");
+    awgn->setChecked(noise_->isChecked());
+    auto* eb=number(-30,60,1,ebN0_->value()," dB",1);
+    auto* snr=number(-30,60,1,commonSnr_," dB");
+    snr->setObjectName("channelPacketSnr");
+    for (auto* field:{eb,snr}) {
+        field->setEnabled(awgn->isChecked());
+        connect(awgn,&QCheckBox::toggled,field,&QWidget::setEnabled);
+    }
+    auto* seed=new QSpinBox;
+    seed->setRange(0,2147483647);
+    seed->setValue(seed_->value());
+    seed->setObjectName("channelSeed");
+    auto* echo=number(0,.95,.05,channel_.echoGain);
+    echo->setObjectName("channelEcho");
+    auto* taps=new QSpinBox;
+    taps->setRange(1,80);
+    taps->setValue(channel_.echoSamples);
+    taps->setSuffix(QStringLiteral(" 样点"));
+    taps->setObjectName("channelTaps");
+    auto* fade=number(0,.9,.05,channel_.fadeDepth);
+    fade->setObjectName("channelFade");
+    auto* delay=number(-.48,.48,.05,channel_.delaySymbols," T");
+    delay->setObjectName("channelTiming");
+    auto* frame=new QSpinBox;
+    frame->setObjectName("channelFrameDelay");
+    frame->setRange(0,psk::maxFrameDelaySymbols);
+    frame->setSuffix(" T");
+    frame->setValue(channel_.frameDelaySymbols);
+    path->addRow(awgn);
+    path->addRow(QStringLiteral("通带 Eb/N₀"),eb);
+    path->addRow(QStringLiteral("分组采样 SNR"),snr);
+    path->addRow(QStringLiteral("随机种子"),seed);
+    path->addRow(QStringLiteral("回波增益"),echo);
+    path->addRow(QStringLiteral("回波延时"),taps);
+    path->addRow(QStringLiteral("周期衰落深度"),fade);
+    path->addRow(QStringLiteral("定时偏移"),delay);
+    path->addRow(QStringLiteral("整帧起点偏移"),frame);
+    auto* mode=new QComboBox;
+    mode->setObjectName("channelMode");
+    for(int i=0;i<courseMode_->count();++i) mode->addItem(courseMode_->itemText(i));
+    mode->setCurrentIndex(courseMode_->currentIndex());
+    auto* phase=number(-360,360,5,channel_.phaseDegrees," °",1);
+    phase->setObjectName("channelPhase");
+    auto* offset=number(-40,40,1,channel_.frequencyHz," Hz",1);
+    offset->setObjectName("channelHz");
+    auto* ppm=number(-1000,1000,5,channel_.clockPpm," ppm",1);
     auto* jump=number(-180,180,5,courseCarrier_.jumpDeg," °",1);
     auto* drift=number(-1e6,1e6,1,courseCarrier_.driftHzPerS," Hz/s",1);
     auto* noise=number(0,180,.1,courseCarrier_.noiseDeg," °/√ms",2);
     auto* kp=number(0,1,.01,courseCarrier_.kp,"",3);
     auto* ki=number(0,.25,.001,courseCarrier_.ki,"",4);
-    rows->addRow(QStringLiteral("8 个数据码元后相跳"),jump);
-    rows->addRow(QStringLiteral("载波频漂"),drift);
-    rows->addRow(QStringLiteral("相位噪声"),noise);
-    rows->addRow(QStringLiteral("比例增益 Kp"),kp);
-    rows->addRow(QStringLiteral("积分增益 Ki"),ki);
-    auto* enabled = new QCheckBox(QStringLiteral("启用前导捕获、Costas 环和定时跟踪"));
-    enabled->setObjectName(QStringLiteral("recoverSync"));
-    enabled->setChecked(courseCarrier_.mode==psk::SyncMode::closed);
-    content->addWidget(enabled);
-    auto* confirm = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    confirm->button(QDialogButtonBox::Ok)->setText(QStringLiteral("应用"));
-    confirm->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
-    content->addWidget(confirm);
-    connect(confirm, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(confirm, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() == QDialog::Accepted) {
-        channel_.phaseDegrees = phase->value();
-        channel_.frequencyHz = offset->value();
-        channel_.delaySymbols = delay->value();
-        channel_.frameDelaySymbols = frameDelay->value();
-        channel_.clockPpm = ppm->value();
-        channel_.echoGain = echo->value();
-        channel_.echoSamples = echoDelay->value();
-        channel_.fadeDepth = fade->value();
-        courseCarrier_.jumpDeg=jump->value();
-        courseCarrier_.noiseDeg=noise->value();
-        courseCarrier_.driftHzPerS=drift->value();
-        courseCarrier_.kp=kp->value();
-        courseCarrier_.ki=ki->value();
-        const bool impaired=phase->value()!=0 || offset->value()!=0 || ppm->value()!=0 || jump->value()!=0
-            || drift->value()!=0 || noise->value()!=0 || frameDelay->value()!=0 || delay->value()!=0;
-        courseCarrier_.mode=enabled->isChecked()?psk::SyncMode::closed :
-            (impaired || courseMode_->currentIndex()==1 ? psk::SyncMode::open : psk::SyncMode::ideal);
-        const QSignalBlocker block(courseMode_);
-        courseMode_->setCurrentIndex(int(courseCarrier_.mode));
-        syncChanged();
-    }
+    sync->addRow(QStringLiteral("载波同步"),mode);
+    sync->addRow(QStringLiteral("载波初相"),phase);
+    sync->addRow(QStringLiteral("载波频偏"),offset);
+    sync->addRow(QStringLiteral("接收时钟偏差"),ppm);
+    sync->addRow(QStringLiteral("第 8 个数据码元后相跳"),jump);
+    sync->addRow(QStringLiteral("载波频漂"),drift);
+    sync->addRow(QStringLiteral("相位噪声"),noise);
+    sync->addRow(QStringLiteral("比例增益 Kp"),kp);
+    sync->addRow(QStringLiteral("积分增益 Ki"),ki);
+    const auto enable=[=](int index){
+        for(auto* field:{phase,offset,ppm,jump,drift,noise,delay}) field->setEnabled(index!=0);
+        frame->setEnabled(index!=0);
+        kp->setEnabled(index==2);
+        ki->setEnabled(index==2);
+    };
+    connect(mode,&QComboBox::currentIndexChanged,&dialog,enable);
+    enable(mode->currentIndex());
+    auto* hint=label(QStringLiteral("T 表示本链路的码元周期，OFDM 包含循环前缀。回波延时按各业务采样率换算。\n"
+        "误码扫描始终按扫描点加噪。文件、连续音视频和无线多业务从下一未发分组生效。\n"
+        "在实验复现页应用时，只修改当前对照复算，原始记录保持不变。"),"muted");
+    hint->setWordWrap(true);
+    content->addWidget(hint);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("应用到全部业务"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    content->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if (dialog.exec()!=QDialog::Accepted) return;
+
+    channel_.phaseDegrees=phase->value();
+    channel_.frequencyHz=offset->value();
+    channel_.delaySymbols=delay->value();
+    channel_.frameDelaySymbols=frame->value();
+    channel_.clockPpm=ppm->value();
+    channel_.echoGain=echo->value();
+    channel_.echoSamples=taps->value();
+    channel_.fadeDepth=fade->value();
+    channel_.radio=fading->settings();
+    courseCarrier_={static_cast<psk::SyncMode>(mode->currentIndex()),offset->value(),phase->value(),
+        ppm->value(),noise->value(),drift->value(),jump->value(),kp->value(),ki->value()};
+    commonSnr_=snr->value();
+    const QSignalBlocker a(courseMode_),b(noise_),c(ebN0_),d(seed_);
+    courseMode_->setCurrentIndex(mode->currentIndex());
+    noise_->setChecked(awgn->isChecked());
+    ebN0_->setEnabled(awgn->isChecked());
+    ebN0_->setValue(eb->value());
+    seed_->setValue(seed->value());
+    publishChannel(ChannelProfile::Change::all);
+    syncChanged();
+    if (page_>=2) setStatus(QStringLiteral("公共信道已应用 · 已提交的分组保留原参数"));
 }
 
 psk::Configuration Window::configuration() const
@@ -730,14 +813,15 @@ psk::Configuration Window::configuration() const
 void Window::syncChanged()
 {
     markChanged();
+    if (repeatSweep_) repeatSweep_->store(true);
+    channelSweepPending_=page_!=1 && !repeatSweep_ && !sweep_.points.empty();
     if (page_ == 0 && (randomEye_->isChecked() || id_->hasAcceptableInput())) {
         if (!runButton_->isEnabled()) repeatRun_ = true;
         else startRun();
     } else if (page_ == 1) {
         // A BER curve must not mix two oscillator settings. Abandon the old
         // scan at a point boundary, and recompute using the latest controls.
-        if (repeatSweep_) repeatSweep_->store(true);
-        else if (!sweep_.points.empty()) startSweep();
+        if (!repeatSweep_ && !sweep_.points.empty()) startSweep();
     }
 }
 
@@ -756,8 +840,9 @@ void Window::startRun()
         id_->setFocus();
         return;
     }
-    selectPage(0);
+    // selectPage also refreshes stale course results when returning from a business.
     dirty_ = false;
+    selectPage(0);
     runButton_->setEnabled(false);
     setStatus(QStringLiteral("正在运行通带链路…"));
     auto config = configuration();
@@ -998,6 +1083,14 @@ void Window::selectPage(int page)
     sidebar_->setVisible(page != 5);
     if (auto* selected = pages_->button(page)) selected->setChecked(true);
     workspaces_->setCurrentIndex(page);
+    if (page==0 && dirty_ && (randomEye_->isChecked() || id_->hasAcceptableInput())) {
+        if (runButton_->isEnabled()) startRun();
+        else repeatRun_=true;
+    }
+    if (page==1 && channelSweepPending_) {
+        channelSweepPending_=false;
+        startSweep();
+    }
 }
 
 void Window::setSignalPanelVisible(bool visible)

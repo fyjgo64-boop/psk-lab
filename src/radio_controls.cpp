@@ -8,7 +8,21 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
-RadioControls::RadioControls(QWidget* parent) : QWidget(parent)
+void ChannelProfile::apply(psk::LinkConfig& link) const
+{
+    link.seed=path.seed;
+    link.noise=path.noise;
+    link.sampleSnrDb=packetSnr;
+    link.echoGain=path.echoGain;
+    link.echoSamples=path.echoSamples;
+    link.fadeDepth=path.fadeDepth;
+    link.delaySymbols=path.delaySymbols;
+    link.frameDelaySymbols=path.frameDelaySymbols;
+    link.radio=path.radio;
+    link.carrier=carrier;
+}
+
+FadingControls::FadingControls(QWidget* parent) : QWidget(parent)
 {
     auto* stack=new QVBoxLayout(this);
     stack->setContentsMargins(0,0,0,0);
@@ -36,10 +50,12 @@ RadioControls::RadioControls(QWidget* parent) : QWidget(parent)
     };
     const psk::Radio defaults;
     frequency_ = field(QStringLiteral("射频"),100,6000,defaults.carrierMHz," MHz");
+    frequency_->setObjectName("radioMHz");
     frequency_->setToolTip(QStringLiteral("只用于计算多普勒频移，不改变复基带采样率。"));
     speed_ = field(QStringLiteral("速度"),0,500,defaults.speedKmh," km/h");
     speed_->setObjectName("radioSpeed");
     k_ = field("K",-20,40,defaults.kDb," dB");
+    k_->setObjectName("radioK");
     k_->setToolTip(QStringLiteral("莱斯直射功率与散射平均功率之比。"));
     auto* fd = new QLabel;
     fd->setObjectName("muted");
@@ -51,11 +67,58 @@ RadioControls::RadioControls(QWidget* parent) : QWidget(parent)
         frequency_->setEnabled(speed_->isEnabled());
         k_->setEnabled(r.model == psk::Fading::rician);
         fd->setText(QStringLiteral("最大频移 %1 Hz").arg(r.dopplerHz(),0,'f',1));
-        if (changed) changed();
+        if (!restoring_ && changed) changed();
     };
     connect(model_, &QComboBox::currentIndexChanged, this, refresh);
     for (auto* spin : {frequency_, speed_, k_}) connect(spin, &QDoubleSpinBox::valueChanged, this, refresh);
     refresh();
+}
+
+void FadingControls::restore(const psk::Radio& r)
+{
+    restoring_=true;
+    model_->setCurrentIndex(int(r.model));
+    frequency_->setValue(r.carrierMHz);
+    speed_->setValue(r.speedKmh);
+    k_->setValue(r.kDb);
+    restoring_=false;
+}
+
+void RadioControls::restore(const ChannelProfile& profile)
+{
+    if (!profile.full()) {
+        // A sidebar edit must not overwrite an unrelated per-page adjustment.
+        if (profile.change==ChannelProfile::Change::noise) profile_.path.noise=profile.path.noise;
+        if (profile.change==ChannelProfile::Change::seed) profile_.path.seed=profile.path.seed;
+        if (profile.change==ChannelProfile::Change::mode) {
+            auto sync=carrier_->settings();
+            sync.mode=profile.carrier.mode;
+            carrier_->restore(sync);
+            profile_.path.delaySymbols=profile.path.delaySymbols;
+            profile_.path.frameDelaySymbols=profile.path.frameDelaySymbols;
+        }
+        return;
+    }
+    profile_=profile;
+    fading_->restore(profile.path.radio);
+    carrier_->restore(profile.carrier);
+}
+
+void RadioControls::configure(psk::LinkConfig& link) const
+{
+    profile_.apply(link);
+    link.radio=fading_->settings();
+    link.carrier=carrier_->settings();
+}
+
+RadioControls::RadioControls(QWidget* parent) : QWidget(parent)
+{
+    auto* stack=new QVBoxLayout(this);
+    stack->setContentsMargins(0,0,0,0);
+    stack->setSpacing(5);
+    fading_=new FadingControls;
+    stack->addWidget(fading_);
+    fading_->changed=[this]{if(changed) changed();};
     carrier_=new CarrierControls;
     stack->addWidget(carrier_);
     carrier_->changed=[this]{if(changed) changed();};
@@ -138,7 +201,7 @@ psk::CarrierSettings CarrierControls::settings() const
             noise_->value(),drift_->value(),jump_->value(),kp_->value(),ki_->value()};
 }
 
-psk::Radio RadioControls::settings() const
+psk::Radio FadingControls::settings() const
 {
     return {static_cast<psk::Fading>(model_->currentIndex()), frequency_->value(), speed_->value(), k_->value()};
 }

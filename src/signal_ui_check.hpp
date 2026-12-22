@@ -3,6 +3,7 @@
 class QString;
 class Window;
 
+int checkSharedChannel(Window& window,const QString& directory,const QString& video,bool adaptive);
 int checkSignalPanel(Window& window, const QString& directory);
 int checkCarrierControls(Window& window,const QString& directory,const QString& input,bool testGap=false);
 int checkRuntimeLog(Window& window);

@@ -196,6 +196,10 @@ QJsonObject configJson(const psk::LinkConfig& c)
     QJsonObject config{{"mode",int(c.mode)},{"psk",int(c.modulation)},{"fec",c.fec},{"snr",c.sampleSnrDb},
         {"echo",c.echoGain},{"delay",c.echoSamples},{"fade",c.fadeDepth},{"fs",c.sampleRate},
         {"seed",QString::number(c.seed)},{"backend",int(c.backend)}};
+    // Preserve the JSON shape of historical recordings for default settings.
+    if (!c.noise) config.insert("awgn",false);
+    if (c.delaySymbols!=0) config.insert("timing_t",c.delaySymbols);
+    if (c.frameDelaySymbols!=0) config.insert("frame_offset_t",c.frameDelaySymbols);
     if (c.radio.model != psk::Fading::none || c.carrier.mode!=psk::SyncMode::ideal)
         config.insert("radio", radioJson(c.radio));
     if (c.carrier.mode != psk::SyncMode::ideal) config.insert("carrier",carrierJson(c.carrier));
@@ -215,6 +219,10 @@ psk::LinkConfig parseConfig(const QJsonObject& obj)
     c.echoGain = obj.value("echo").toDouble(-1);
     c.echoSamples = obj.value("delay").toInt();
     c.fadeDepth = obj.value("fade").toDouble(-1);
+    if (obj.contains("awgn") && !obj.value("awgn").isBool()) throw std::invalid_argument("invalid noise switch");
+    c.noise=obj.value("awgn").toBool(true);
+    if (obj.contains("timing_t")) c.delaySymbols=obj.value("timing_t").toDouble(-1);
+    if (obj.contains("frame_offset_t")) c.frameDelaySymbols=obj.value("frame_offset_t").toInt(-1);
     c.sampleRate = obj.value("fs").toDouble();
     c.carrier=readCarrier(obj.value("carrier"));
     if (obj.contains("radio")) {
@@ -233,6 +241,7 @@ psk::LinkConfig parseConfig(const QJsonObject& obj)
     if (!ok || mode < 0 || mode > 2 || (order != 2 && order != 4 && order != 8)
         || backend < 0 || backend > 1 || !obj.value("fec").isBool() || c.sampleRate < 1 || c.sampleRate > 1e10
         || c.sampleSnrDb < -30 || c.sampleSnrDb > 60 || c.echoGain < 0 || c.echoGain > .95
+        || std::abs(c.delaySymbols)>.48 || c.frameDelaySymbols<0 || c.frameDelaySymbols>psk::maxFrameDelaySymbols
         || c.echoSamples < 1 || c.echoSamples > 80 || c.fadeDepth < 0 || c.fadeDepth > .9)
         throw std::invalid_argument("Invalid recorded link");
     c.mode = static_cast<psk::PhysicalLink>(mode);

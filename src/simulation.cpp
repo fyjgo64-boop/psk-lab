@@ -38,7 +38,7 @@ void validate(const Configuration& config, const Bits& bits)
     const auto& c = config.channel;
     if (std::find(sampleRates.begin(), sampleRates.end(), config.sampleRate) == sampleRates.end()
         || std::find(filterOrders.begin(), filterOrders.end(), config.filterOrder) == filterOrders.end()
-        || !config.carrier.valid() || !validNumber(config.bandwidth, 0.4, 2)
+        || !c.radio.valid() || !config.carrier.valid() || !validNumber(config.bandwidth, 0.4, 2)
         || !validNumber(c.ebN0Db, -30, 60) || !validNumber(c.phaseDegrees, -360, 360)
         || !validNumber(c.frequencyHz, -40, 40) || !validNumber(c.delaySymbols, -0.48, 0.48)
         || c.frameDelaySymbols < 0 || c.frameDelaySymbols > maxFrameDelaySymbols
@@ -327,7 +327,7 @@ Run simulate(const Configuration& config, const Bits& payload)
 
     if (channel.frameDelaySymbols != 0 || channel.delaySymbols != 0 || channel.clockPpm != 0
         || channel.frequencyHz != 0 || channel.phaseDegrees != 0
-        || config.carrier.mode!=SyncMode::ideal) {
+        || config.carrier.mode!=SyncMode::ideal || channel.radio.model!=Fading::none) {
         const double delay = (channel.frameDelaySymbols + channel.delaySymbols) * run.samplesPerSymbol;
         const double clock = 1 + channel.clockPpm * 1e-6;
         const double added = std::max(0.0, (shaped.size() + delay) * clock - shaped.size());
@@ -342,6 +342,8 @@ Run simulate(const Configuration& config, const Bits& payload)
         BurstOscillator oscillator(extra,fs,channel.seed);
         oscillator.apply(received,0,static_cast<std::size_t>(std::max(0.,std::round(
             ((run.trainingSymbols+8)*run.samplesPerSymbol+delay)*clock))));
+        // A complex path rotates the envelope, before conversion to a real RF waveform.
+        channel.radio.apply(received,fs,channel.seed,0);
         mix(received, (carrierHz + channel.frequencyHz) / fs,
             channel.phaseDegrees * pi / 180, false, backend);
     } else {

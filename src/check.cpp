@@ -521,6 +521,61 @@ void carrierTests()
         "cancelled BER scans must not mix loop settings");
 }
 
+void packetTimingAndSymbols()
+{
+    const std::vector<std::uint8_t> payload{1,2,3};
+    LinkConfig c;
+    c.noise=false;
+    c.sampleSnrDb=-30;
+    for (auto mode:{PhysicalLink::singleCarrier,PhysicalLink::fixedOfdm,PhysicalLink::adaptiveOfdm}) {
+        c.mode=mode;
+        c.carrier.mode=SyncMode::closed;
+        c.frameDelaySymbols=4;
+        c.delaySymbols=.25;
+        const auto f=transmit(c,payload,3,true);
+        require(f.valid && f.payload==payload,"closed-loop timing recovery of delayed burst");
+        const auto& a=f.air;
+        require(f.wireBits==14560 && a.training>0,"padded packet includes header, CRC and coding");
+        std::array<std::size_t,5> slots{};
+        std::size_t cp=0;
+        for (std::size_t n=0;n<f.samples;++n) {
+            const auto cursor=locateFrameSample(a,mode,n);
+            if (!cursor.offset) require(cursor.index==slots[int(cursor.part)]++,"frame timeline order");
+            cp+=cursor.cyclicPrefix;
+        }
+        require(slots[0]==a.guards && slots[1]==a.training
+            && slots[2]==(mode==PhysicalLink::singleCarrier?a.pilots:0)
+            && slots[3]==a.feedbackBits && slots[4]==a.dataIntervals && cp==a.prefixSamples,
+            "scrubbing a frame preserves symbol and sample counts");
+        if (mode==PhysicalLink::singleCarrier) {
+            require(a.dataIntervals==7280 && a.mappedSymbols==7280 && a.pilots==909 && a.guards==20
+                && f.samples==2*(a.dataIntervals+a.pilots+a.guards+a.training),"PSK symbol conservation");
+        } else {
+            require(a.training==4 && a.mappedSymbols==a.dataIntervals*36 && a.pilots==4*a.dataIntervals
+                && a.feedbackBits==(mode==PhysicalLink::adaptiveOfdm?108:0)
+                && a.prefixSamples==(a.dataIntervals+a.training)*16
+                && f.samples==(a.training+a.dataIntervals)*64+a.prefixSamples+2*a.feedbackBits,
+                "OFDM air samples include parallel pilots, CP and reverse feedback");
+        }
+        c.carrier.mode=SyncMode::open;
+        const auto bad=transmit(c,payload,3,true);
+        require(!bad.valid && bad.air.dataIntervals>0,"open loop does not get exact burst origin");
+        c.frameDelaySymbols=0;
+        c.delaySymbols=0;
+        require(transmit(c,payload,3,true).valid,"disabled noise must not add AWGN");
+        c.carrier.mode=SyncMode::closed;
+        c.delaySymbols=-.25;
+        require(transmit(c,payload,3,true).valid,"early start in timing search window");
+    }
+    Configuration course;
+    course.channel.noise=false;
+    auto normal=simulate(course);
+    course.channel.radio.model=Fading::rayleigh;
+    auto mobile=simulate(course);
+    require(mobile.nodes[3]!=normal.nodes[3] && mobile.nodes[2]==normal.nodes[2],
+        "course mobile channel affects propagation only");
+}
+
 void packetLink()
 {
     adaptivePackets();
@@ -943,6 +998,7 @@ int main(int argc, char** argv)
             spectrumModels();
             mobileChannel();
             packetLink();
+            packetTimingAndSymbols();
             carrierTests();
             linkObservations();
             eyeTests();
