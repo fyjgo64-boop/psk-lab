@@ -698,6 +698,10 @@ static int runLab(QApplication& app)
     Window window;
     if (arguments.size()==1 || arguments.value(1)=="--test-continuous-ui") window.openEngineering();
     window.show();
+    if (arguments.value(1)=="--test-samples") {
+        const auto output=arguments.value(2);
+        return samples::check(window,output=="--hardware"?QString{}:output,arguments.contains("--hardware"));
+    }
     if (arguments.value(1)=="--test-themes") return checkThemes(window,arguments.value(2));
     if (arguments.value(1)=="--test-continuous-ui") return checkContinuousPage(window,arguments.value(2));
     if (arguments.value(1)=="--test-passband-dsp") return checkPassbandDsp(window,arguments.value(2));

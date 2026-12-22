@@ -543,6 +543,9 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
 #endif
     auto* browse = liveButton(QStringLiteral("选择视频"));
     inputRow->addWidget(browse);
+    auto* sample=liveButton("内置样例");
+    inputRow->addWidget(sample);
+    connect(sample,&QPushButton::clicked,this,[this]{if(browseSamples) browseSamples();});
     pathRows->addRow(QStringLiteral("发送端"), inputRow);
     auto* outputRow = new QHBoxLayout;
     output_ = new QLineEdit(suggestedOutput());
@@ -551,7 +554,7 @@ LivePage::LivePage(QString outputRoot, std::function<psk::Configuration()> confi
     auto* save = liveButton(QStringLiteral("接收路径"));
     outputRow->addWidget(save);
     pathRows->addRow(QStringLiteral("接收端"), outputRow);
-    sourceControls_ = {source_, input_, output_, browse, save};
+    sourceControls_ = {source_, input_, output_, browse, save, sample};
 #ifdef PSKLAB_QT_MULTIMEDIA
     sourceControls_.push_back(cameraDevice_);
 #endif
@@ -1002,6 +1005,32 @@ QString LivePage::segmentOutput() const
         const auto candidate = base.dir().filePath(QStringLiteral("%1-%2.mkv").arg(base.completeBaseName()).arg(part, 3, 10, u'0'));
         if (!QFileInfo::exists(candidate)) return candidate;
     }
+}
+
+void LivePage::loadSample(const QString& path,const QString& target,bool run)
+{
+    if (running()) return;
+    source_->setCurrentIndex(0);
+    input_->setText(path);
+    output_->setText(target);
+    paths_->setChecked(true);
+    settings_->setChecked(true);
+    if (!run) {
+        state_->setText("已载入本地音画同步样例。检查编码、链路和音轨后，点击开始连续收发。");
+        return;
+    }
+    preset_->setCurrentIndex(preset_->findData(QPoint(720,60)));
+    codec_->setCurrentIndex(0);
+    link_->setCurrentIndex(int(psk::PhysicalLink::adaptiveOfdm));
+    sampleRate_->setCurrentIndex(sampleRate_->findData(8));
+    fec_->setChecked(true);
+    hwInput_->setChecked(false);
+    autoBitrate_->setChecked(true);
+    bitrate_->setValue(1800);
+    seconds_->setValue(0);
+    previewMode_->setCurrentIndex(0);
+    audio_->setChecked(true);
+    start();
 }
 
 void LivePage::start()

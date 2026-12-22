@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include <QPlainTextEdit>
 #include "file_symbols.hpp"
 #include "radio_controls.hpp"
 #include "experiment.hpp"
@@ -126,6 +127,9 @@ QWidget* Window::buildMedia()
     auto* inputLine = new QHBoxLayout;
     inputLine->addWidget(inputFile_, 1);
     inputLine->addWidget(browseInput);
+    auto* sample=action("内置样例");
+    inputLine->addWidget(sample);
+    connect(sample,&QPushButton::clicked,this,[this]{openSamples(samples::Id::text);});
 #ifdef PSKLAB_QT_MULTIMEDIA
     auto* capture = action(QStringLiteral("摄像头采集"));
     inputLine->addWidget(capture);
@@ -233,7 +237,7 @@ QWidget* Window::buildMedia()
     cancelButton_->setEnabled(false);
     work->addWidget(cancelButton_);
     stack->addLayout(work);
-    connect(transferButton_, &QPushButton::clicked, this, &Window::startMedia);
+    connect(transferButton_, &QPushButton::clicked, this, [this]{startMedia();});
     connect(cancelButton_, &QPushButton::clicked, this, [this] {
         cancelMedia_ = true;
         cancelButton_->setEnabled(false);
@@ -435,7 +439,7 @@ void Window::showAirProgress(const FileProgress& p)
         .arg(p.frames-p.dropped).arg(p.dropped));
 }
 
-void Window::startMedia()
+void Window::startMedia(bool openArchive)
 {
     if (mediaWatcher_.isRunning()) return;
     MediaRequest request;
@@ -469,7 +473,18 @@ void Window::startMedia()
     request.fileControls=std::make_shared<FileLinkControls>();
     request.traces=std::make_shared<FileTraceBook>();
     request.fileControls->settings=request.link;
-    m8::Recorder::start(request,m8::options(this));
+    auto options=m8::options(this);
+    if (openArchive) {
+        options.mode=m8::Mode::standard;
+        options.iqMask=7;
+        options.limitMiB=16;
+    }
+    m8::Recorder::start(request,options);
+    if (openArchive && !request.experiment) {
+        transferStatus_->setText("无法创建实验包，请检查 D 盘实验目录和至少 1 GiB 可用空间。");
+        return;
+    }
+    openSampleArchive_=openArchive;
     mediaRequest_ = request;
     media_ = {};
     symbols_->start(request.traces);
@@ -514,6 +529,8 @@ void Window::startMedia()
 void Window::showMedia()
 {
     media_ = mediaWatcher_.result();
+    const bool archive=openSampleArchive_;
+    openSampleArchive_=false;
     transferButton_->setEnabled(true);
     fileRate_->setEnabled(true);
     physicalLink_->setEnabled(true);
@@ -584,6 +601,12 @@ void Window::showMedia()
     }
     show(QStringLiteral("接收 SHA-256"), QString::fromLatin1(media_.sha256));
     openReceivedFolder_->show();
+    if (archive && mediaRequest_.experiment && page_==2) {
+        if (m8::open(*this,mediaRequest_.experiment->path(),mediaRequest_.runId)) {
+            selectPage(4);
+            setStatus("已打开本次样例生成的实验包，可选择分组和复算。");
+        } else setStatus("样例已接收，实验包打开失败，请在实验复现页查看。");
+    }
     const auto mime = QMimeDatabase().mimeTypeForFile(media_.output).name();
 #ifdef Q_OS_WIN
     if (mime == QStringLiteral("application/pdf")) {
@@ -605,7 +628,21 @@ void Window::showMedia()
         else preview_->setText(reader.errorString());
     } else if (mime.startsWith(QStringLiteral("text/"))) {
         QFile decodedText(media_.output);
-        if (decodedText.open(QIODevice::ReadOnly)) preview_->setText(QString::fromUtf8(decodedText.read(1500)));
+        if (!decodedText.open(QIODevice::ReadOnly)) {
+            preview_->setText(decodedText.errorString());
+            return;
+        }
+        if (!textPreview_) {
+            textPreview_=new QPlainTextEdit;
+            textPreview_->setObjectName("receivedText");
+            textPreview_->setReadOnly(true);
+            textPreview_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
+            previews_->addWidget(textPreview_);
+        }
+        auto text=QString::fromUtf8(decodedText.read(64*1024));
+        if (!decodedText.atEnd()) text+="\n… 仅预览前 64 KiB，完整内容请打开接收文件。";
+        textPreview_->setPlainText(text);
+        previews_->setCurrentWidget(textPreview_);
     } else {
         preview_->setText(QFileInfo(media_.output).fileName());
     }

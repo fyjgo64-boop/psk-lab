@@ -197,7 +197,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     auto* top = panel("top");
     auto* topLine = new QHBoxLayout(top);
     topLine->setContentsMargins(18, 10, 18, 10);
-    topLine->setSpacing(8);
+    topLine->setSpacing(6);
     auto* logo = label({});
     logo->setPixmap(mark());
     topLine->addWidget(logo);
@@ -215,6 +215,18 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     topLine->addWidget(choice(pages_, QStringLiteral("实验复现"), 4, "nav"));
     topLine->addWidget(choice(pages_, QStringLiteral("无线多业务"), 5, "nav"));
     topLine->addStretch();
+    auto* samplesButton=button("测试样例","sampleLibrary");
+    samplesButton->setProperty("primary",true);
+    samplesButton->setToolTip("从内置素材开始实验（Ctrl+J）");
+    topLine->addWidget(samplesButton);
+    connect(samplesButton,&QPushButton::clicked,this,[this]{
+        using samples::Id;
+        const Id first[]{passbandTabs_->currentIndex()?Id::twoFrames:Id::course,Id::sweep,
+                         Id::text,Id::live,Id::archive,Id::services};
+        openSamples(first[page_]);
+    });
+    auto* sampleShortcut=new QShortcut(QKeySequence("Ctrl+J"),this);
+    connect(sampleShortcut,&QShortcut::activated,samplesButton,&QPushButton::click);
     auto* instrumentButton = button(QStringLiteral("信号分析"), "signalPanelButton");
     instrumentButton->setCheckable(true);
     instrumentButton->setToolTip(QStringLiteral("显示或收起信号分析（Ctrl+I）"));
@@ -281,6 +293,7 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
         setStatus(message);
         if (closeWhenIdle_) close();
     }, instrument_);
+    livePage_->browseSamples=[this]{openSamples(samples::Id::live);};
     auto* liveScroll=new QScrollArea;
     liveScroll->setFrameShape(QFrame::NoFrame);
     liveScroll->setWidgetResizable(true);
@@ -586,6 +599,7 @@ QWidget* Window::buildLab()
 
     auto* selectors = row(6);
     auto* views = new QButtonGroup(this);
+    views->setObjectName("courseViews");
     selectors->addWidget(choice(views, QStringLiteral("信号节点"), 0));
     auto* filterView = choice(views, QStringLiteral("滤波器响应"), 1);
     filterView->setProperty("view", QStringLiteral("filters"));
@@ -613,6 +627,7 @@ QWidget* Window::buildLab()
     charts->setSpacing(8);
     auto* nodes = row(2);
     auto* chain = new QButtonGroup(this);
+    chain->setObjectName("courseNodes");
     for (int i = 0; i < static_cast<int>(psk::courseNodeCodes.size()); ++i) {
         const QString code = QString(QLatin1Char(psk::courseNodeCodes[i]));
         auto* item = choice(chain, QStringLiteral("%1 %2").arg(code, nodeNames.at(i)), i, "node");
@@ -763,6 +778,7 @@ QWidget* Window::buildLab()
 
 void Window::publishChannel(ChannelProfile::Change change)
 {
+    if (applyingSample_) return;
     const auto cfg=configuration();
     ChannelProfile profile{cfg.channel,cfg.carrier,commonSnr_,change};
     // Remember inactive offsets so that switching away from ideal restores them.
@@ -945,6 +961,7 @@ psk::Configuration Window::configuration() const
 
 void Window::syncChanged()
 {
+    if (applyingSample_) return;
     markChanged();
     if (repeatSweep_) repeatSweep_->store(true);
     channelSweepPending_=page_!=1 && !repeatSweep_ && !sweep_.points.empty();
@@ -960,6 +977,7 @@ void Window::syncChanged()
 
 void Window::markChanged()
 {
+    if (applyingSample_) return;
     dirty_ = true;
     setStatus(QStringLiteral("参数已修改，图表仍对应上一轮仿真。"));
 }

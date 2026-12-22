@@ -40,6 +40,7 @@ if(PSKLAB_GUI)
     find_package(Qt6 6.12 QUIET COMPONENTS GraphsWidgets)
     find_package(Qt6 6.12 QUIET COMPONENTS MultimediaWidgets)
     add_executable(PSKLab WIN32
+        src/lab_samples.cpp src/window_samples.cpp src/sample_check.cpp
         src/lab_theme.cpp src/theme_check.cpp src/fir_inspector.cpp src/passband_wav.cpp src/continuous_page.cpp
         src/main.cpp src/window.cpp src/plot.cpp src/media.cpp src/experiments.cpp src/transfer_page.cpp src/file_symbols.cpp src/course_symbols.cpp src/diagnostics.cpp src/replay.cpp
         src/stream.cpp src/bilibili_live.cpp src/live_page.cpp src/live_symbols.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
@@ -47,6 +48,9 @@ if(PSKLAB_GUI)
         src/services.cpp src/services_page.cpp src/system_probe.cpp src/resource_trace.cpp src/resource_panel.cpp src/resource_check.cpp
         src/signal_panel.cpp src/signal_report.cpp src/signal_ui_check.cpp src/eye_plot.cpp src/vector_scope.cpp
     )
+    qt_add_resources(PSKLab lab_fixtures PREFIX "/samples" BASE "src/samples"
+        FILES src/samples/pulse.mp4 src/samples/poster.jpg src/samples/receiver.pdf src/samples/receiver.png
+              src/samples/telemetry.txt src/samples/speech.wav src/samples/reacquire.wav src/samples/resolution.png)
     qt_add_resources(PSKLab ui_icons PREFIX "/lab" BASE "src/icons"
         FILES src/icons/down.svg src/icons/up.svg src/icons/tick.svg)
     target_link_libraries(PSKLab PRIVATE psk_core Qt6::Widgets Qt6::Concurrent Qt6::Network)
@@ -55,6 +59,7 @@ if(PSKLAB_GUI)
         target_link_libraries(PSKLab PRIVATE d3d11 dxgi d3dcompiler pdh iphlpapi ws2_32)
         add_executable(psklab_pdf_render src/pdf_render.cpp)
         target_link_libraries(psklab_pdf_render PRIVATE windowsapp)
+        add_dependencies(PSKLab psklab_pdf_render)
         install(TARGETS psklab_pdf_render RUNTIME DESTINATION .)
     endif()
     target_compile_definitions(PSKLab PRIVATE PSKLAB_VERSION="${PROJECT_VERSION}")
@@ -95,6 +100,8 @@ if(BUILD_TESTING)
     target_link_libraries(psklab_constellation_bench PRIVATE psk_core)
     add_test(NAME constellation_bench COMMAND psklab_constellation_bench)
     if(PSKLAB_GUI)
+        add_test(NAME embedded_samples COMMAND PSKLab --test-samples)
+        set_tests_properties(embedded_samples PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 100)
         add_test(NAME application_themes COMMAND PSKLab --test-themes)
         set_tests_properties(application_themes PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
         add_test(NAME continuous_ui COMMAND PSKLab --test-continuous-ui)

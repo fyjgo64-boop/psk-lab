@@ -78,6 +78,7 @@ public:
     }
     bool running() const { return bool(session); }
     void applyChannel(const ChannelProfile& profile);
+    void runSample();
     Result result;
 private:
     QString root;
@@ -120,6 +121,7 @@ private:
     QLabel* sensorNote = label({});
     QLabel* picture = new QLabel;
     QLabel* caption = label({});
+    QCheckBox* stats = new QCheckBox("展开各业务统计");
     QTableWidget* grid = new QTableWidget(services,10);
     Plot* plot = new Plot;
 
@@ -210,13 +212,12 @@ Page::Page(const QString& directory, std::shared_ptr<psk::SignalMonitor> monitor
     summary->setText(QStringLiteral("每个业务独立排队，共用同一空口。降至 0.5 MS/s，比较三种调度策略。"));
     auto* band=new QHBoxLayout;
     band->addWidget(summary,1);
-    auto* stats=new QCheckBox("展开各业务统计");
     stats->setObjectName("muxCounters");
     band->addWidget(stats);
     column->addLayout(band);
     grid->hide();
     connect(stats,&QCheckBox::toggled,grid,&QWidget::setVisible);
-    connect(view,&QComboBox::currentIndexChanged,this,[this,stats](int i){
+    connect(view,&QComboBox::currentIndexChanged,this,[this](int i){
         stats->setVisible(i==8);
         grid->setVisible(i!=8 || stats->isChecked());
     });
@@ -397,6 +398,26 @@ void Page::read()
     }
 }
 
+void Page::runSample()
+{
+    if (running()) return;
+    clear->click();
+    mode->setCurrentIndex(int(psk::PhysicalLink::adaptiveOfdm));
+    rate->setCurrentIndex(rate->findData(500000.));
+    policy->setCurrentIndex(int(Policy::realtime));
+    seconds->setValue(5);
+    bulkRate->setValue(6000);
+    sensor->setValue(10);
+    fec->setChecked(true);
+    audioOn->setChecked(true);
+    videoOn->setChecked(true);
+    alarm->setChecked(false);
+    view->setCurrentIndex(8);
+    stats->setChecked(true);
+    service->setCurrentIndex(1);
+    begin();
+}
+
 void Page::begin()
 {
     if (session) return;
@@ -575,6 +596,17 @@ void applyChannel(QWidget& window,const ChannelProfile& profile)
 {
     auto* page=static_cast<Page*>(window.findChild<QWidget*>("wirelessPage"));
     if (page) page->applyChannel(profile);
+}
+
+bool running(QWidget& window)
+{
+    const auto* page=dynamic_cast<Page*>(window.findChild<QWidget*>("wirelessPage"));
+    return page && page->running();
+}
+
+void runSample(QWidget& window)
+{
+    if (auto* page=dynamic_cast<Page*>(window.findChild<QWidget*>("wirelessPage"))) page->runSample();
 }
 
 int checkUi(QWidget& window, const QString& screenshot)

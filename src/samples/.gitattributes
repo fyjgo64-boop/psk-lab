@@ -1,0 +1,6 @@
+telemetry.txt -text
+*.mp4 binary
+*.wav binary
+*.pdf binary
+*.jpg binary
+*.png binary

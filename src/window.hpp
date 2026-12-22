@@ -1,6 +1,7 @@
 #pragma once
 
 #include "media.hpp"
+#include "lab_samples.hpp"
 #include "radio_controls.hpp"
 #include "plot.hpp"
 #include "psklab/simulation.hpp"
@@ -18,6 +19,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QMediaPlayer;
+class QPlainTextEdit;
 class FileSymbolView;
 class CourseSymbols;
 class FirInspector;
@@ -93,7 +95,12 @@ private:
     void startSweep();
     void showSweep();
     void updateBerSurface();
-    void startMedia();
+    void startMedia(bool openArchive=false);
+    bool openSampleArchive_=false;
+    bool applyingSample_=false;
+    void openSamples(samples::Id initial);
+    QString loadSample(samples::Selection selection);
+    friend int samples::check(Window&,const QString&,bool);
     void showMedia();
 #ifdef PSKLAB_QT_MULTIMEDIA
     void loadReceivedMedia(bool showVideo);
@@ -216,6 +223,7 @@ private:
     QTableWidget* report_ = nullptr;
     QStackedWidget* previews_ = nullptr;
     QLabel* preview_ = nullptr;
+    QPlainTextEdit* textPreview_=nullptr;
     PdfPreview* pdfPreview_ = nullptr;
     QPushButton* openReceivedFolder_ = nullptr;
     QPushButton* play_ = nullptr;

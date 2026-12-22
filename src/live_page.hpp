@@ -164,6 +164,8 @@ public:
     QJsonObject runReport() const;
     void requestStop();
     void closePreviews();
+    std::function<void()> browseSamples;
+    void loadSample(const QString& path,const QString& target,bool run);
     void applyChannel(const ChannelProfile& profile);
 
 private:

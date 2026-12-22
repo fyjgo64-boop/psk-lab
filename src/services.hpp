@@ -75,6 +75,8 @@ QString describePayload(QByteArrayView packet);
 QString serviceName(int service);
 QWidget* workspace(const QString& root, std::shared_ptr<psk::SignalMonitor> monitor);
 void applyChannel(QWidget& window,const ChannelProfile& profile);
+bool running(QWidget& window);
+void runSample(QWidget& window);
 int checkUi(QWidget& window, const QString& screenshot);
 int checkServices(const QString& movie, const QString& destination);
 

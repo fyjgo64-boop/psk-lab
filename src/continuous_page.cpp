@@ -192,6 +192,8 @@ public:
     QTimer tick;
     QWidget* fields=new QWidget;
     bool recorded=false;
+    QPushButton* retry=new QPushButton("重解样例");
+    QString voltageSample;
     explicit Page(const QString& folder):root(folder)
     {
         setObjectName("continuousPage");
@@ -267,6 +269,10 @@ public:
         once->setObjectName("continuousVerify");
         once->setProperty("primary",true);
         for(auto* v:{once,start,open,save,csv}) bar->addWidget(v);
+        retry->setObjectName("sampleRedecode");
+        retry->hide();
+        bar->addWidget(retry);
+        connect(retry,&QPushButton::clicked,this,[this]{importFile(voltageSample);});
         bar->addStretch();
         col->addLayout(bar);
         summary->setObjectName("section");
@@ -307,7 +313,7 @@ public:
         });
         connect(open,&QPushButton::clicked,this,[this]{
             const auto path=QFileDialog::getOpenFileName(this,"只读取实电压采样",root,"PCM16 WAV (*.wav)");
-            if (!path.isEmpty()) importFile(path);
+            if (!path.isEmpty()) {retry->hide();voltageSample.clear();importFile(path);}
         });
         connect(csv,&QPushButton::clicked,this,[this]{
             const auto path=QFileDialog::getSaveFileName(this,"逐级导出",root+"/bpsk-samples.csv","CSV (*.csv)");
@@ -315,7 +321,8 @@ public:
             status->setText(exportTrace(path)?"逐点记录已保存  "+path:"写入失败，原文件保留");
         });
         const auto dirty=[this]{
-            status->setText("参数有变化。图表和导出仍对应上一次运行，点击逐块验证重新测量。");
+            status->setText(voltageSample.isEmpty()?"参数有变化。图表和导出仍对应上一次运行，点击逐块验证重新测量。"
+                :"参数有变化。点击重解样例，使用新的接收参数处理同一段录音。");
         };
         for(auto* box:fields->findChildren<QComboBox*>()) connect(box,&QComboBox::currentIndexChanged,this,dirty);
         for(auto* box:fields->findChildren<QDoubleSpinBox*>()) connect(box,&QDoubleSpinBox::valueChanged,this,dirty);
@@ -463,7 +470,13 @@ public:
         catch(const QString& error) {status->setText(error);}
         catch(const std::exception& e) {status->setText(QString::fromUtf8(e.what()));}
     }
-    void verify() {attempt([&]{capture=run(setup());recorded=false;render();});}
+    void verify() {attempt([&]{
+        capture=run(setup());
+        voltageSample.clear();
+        retry->hide();
+        recorded=false;
+        render();
+    });}
     void saveFile(const QString& path) {
         qsizetype clips=0;
         status->setText(voltageWav(capture,path,clips)
@@ -495,6 +508,8 @@ public:
         } else {
             attempt([&]{
                 live=std::make_unique<Live>(setup());
+                voltageSample.clear();
+                retry->hide();
                 capture={};
                 capture.setup=live->b;
                 recorded=false;
@@ -512,6 +527,38 @@ public:
 QWidget* continuousPage(const QString& root)
 {
     return new Page(root);
+}
+
+bool continuousRunning(QWidget* page)
+{
+    return static_cast<Page*>(page)->live!=nullptr;
+}
+
+void runContinuousSample(QWidget* page,samples::Id id,const QString& input)
+{
+    auto* p=static_cast<Page*>(page);
+    const bool nullSignal=id==samples::Id::nyquist;
+    p->digits->setText(nullSignal?"3199":"3199 0039");
+    for (auto* box:{p->order,p->sync,p->method,p->interpolation,p->design,p->fading,p->view})
+        box->setCurrentIndex(0);
+    p->rate->setCurrentIndex(nullSignal?3:0);
+    p->awgn->setChecked(false);
+    p->lead->setValue(317);
+    p->width->setValue(1);
+    p->scale->setValue(4);
+    p->seed->setValue(3199);
+    p->eb->setValue(12);
+    p->echoMs->setValue(.375);
+    for(auto* field:{p->adc,p->dac,p->fixed}) field->setValue(0);
+    for(auto* field:{p->noise,p->delay,p->ppm,p->echo,p->local}) field->setValue(0);
+    p->phase->setValue(nullSignal?90:23);
+    p->cfo->setValue(nullSignal?0:2);
+    if (id==samples::Id::damaged) {
+        p->voltageSample=input;
+        p->retry->show();
+        p->retry->setToolTip(input);
+        p->importFile(input);
+    } else p->verify();
 }
 
 int checkContinuousPage(QWidget& window,const QString& output)
