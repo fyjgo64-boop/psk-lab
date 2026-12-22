@@ -206,7 +206,7 @@ void Window::showSweep()
         QVector<QPointF> curve;
         QVector<QPointF> bounds;
         for (const auto& point : points) {
-            if (point.sampleRate != psk::sampleRates[i]) continue;
+            if (!point.compared || point.sampleRate != psk::sampleRates[i]) continue;
             curve.emplace_back(point.ebN0Db, logBer(point));
             if (point.errors == 0) bounds.emplace_back(point.ebN0Db, logBer(point));
         }
@@ -231,7 +231,7 @@ void Window::showSweep()
     for (int i = 0; i < static_cast<int>(points.size()); ++i) {
         const auto& point = points[i];
         const QStringList cells{QString::number(point.sampleRate), pretty(point.ebN0Db), QString::number(point.bits),
-            QString::number(point.errors), pretty(point.ber), point.errors == 0 ? pretty(point.zeroErrorUpper95) : QStringLiteral("—"),
+            point.compared ? QString::number(point.errors) : "—", point.compared ? pretty(point.ber) : "未判决", point.compared && point.errors == 0 ? pretty(point.zeroErrorUpper95) : QStringLiteral("—"),
             QString::number(point.milliseconds, 'f', 2)};
         for (int j = 0; j < cells.size(); ++j) {
             auto* item = new QTableWidgetItem(cells.at(j));
@@ -252,7 +252,8 @@ void Window::showSweep()
 void Window::updateBerSurface()
 {
 #ifdef PSKLAB_QT_GRAPHS
-    if (sweep_.points.size() <= levels.size()) {
+    if (sweep_.points.size() <= levels.size() ||
+        std::any_of(sweep_.points.begin(),sweep_.points.end(),[](const auto& p){return !p.compared;})) {
         berSurface_->hide();
         return;
     }
@@ -341,8 +342,11 @@ void Window::exportCsv()
         const auto& cfg = sweep_.config;
         out << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms,seed,psk_order,fir_order,filter_method,bandwidth,phase_deg,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols,course_window_target,sync_mode,step_deg,drift_hz_s,noise_deg_sqrt_ms,pll_kp,pll_ki,fading,rf_mhz,speed_kmh,k_db,doppler_hz,fir_path,fir_block_samples\n";
         for (const auto& p : sweep_.points) {
-            out << p.sampleRate << ',' << p.ebN0Db << ',' << p.bits << ',' << p.errors << ',' << p.ber << ',';
-            if (p.errors == 0) out << p.zeroErrorUpper95;
+            out << p.sampleRate << ',' << p.ebN0Db << ',' << p.compared << ',';
+            if (p.compared) out << p.errors << ',' << p.ber;
+            else out << ',';
+            out << ',';
+            if (p.compared && p.errors == 0) out << p.zeroErrorUpper95;
             out << ',';
             if (cfg.modulation == psk::Psk::bpsk) out << p.idealBpsk;
             out << ',' << p.milliseconds << ',' << cfg.channel.seed << ',' << static_cast<int>(cfg.modulation)
@@ -397,6 +401,10 @@ void Window::exportCsv()
         for (std::size_t i = 0; i < run.constellation.size(); ++i) {
             out << "decision,g," << i << ',' << 1000.0 * run.decisionSample[i] / cfg.sampleRate << ",ms,"
                 << run.constellation[i].real() << ',' << run.constellation[i].imag() << ",,," << settings;
+        }
+        if (run.erasure!=psk::Erasure::none) {
+            out << "erasure,d,0,0,ms," << run.inputRms << ",,,,"
+                << (run.erasure==psk::Erasure::noEnergy ? "no_energy" : "no_lock") << settings;
         }
         const auto& sync = run.sync;
         for (std::size_t i = 0; i < sync.acquisitionCorrelation.size(); ++i) {

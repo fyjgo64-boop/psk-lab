@@ -1030,10 +1030,14 @@ void Window::showRun()
     lastRunCompleted_ = std::chrono::system_clock::now();
     instrument_->observeRun(run, ++runSequence_, lastRunCompleted_);
     const auto& config = run.config;
-    const bool random = run.recoveredId.empty() && !run.telegram;
+    const bool random = !run.bcd && !run.telegram;
     txMetric_->setText(random ? QStringLiteral("随机 %1 位").arg(run.sent.size()) : QString::fromStdString(config.studentId));
     rxMetric_->setText(random ? QStringLiteral("判决 %1 位").arg(run.received.size()) : QString::fromStdString(run.recoveredId));
     errorMetric_->setText(QStringLiteral("%1 / %2").arg(run.bitErrors).arg(run.sent.size()));
+    if (run.erasure!=psk::Erasure::none) {
+        rxMetric_->setText("不可判决");
+        errorMetric_->setText("— / 0");
+    }
     if (run.telegram) {
         const auto& msg=*run.telegram;
         const auto count=std::min(run.sent.size(),run.received.size());
@@ -1073,6 +1077,8 @@ void Window::showRun()
         message += QStringLiteral("   /   奈奎斯特频率退化");
         if (config.filterOrder % 2 != 0) message += QStringLiteral("，II 型 FIR 在 Nyquist 为零");
     }
+    if (run.erasure!=psk::Erasure::none)
+        message.prepend(run.erasure==psk::Erasure::noEnergy ? "接收能量不足，已擦除，BER 不可用   /   " : "未捕获，BER 不可用   /   ");
     if (dirty_) message += QStringLiteral("   /   参数有待运行的修改");
     setStatus(message);
 }
@@ -1196,7 +1202,7 @@ void Window::updateSync()
     psk::SignalSnapshot snapshot;
     snapshot.captureId = snapshot.sequence = runSequence_;
     psk::observePassband(snapshot, run);
-    const bool live = run.recoveredId.empty() && !run.telegram;
+    const bool live = !run.bcd && !run.telegram;
     const auto stage = static_cast<psk::EyeStage>(eyeStage_->currentIndex());
     const auto node = stage == psk::EyeStage::transmit ? psk::SignalNode::txNominal
                     : stage == psk::EyeStage::input ? psk::SignalNode::rxNominal

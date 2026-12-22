@@ -90,6 +90,36 @@ void filters()
 
 void baseLink()
 {
+    for (auto path:{FirPath::aligned,FirPath::causal,FirPath::blocked}) {
+        for (int order:{127,128}) {
+            Configuration null;
+            null.sampleRate=2000;
+            null.channel.noise=false;
+            null.channel.phaseDegrees=90;
+            null.filterOrder=order;
+            null.firPath=path;
+            const auto lost=simulate(null);
+            require(lost.erasure==Erasure::noEnergy && lost.received.empty() &&
+                lost.decisionSample.empty() && lost.constellation.empty() && lost.recoveredId.empty() &&
+                !lost.sync.locked && reconstructedSymbols(lost).empty(),"reject RF numerical residue");
+            null.channel.phaseDegrees=0;
+            require(!simulate(null).received.empty(),"do not blanket-erase Nyquist BPSK");
+        }
+        if (path==FirPath::aligned) continue;
+        Configuration causal;
+        causal.channel.noise=false;
+        causal.firPath=path;
+        const auto run=simulate(causal);
+        constexpr std::array<std::size_t,7> lengths{640,768,768,768,896,896,1024};
+        for (std::size_t i=0;i<7;++i) require(run.nodes[i].size()==lengths[i],"causal BCD length");
+        require(run.decisionSample.size()==16 && run.recoveredId=="3199","causal BCD recovery");
+        for (int i=0;i<16;++i) require(run.decisionSample[i]==211.5+40*i,"causal BCD epoch");
+    }
+    Configuration silent;
+    silent.recoverSync=true;
+    const auto dropout=sweep(silent,{8000},{-30},512).front();
+    require(dropout.compared==0 && std::isnan(dropout.ber) && std::isnan(dropout.zeroErrorUpper95),
+            "no lock must not count as error-free");
     require(decodeBcd(encodeBcd("0039")) == "0039", "BCD preservation of leading zeros");
     Configuration config;
     config.channel.noise = false;
@@ -993,7 +1023,7 @@ void csvSync()
 
 void csvNyquist()
 {
-    std::cout << "sample_rate_hz,order,phase_deg,receiver_rms,errors,expected,recovered\n";
+    std::cout << "sample_rate_hz,order,phase_deg,receiver_rms,errors,expected,recovered,decided,status,rf_rms\n";
     for (int fs : {8000, 2000}) {
         for (int order : {127, 128}) {
             for (double phase : {0., 45., 90.}) {
@@ -1004,9 +1034,16 @@ void csvNyquist()
                 config.channel.phaseDegrees = phase;
                 const auto run = simulate(config);
                 double energy = 0;
-                for (const auto sample : run.constellation) energy += sample.real() * sample.real();
-                std::cout << fs << ',' << order << ',' << phase << ',' << std::sqrt(energy / run.constellation.size())
-                          << ',' << run.bitErrors << ',' << run.sent.size() << ',' << run.recoveredId << '\n';
+                // Retain the diagnostic grid even when no hard decision is valid.
+                for (int k=0;k<16;++k) {
+                    const auto x=interpolate(run.nodes[6],(k+.5)*run.samplesPerSymbol-.5).real();
+                    energy+=x*x;
+                }
+                std::cout << fs << ',' << order << ',' << phase << ',' << std::sqrt(energy/16) << ',';
+                if (!run.received.empty()) std::cout << run.bitErrors;
+                std::cout << ',' << run.sent.size() << ',' << run.recoveredId << ',' << run.received.size()
+                          << ',' << (run.erasure==Erasure::noEnergy ? "erased_no_energy" : "observed")
+                          << ',' << run.inputRms << '\n';
             }
         }
     }

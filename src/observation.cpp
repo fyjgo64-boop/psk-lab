@@ -140,14 +140,14 @@ void observePassband(SignalSnapshot& data, const Run& run)
     const auto& ch = cfg.channel;
     // Each BCD demonstration and each sweep point has its own reference
     // frame. Only the random stream deliberately spans multiple bursts.
-    if (run.telegram || !run.recoveredId.empty() || data.source == SignalSource::ber) data.acquisitionId = data.captureId;
+    if (run.telegram || run.bcd || data.source == SignalSource::ber) data.acquisitionId = data.captureId;
     data.eyeSettings = {double(cfg.filterOrder), double(cfg.filterMethod), double(cfg.courseWindowTarget),
         cfg.bandwidth, double(ch.noise), ch.ebN0Db, ch.delaySymbols, double(ch.frameDelaySymbols),
-        ch.echoGain, double(ch.echoSamples), ch.fadeDepth, double(!run.recoveredId.empty()),
+        ch.echoGain, double(ch.echoSamples), ch.fadeDepth, double(run.bcd),
         double(ch.radio.model), ch.radio.carrierMHz, ch.radio.speedKmh, ch.radio.kDb};
     data.carrier = run.carrier;
-    if (run.telegram) {
-        data.frameValid=run.telegram->status==TelegramStatus::delivered;
+    if (run.telegram || run.erasure!=Erasure::none) {
+        data.frameValid=run.telegram && run.telegram->status==TelegramStatus::delivered;
         data.comparedBits=std::min(run.sent.size(),run.received.size());
     }
     if (cfg.firPath!=FirPath::aligned) data.receiverDelay=cfg.filterOrder;

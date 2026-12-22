@@ -95,7 +95,15 @@ struct Telegram {
     std::vector<std::uint8_t> payload; // Populated only after both checks.
 };
 
+enum class Erasure { none, noEnergy, noLock };
+// Unit-amplitude PSK. A numerical floor for a missing waveform, not an
+// SNR threshold or permission to accept arbitrary noise as a valid frame.
+constexpr double observationFloor = 1e-9;
+
 struct Run {
+    Erasure erasure = Erasure::none;
+    bool bcd = false;
+    double inputRms = 0;
     Configuration config;
     std::array<Signal, 7> nodes;
     // Only the equal-length teaching view needs a second copy. A causal
@@ -135,6 +143,7 @@ struct ErrorPoint {
     double zeroErrorUpper95;
     double idealBpsk;
     double milliseconds;
+    std::size_t compared = 0;
 };
 
 struct FrequencySeries {

@@ -35,6 +35,11 @@ public:
             return;
         }
         const auto& d=*data;
+        if (k < -d.training || k >= int(d.clock.size())) {
+            p.setPen(warn);
+            p.drawText(rect(),Qt::AlignCenter,"无有效观测，未形成判决");
+            return;
+        }
         const double center=(d.training+k)*d.sps+(d.sps-1)*.5;
         const double lag=d.causal ? d.config.filterOrder*.5 : 0.;
         const double decided=k<0?center+3*lag:d.clock[k];
@@ -218,6 +223,13 @@ void CourseSymbols::showCurrent()
     scope_->data=latest_;
     const auto& d=*latest_;
     const QSignalBlocker block(cursor_);
+    if (!d.training && d.clock.empty()) {
+        cursor_->setRange(0,0);
+        error_->setEnabled(false);
+        header_->setText("无有效接收样点，未形成判决");
+        scope_->update();
+        return;
+    }
     cursor_->setRange(0,d.training+int(d.clock.size())-1);
     const auto diff=std::mismatch(d.tx.begin(),d.tx.end(),d.rx.begin(),d.rx.end());
     const bool mismatch=diff.first!=d.tx.end() && diff.second!=d.rx.end();
@@ -231,7 +243,8 @@ void CourseSymbols::showCurrent()
 
 void CourseSymbols::resetClock()
 {
-    if (!scope_->data || mode()!=SymbolMode::cycle) return;
+    if (!scope_->data || mode()!=SymbolMode::cycle ||
+        (!scope_->data->training && scope_->data->clock.empty())) return;
     const int speed=speed_->currentData().toInt();
     if (speed<0) {
         cycle_.reset(-speed,{scope_->data->training,int(scope_->data->clock.size())});

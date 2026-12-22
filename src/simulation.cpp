@@ -195,11 +195,20 @@ void recover(Run& run, const Signal& training, std::size_t fixedBits)
     if(feedback) c.mode=SyncMode::closed;
     else if(c.hz!=0 || c.phaseDeg!=0 || c.clockPpm!=0) c.mode=SyncMode::open;
     LockDetector detector(run.carrier,c,acquisition.correlation,run.sync.frequencyHz,true);
+    // Reject RF roundoff before slicing, including in the unframed
+    // course receiver. Measure the observed waveform, never TX truth.
+    const auto& rf=run.nodes[std::size_t(Node::channel)];
+    double power=0;
+    for (auto z:rf) power+=std::norm(z);
+    run.inputRms=rf.empty()?0:std::sqrt(power/rf.size());
+    if (!(run.inputRms>observationFloor) || (feedback && !run.sync.locked)) {
+        run.erasure=run.inputRms>observationFloor ? Erasure::noLock : Erasure::noEnergy;
+        run.sync.locked=false;
+        run.carrier.acquisitionFailed=true;
+        run.carrier.state=LockState::lost;
+        return;
+    }
     if (run.telegram) {
-        if (feedback && !run.sync.locked) {
-            run.carrier.acquisitionFailed=true;
-            return;
-        }
         run.telegram->status=TelegramStatus::truncated;
     }
     for (std::size_t symbol = 0; run.received.size() < wanted; ++symbol) {
@@ -392,6 +401,7 @@ Run simulateBurst(const Configuration& config, const Bits& payload, bool framed)
     resetDevicePeak();
     Run run;
     run.config = config;
+    run.bcd = payload.empty();
     run.sent = payload.empty() ? encodeBcd(config.studentId) : payload;
     run.samplesPerSymbol = config.sampleRate / baud;
     const double fs = config.sampleRate;
@@ -650,10 +660,12 @@ std::vector<ErrorPoint> sweep(Configuration config, const std::vector<int>& rate
             config.channel.ebN0Db = db;
             const auto result = simulate(config, bits);
             if (onPoint && !onPoint(result)) return {};
-            const double ber = static_cast<double>(result.bitErrors) / bitCount;
+            const auto compared=std::min(result.received.size(),result.sent.size());
+            const auto missing=std::numeric_limits<double>::quiet_NaN();
+            const double ber=compared ? double(result.bitErrors)/compared : missing;
             points.push_back({rate, db, bitCount, result.bitErrors, ber,
-                result.bitErrors == 0 ? -std::expm1(std::log(0.05) / bitCount) : 0,
-                0.5 * std::erfc(std::sqrt(std::pow(10.0, db / 10))), result.milliseconds});
+                !compared ? missing : result.bitErrors == 0 ? -std::expm1(std::log(0.05)/compared) : 0,
+                0.5 * std::erfc(std::sqrt(std::pow(10.0, db / 10))), result.milliseconds,compared});
         }
     }
     return points;
