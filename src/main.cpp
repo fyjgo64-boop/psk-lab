@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "continuous_page.hpp"
 #include "services.hpp"
 #include "diagnostics.hpp"
 #include "experiment.hpp"
@@ -703,7 +704,9 @@ static int runLab(QApplication& app)
         return writeQualityReport(arguments.at(4), result) && result.error.isEmpty() ? 0 : 1;
     }
     Window window;
+    if (arguments.size()==1 || arguments.value(1)=="--test-continuous-ui") window.openEngineering();
     window.show();
+    if (arguments.value(1)=="--test-continuous-ui") return checkContinuousPage(window,arguments.value(2));
     if (arguments.value(1)=="--test-passband-dsp") return checkPassbandDsp(window,arguments.value(2));
     if (arguments.value(1)=="--test-business-symbols")
         return checkBusinessSymbols(window,arguments.value(2),arguments.value(3),arguments.value(4));

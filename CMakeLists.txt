@@ -9,7 +9,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(PSKLAB_CUDA "Build the CUDA signal processing backend" ON)
 option(PSKLAB_GUI "Build the Qt desktop application" ON)
 
-add_library(psk_core src/dsp.cpp src/simulation.cpp src/link.cpp src/radio.cpp src/observation.cpp src/eye.cpp
+add_library(psk_core src/dsp.cpp src/simulation.cpp src/continuous.cpp src/continuous_lab.cpp src/link.cpp src/radio.cpp src/observation.cpp src/eye.cpp
     src/constellation.cpp src/resources.cpp)
 target_include_directories(psk_core PUBLIC include)
 if(MSVC)
@@ -40,7 +40,7 @@ if(PSKLAB_GUI)
     find_package(Qt6 6.12 QUIET COMPONENTS GraphsWidgets)
     find_package(Qt6 6.12 QUIET COMPONENTS MultimediaWidgets)
     add_executable(PSKLab WIN32
-        src/fir_inspector.cpp src/passband_wav.cpp
+        src/fir_inspector.cpp src/passband_wav.cpp src/continuous_page.cpp
         src/main.cpp src/window.cpp src/plot.cpp src/media.cpp src/experiments.cpp src/transfer_page.cpp src/file_symbols.cpp src/course_symbols.cpp src/diagnostics.cpp src/replay.cpp
         src/stream.cpp src/bilibili_live.cpp src/live_page.cpp src/live_symbols.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
         src/native_preview.cpp src/experiment.cpp src/experiment_page.cpp src/radio_controls.cpp src/carrier_report.cpp
@@ -83,10 +83,15 @@ if(BUILD_TESTING)
     add_executable(psklab_dsp_audit src/dsp_audit.cpp)
     target_link_libraries(psklab_dsp_audit PRIVATE psk_core)
     add_test(NAME receiver_dsp COMMAND psklab_dsp_audit)
+    add_executable(psklab_continuous src/continuous_check.cpp)
+    target_link_libraries(psklab_continuous PRIVATE psk_core)
+    add_test(NAME continuous_bpsk COMMAND psklab_continuous)
     add_executable(psklab_constellation_bench src/constellation_bench.cpp)
     target_link_libraries(psklab_constellation_bench PRIVATE psk_core)
     add_test(NAME constellation_bench COMMAND psklab_constellation_bench)
     if(PSKLAB_GUI)
+        add_test(NAME continuous_ui COMMAND PSKLab --test-continuous-ui)
+        set_tests_properties(continuous_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 40)
         add_test(NAME passband_dsp_ui COMMAND PSKLab --test-passband-dsp)
         set_tests_properties(passband_dsp_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 40)
         add_test(NAME spectrum_study_ui COMMAND PSKLab --spectrum-study-ui)

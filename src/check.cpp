@@ -103,7 +103,10 @@ void baseLink()
                 lost.decisionSample.empty() && lost.constellation.empty() && lost.recoveredId.empty() &&
                 !lost.sync.locked && reconstructedSymbols(lost).empty(),"reject RF numerical residue");
             null.channel.phaseDegrees=0;
-            require(!simulate(null).received.empty(),"do not blanket-erase Nyquist BPSK");
+            const auto nominal=simulate(null);
+            const bool blind=order%2 && path!=FirPath::aligned;
+            require(nominal.inputRms>.1 && nominal.received.empty()==blind,
+                "Nyquist nominal projection must be measured separately from input power");
         }
         if (path==FirPath::aligned) continue;
         Configuration causal;
@@ -151,6 +154,8 @@ void baseLink()
     const auto synchronized = simulate(config);
     require(synchronized.sync.locked && synchronized.recoveredId == "0039" && synchronized.bitErrors == 0,
             "QPSK carrier/timing acquisition and decision");
+    require(synchronized.rawEvm && synchronized.trainedEvm && *synchronized.rawEvm>*synchronized.trainedEvm &&
+            !unsynchronized.trainedEvm,"training and raw EVM must remain distinct");
     require(std::abs(synchronized.sync.frequencyHz - 7) < 0.5, "frequency estimate");
     std::cout << "QPSK offset test BER errors " << unsynchronized.bitErrors << " -> " << synchronized.bitErrors
               << ", frequency estimate " << synchronized.sync.frequencyHz << " Hz, delay "

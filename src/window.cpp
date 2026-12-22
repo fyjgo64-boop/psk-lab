@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "continuous_page.hpp"
 #include "course_symbols.hpp"
 #include "fir_inspector.hpp"
 #include "passband_wav.hpp"
@@ -257,7 +258,11 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     sidebar_ = buildParameters();
     body->addWidget(sidebar_);
     workspaces_ = new QStackedWidget;
-    workspaces_->addWidget(buildLab());
+    passbandTabs_=new QTabWidget;
+    passbandTabs_->setObjectName("passbandWorkspaces");
+    passbandTabs_->addTab(buildLab(),"指导书与单帧对照");
+    passbandTabs_->addTab(continuousPage(outputRoot_),"工程模式 · 连续 BPSK");
+    workspaces_->addWidget(passbandTabs_);
     workspaces_->addWidget(buildBer());
     workspaces_->addWidget(buildMedia());
     livePage_ = new LivePage(outputRoot_, [this] { return configuration(); }, [this](const QString& message) {
@@ -298,7 +303,20 @@ Window::Window(QWidget* parent) : QMainWindow(parent), gpuName_(QString::fromStd
     connect(&runWatcher_, &QFutureWatcher<Observations>::finished, this, &Window::showRun);
     connect(&sweepWatcher_, &QFutureWatcher<SweepResult>::finished, this, &Window::showSweep);
     connect(&mediaWatcher_, &QFutureWatcher<MediaResult>::finished, this, &Window::showMedia);
-    QTimer::singleShot(0, this, &Window::startRun);
+    connect(passbandTabs_,&QTabWidget::currentChanged,this,[this](int i){
+        selectPage(0);
+        if(i) {
+            signalPanel_->hide();
+            findChild<QPushButton*>("signalPanelButton")->setChecked(false);
+            auto* engineering=passbandTabs_->widget(1);
+            if(!engineering->property("initialized").toBool()) {
+                engineering->setProperty("initialized",true);
+                engineering->findChild<QPushButton*>("continuousVerify")->click();
+            }
+            setStatus("连续 BPSK 使用独立的采样与载波时钟。指导书与单帧对照保留原有参数和九路波形。");
+        } else if(!hasRun() && !runWatcher_.isRunning()) startRun();
+    });
+    QTimer::singleShot(0, this, [this]{if (!passbandTabs_->currentIndex()) startRun();});
 }
 
 QWidget* Window::buildParameters()
@@ -963,6 +981,11 @@ void Window::importRecording()
 void Window::startRun()
 {
     if (runWatcher_.isRunning()) return;
+    if (passbandTabs_->currentIndex()==1 && page_==0) return;
+    if (passbandTabs_->currentIndex()==1) {
+        const QSignalBlocker block(passbandTabs_);
+        passbandTabs_->setCurrentIndex(0);
+    }
     const bool random = randomEye_->isChecked();
     if (!sourceReady() && source_->currentIndex()) {
         setStatus("请输入 1–128 字节。十六进制请按两个字符一字节输入，允许空格。");
@@ -1078,7 +1101,7 @@ void Window::showRun()
         if (config.filterOrder % 2 != 0) message += QStringLiteral("，II 型 FIR 在 Nyquist 为零");
     }
     if (run.erasure!=psk::Erasure::none)
-        message.prepend(run.erasure==psk::Erasure::noEnergy ? "接收能量不足，已擦除，BER 不可用   /   " : "未捕获，BER 不可用   /   ");
+        message.prepend(run.erasure==psk::Erasure::noEnergy ? "接收或判决轴能量不足，已擦除，BER 不可用   /   " : "未捕获，BER 不可用   /   ");
     if (dirty_) message += QStringLiteral("   /   参数有待运行的修改");
     setStatus(message);
 }
@@ -1212,11 +1235,16 @@ void Window::updateSync()
     courseEye_.update(snapshot,stage,
                       eyeAxis_->currentIndex()==1,false,live);
     drawEye(*eye_,courseEye_,live);
-    eyeStats_->setText(eyeSummary(courseEye_));
+    const auto metric=[](std::optional<double> v) {
+        return v && std::isfinite(*v) ? QString::number(*v,'f',2)+"%" : QString("—");
+    };
+    const auto evm=QString("判决 EVM    未校正 %1    前导与环路 %2    全帧事后拟合残差 %3")
+        .arg(metric(run.rawEvm),metric(run.trainedEvm),metric(run.evmPercent));
+    eyeStats_->setText(eyeSummary(courseEye_)+"\n"+evm);
     const auto& lock = run.sync;
     if (run.config.recoverSync) {
         syncStatus_->setText(QStringLiteral("%1   /   相关 %2   /   门限时刻 %3 ms   /   帧偏移 %4 T   /   频偏 %5 Hz   /   定时 %6 T")
-            .arg(lock.locked ? QStringLiteral("已捕获") : QStringLiteral("低相关，判决可能失败"))
+            .arg(lock.locked ? QStringLiteral("已捕获") : QStringLiteral("未捕获，未判决"))
             .arg(lock.pilotCorrelation, 0, 'f', 3).arg(lock.locked ? QString::number(lock.acquisitionMs, 'f', 1) : QStringLiteral("—"))
             .arg(lock.frameStartSymbols)
             .arg(lock.frequencyHz, 0, 'f', 2).arg(lock.delaySymbols, 0, 'f', 3));
@@ -1247,13 +1275,24 @@ void Window::updateSync()
 
 bool Window::hasRun() const { return !observations_.run.sent.empty(); }
 
+void Window::openEngineering()
+{
+    passbandTabs_->setCurrentIndex(1);
+}
+
 void Window::selectPage(int page)
 {
     page_ = page;
-    sidebar_->setVisible(page != 5);
+    const bool engineering=page==0 && passbandTabs_->currentIndex()==1;
+    sidebar_->setVisible(page != 5 && !engineering);
+    for (auto* name:{"signalPanelButton","pllButton"}) {
+        auto* control=findChild<QPushButton*>(name);
+        control->setVisible(!engineering);
+        control->setEnabled(!engineering);
+    }
     if (auto* selected = pages_->button(page)) selected->setChecked(true);
     workspaces_->setCurrentIndex(page);
-    if (page==0 && dirty_ && sourceReady()) {
+    if (page==0 && !engineering && dirty_ && sourceReady()) {
         if (runButton_->isEnabled()) startRun();
         else repeatRun_=true;
     }

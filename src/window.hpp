@@ -27,6 +27,7 @@ class QSlider;
 class QSpinBox;
 class QStackedWidget;
 class QTableWidget;
+class QTabWidget;
 class QSurface3DSeries;
 class LivePage;
 class PdfPreview;
@@ -37,6 +38,7 @@ public:
     explicit Window(QWidget* parent = nullptr);
     bool hasRun() const;
     void selectPage(int page);
+    void openEngineering();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -130,6 +132,7 @@ private:
     SignalPanel* signalPanel_ = nullptr;
 
     QButtonGroup* pages_ = nullptr;
+    QTabWidget* passbandTabs_=nullptr;
     QStackedWidget* workspaces_ = nullptr;
     QWidget* sidebar_ = nullptr;
     QWidget* labCharts_ = nullptr;

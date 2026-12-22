@@ -171,7 +171,7 @@ Chart decisionEvmChart(const SignalSnapshot& data)
 {
     if (!data.evmReferenceGain) return {};
     const auto axis = data.fftSize ? QStringLiteral("帧内数据 OFDM 符号") : QStringLiteral("帧内数据码元");
-    Chart chart{QStringLiteral("按符号计算 RMS EVM"), axis, QStringLiteral("EVM（%）"),
+    Chart chart{data.mode==psk::SignalMode::passbandPsk ? QStringLiteral("逐符号 EVM · 全帧事后拟合残差") : QStringLiteral("按符号计算 RMS EVM"), axis, QStringLiteral("EVM（%）"),
         {{{}, teal, {}, Qt::SolidLine, true, false}}};
     auto point = data.decisions.begin();
     while (point != data.decisions.end()) {

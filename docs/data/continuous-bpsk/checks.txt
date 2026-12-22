@@ -1,0 +1,16 @@
+weak_then_strong candidate@23230 tracking@23280 delivered@31688=0039 candidate@34190 tracking@34240 delivered@42645=3199
+bad_header candidate@23230 tracking@23280 bad_header@28325 candidate@34190 reacquired@34240 delivered@42645=3199
+bad_crc candidate@23230 tracking@23280 bad_crc@31685 candidate@34190 reacquired@34240 delivered@42645=3199
+lost candidate@23230 tracking@23280 lost@24485 candidate@34190 reacquired@34240 delivered@42645=3199
+cut_then_valid candidate@23230 tracking@23280 candidate@31430 truncated@31480 reacquired@31480 delivered@39885=3199
+truncated candidate@23230 tracking@23280 truncated@28516
+Noise, residue and silence: no capture. Partition invariance and prefix delivery passed.
+Delay and echo 8000 Hz, max error 1.13687e-13
+Delay and echo 6400 Hz, max error 0.000221128
+Delay and echo 4000 Hz, max error 3.53381e-05
+Delay and echo 2000 Hz, max error 4.81673e-06
+open candidate@2830 tracking@2880 lost@3077 candidate@13780 reacquired@13830 lost@17195
+closed candidate@2830 tracking@2880 delivered@11275=3199 candidate@13780 tracking@13830 delivered@22227=0039
+Continuous fixed-point stream 260 BCD frames, 54600 coded bits, 2855718 ADC samples, 8-bit sequence wrap passed.
+Monte Carlo completed
+Continuous BPSK checks passed.

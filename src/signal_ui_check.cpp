@@ -425,6 +425,28 @@ int checkPassbandDsp(Window& window,const QString& directory)
     if (!done() || delivered->text().contains("通过") || delivered->text().contains("00 FF")) return 18;
     control<QPushButton>(window,"courseSymbols")->click();
     if (!save("rejected")) return 19;
+    source->setCurrentIndex(0);
+    if (!done()) return 23;
+    control<QComboBox>(window,"courseSampleRate")->setCurrentIndex(3);
+    control<QComboBox>(window,"courseFirOrder")->setCurrentIndex(5);
+    path->setCurrentIndex(0);
+    if (!done()) return 24;
+    QTimer::singleShot(0,&window,[]{
+        if (auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            control<QComboBox>(*dialog,"channelMode")->setCurrentIndex(1);
+            control<QCheckBox>(*dialog,"channelNoise")->setChecked(false);
+            control<QDoubleSpinBox>(*dialog,"channelPhase")->setValue(90);
+            dialog->accept();
+        }
+    });
+    control<QPushButton>(window,"channelSettings")->click();
+    if (!done()) return 25;
+    const auto contains=[&](const QString& value){
+        for (auto* label:window.findChildren<QLabel*>())
+            if (label->isVisible() && label->text()==value) return true;
+        return false;
+    };
+    if (!contains("不可判决") || !contains("— / 0") || !save("course-null") || !exportNodes("null")) return 26;
     return 0;
 }
 

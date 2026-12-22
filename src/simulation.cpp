@@ -71,6 +71,7 @@ struct Acquisition {
     double delay = 0;
     double phase = 0;
     double phaseStep = 0;
+    double gain = 0;
 };
 
 Signal preamble(Psk modulation)
@@ -117,7 +118,7 @@ Acquisition acquire(const Signal& signal, const Signal& training, int sps, bool 
         }
         const double score = correlationScore(sum, energy, pilotCount - 2 * trim);
         if (score > best.correlation) {
-            best = {score, delay, std::arg(sum), phaseStep};
+            best = {score, delay, std::arg(sum), phaseStep,std::abs(sum)/(pilotCount-2*trim)};
         }
     };
     if (recording) {
@@ -176,6 +177,7 @@ void recover(Run& run, const Signal& training, std::size_t fixedBits)
     if (feedback) {
         acquisition = acquire(reception, training, sps, run.telegram.has_value(),latency);
         run.sync.pilotCorrelation = acquisition.correlation;
+        run.sync.pilotAmplitude=acquisition.gain;
         measureAcquisition(run.sync, acquisition, reception, training, sps);
         run.sync.frequencyHz = acquisition.phaseStep * baud / (2 * pi);
         const double origin=(acquisition.delay-latency)/sps;
@@ -201,8 +203,20 @@ void recover(Run& run, const Signal& training, std::size_t fixedBits)
     double power=0;
     for (auto z:rf) power+=std::norm(z);
     run.inputRms=rf.empty()?0:std::sqrt(power/rf.size());
-    if (!(run.inputRms>observationFloor) || (feedback && !run.sync.locked)) {
-        run.erasure=run.inputRms>observationFloor ? Erasure::noLock : Erasure::noEnergy;
+    // Nonzero RF energy need not project onto the BPSK decision axis.
+    // In particular, the causal Type II BPF shifts a Nyquist LO by an
+    // odd multiple of pi/2. Never slice the roundoff of that projection.
+    bool energy=run.inputRms>observationFloor;
+    if (energy && !feedback && run.config.modulation==Psk::bpsk) {
+        double projection=0;
+        for (std::size_t i=0;i<wanted;++i) {
+            const auto x=interpolate(reception,(run.trainingSymbols+i)*sps+center+delay).real();
+            projection+=x*x;
+        }
+        energy=projection>wanted*observationFloor*observationFloor;
+    }
+    if (!energy || (feedback && !run.sync.locked)) {
+        run.erasure=energy ? Erasure::noLock : Erasure::noEnergy;
         run.sync.locked=false;
         run.carrier.acquisitionFailed=true;
         run.carrier.state=LockState::lost;
@@ -257,9 +271,13 @@ void measureDecisions(Run& run, const Signal& symbols, std::size_t firstData)
     double bottomOfOne = std::numeric_limits<double>::infinity();
     const auto count = std::min(run.constellation.size(),symbols.size()-firstData);
     if (!count) return;
+    double raw=0,trained=0;
+    const bool calibrated=run.sync.locked && run.sync.pilotAmplitude>observationFloor;
     for (std::size_t i = 0; i < count; ++i) {
         const auto ideal = symbols[i + firstData];
         const auto actual = run.constellation[i];
+        raw+=std::norm(actual*std::conj(run.decisionRotation[i])-ideal);
+        if (calibrated) trained+=std::norm(actual/run.sync.pilotAmplitude-ideal);
         gain += actual * std::conj(ideal);
         if (run.config.modulation == Psk::bpsk) {
             if (ideal.real() > 0) bottomOfOne = std::min(bottomOfOne, actual.real());
@@ -268,6 +286,8 @@ void measureDecisions(Run& run, const Signal& symbols, std::size_t firstData)
     }
     gain /= static_cast<double>(count);
     run.decisionGain = gain;
+    run.rawEvm=100*std::sqrt(raw/count);
+    if (calibrated) run.trainedEvm=100*std::sqrt(trained/count);
     if (std::abs(gain) > 1e-10) {
         double error = 0;
         for (std::size_t i = 0; i < count; ++i) error += std::norm(run.constellation[i] - gain * symbols[i + firstData]);

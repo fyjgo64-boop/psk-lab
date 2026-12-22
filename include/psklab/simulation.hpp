@@ -7,6 +7,7 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <limits>
 #include <string_view>
 
 namespace psk {
@@ -57,6 +58,7 @@ struct Configuration {
 struct SyncResult {
     bool locked = false;
     double pilotCorrelation = 0;
+    double pilotAmplitude = 0;
     double acquisitionMs = 0;
     double frequencyHz = 0;
     double initialPhaseDegrees = 0;
@@ -127,7 +129,8 @@ struct Run {
     int samplesPerSymbol = 0;
     int trainingSymbols = 0;
     double noiseDeviation = 0;
-    double evmPercent = 0;
+    std::optional<double> rawEvm, trainedEvm;
+    double evmPercent = std::numeric_limits<double>::quiet_NaN(); // offline fitted residual
     double eyeOpening = 0;
     bool eyeAvailable = false;
     double milliseconds = 0;
