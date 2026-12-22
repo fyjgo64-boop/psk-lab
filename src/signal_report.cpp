@@ -130,6 +130,8 @@ bool writeSignalSnapshot(const QString& filename, const psk::SignalSnapshot& sna
         {"samples_per_symbol", snapshot.samplesPerSymbol}, {"fft_size", snapshot.fftSize}, {"cyclic_prefix_samples", snapshot.cyclicPrefix},
         {"modulation_order", snapshot.modulationOrder ? QJsonValue(snapshot.modulationOrder) : QJsonValue(QJsonValue::Null)},
         {"payload_bits", static_cast<qint64>(snapshot.payloadBits)}, {"wire_bits", static_cast<qint64>(snapshot.wireBits)},
+        {"compared_bits",static_cast<qint64>(snapshot.comparedBits.value_or(snapshot.wireBits))},
+        {"receiver_fir_delay_samples",snapshot.receiverDelay},
         {"bit_errors", static_cast<qint64>(snapshot.bitErrors)},
         {"frame_valid", snapshot.frameValid ? QJsonValue(*snapshot.frameValid) : QJsonValue(QJsonValue::Null)},
         {"evm_percent", numeric(snapshot.evm())},

@@ -1,5 +1,7 @@
 #include "window.hpp"
 #include "course_symbols.hpp"
+#include "fir_inspector.hpp"
+#include "passband_wav.hpp"
 #include "services.hpp"
 #include "experiment.hpp"
 #include "diagnostics.hpp"
@@ -321,12 +323,22 @@ QWidget* Window::buildParameters()
     form->setContentsMargins(0, 0, 0, 0);
     form->setSpacing(7);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    source_=new QComboBox;
+    source_->setObjectName("courseSource");
+    source_->addItems({"学号 · BCD","报文 · UTF-8","报文 · 十六进制"});
+    form->addRow("通带信源",source_);
     id_ = new QLineEdit(QStringLiteral("3199"));
     id_->setObjectName(QStringLiteral("studentId"));
     id_->setMaxLength(4);
     id_->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[0-9]{4}")), id_));
     id_->setAlignment(Qt::AlignLeft);
     form->addRow(QStringLiteral("学号后四位"), id_);
+    message_=new QLineEdit("PSK Lab 你好");
+    message_->setObjectName("courseMessage");
+    message_->setMaxLength(512);
+    message_->setToolTip("输入 1–128 字节。十六进制按两个字符一字节，允许空格。");
+    form->addRow("发送报文",message_);
+    form->setRowVisible(message_,false);
     modulation_ = new QComboBox;
     modulation_->setObjectName(QStringLiteral("courseModulation"));
     for (const auto modulation : {psk::Psk::bpsk, psk::Psk::qpsk, psk::Psk::psk8}) {
@@ -345,6 +357,12 @@ QWidget* Window::buildParameters()
     for (const int order : psk::filterOrders) order_->addItem(QString::number(order), order);
     order_->setCurrentIndex(order_->count() - 1);
     form->addRow(QStringLiteral("滤波阶数"), order_);
+    order_->setObjectName("courseFirOrder");
+    firPath_=new QComboBox;
+    firPath_->setObjectName("courseFirPath");
+    firPath_->addItems({"原题 · 对齐等长","因果 · 全卷积","分块 · 64 点","分块 · 257 点","分块 · 1024 点"});
+    firPath_->setToolTip("分块使用重叠相加，块间保留卷积状态，帧尾一次排空。报文使用因果全卷积或分块。");
+    form->addRow("FIR 输出",firPath_);
     bandwidth_ = number(0.4, 2, 0.1, 1, QStringLiteral(" ×"));
     form->addRow(QStringLiteral("带宽倍率"), bandwidth_);
     stack->addLayout(form);
@@ -365,6 +383,7 @@ QWidget* Window::buildParameters()
     channelForm->setSpacing(7);
     channelForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     ebN0_ = number(-30, 60, 1, 12, QStringLiteral(" dB"), 1);
+    ebN0_->setObjectName("courseEbN0");
     channelForm->addRow(QStringLiteral("Eb/N₀"), ebN0_);
     seed_ = new QSpinBox;
     seed_->setRange(0, 2147483647);
@@ -406,6 +425,30 @@ QWidget* Window::buildParameters()
 
     connect(id_, &QLineEdit::textChanged, this, &Window::markChanged);
     connect(id_, &QLineEdit::returnPressed, this, &Window::startRun);
+    connect(source_,&QComboBox::currentIndexChanged,this,[this,form](int i){
+        form->setRowVisible(id_,i==0);
+        form->setRowVisible(message_,i!=0);
+        if (i==2 && message_->text()=="PSK Lab 你好") message_->setText("00 50 53 4B FF");
+        if (i==1 && message_->text()=="00 50 53 4B FF") message_->setText("PSK Lab 你好");
+        if (i && firPath_->currentIndex()==0) {
+            QSignalBlocker block(firPath_);
+            firPath_->setCurrentIndex(1);
+        }
+        messageBar_->setVisible(i!=0);
+        if (i && randomEye_->isChecked()) randomEye_->setChecked(false);
+        randomEye_->setEnabled(!i);
+        syncChanged();
+    });
+    connect(message_,&QLineEdit::textChanged,this,&Window::markChanged);
+    connect(message_,&QLineEdit::returnPressed,this,&Window::startRun);
+    connect(firPath_,&QComboBox::currentIndexChanged,this,[this](int i){
+        if (source_->currentIndex() && !i) {
+            firPath_->setCurrentIndex(1);
+            setStatus("报文保留完整滤波拖尾。选择学号信源可比较原题的对齐输出。");
+            return;
+        }
+        syncChanged();
+    });
     for (auto* combo : {modulation_, rate_, order_, method_, backend_}) {
         connect(combo, &QComboBox::currentIndexChanged, this, &Window::markChanged);
     }
@@ -472,6 +515,42 @@ QWidget* Window::buildLab()
         metrics->addWidget(tile, 1);
     }
     column->addLayout(metrics);
+    messageBar_=new QWidget;
+    auto* detail=new QVBoxLayout(messageBar_);
+    detail->setContentsMargins(0,0,0,0);
+    auto* bar=row();
+    bar->addWidget(new QLabel("报文接收"));
+    delivery_=new QLineEdit;
+    delivery_->setReadOnly(true);
+    delivery_->setObjectName("courseDelivery");
+    bar->addWidget(delivery_,1);
+    exportWave_=button("保存 d[n] WAV");
+    exportWave_->setObjectName("courseWavSave");
+    exportWave_->setEnabled(false);
+    bar->addWidget(exportWave_);
+    auto* decode=button("独立解调 WAV");
+    decode->setObjectName("courseWavOpen");
+    bar->addWidget(decode);
+    detail->addLayout(bar);
+    recording_=new QLineEdit;
+    recording_->setObjectName("courseRecording");
+    recording_->setReadOnly(true);
+    recording_->hide();
+    detail->addWidget(recording_);
+    messageBar_->hide();
+    column->addWidget(messageBar_);
+    connect(exportWave_,&QPushButton::clicked,this,[this]{
+        const auto path=QFileDialog::getSaveFileName(this,"导出本次信道实样点",
+            QDir(outputRoot_).filePath("passband.wav"),"单声道 PCM16 (*.wav)",nullptr,QFileDialog::DontUseNativeDialog);
+        if (!path.isEmpty()) setStatus(passband::writeWav(path,observations_.run)?
+            "已保存信道实样点，按全帧峰值缩放到 PCM16   "+path : "无法保存当前波形");
+    });
+    connect(decode,&QPushButton::clicked,this,&Window::importRecording);
+    connect(&recordingWatcher_,&QFutureWatcher<QString>::finished,this,[this,decode]{
+        decode->setEnabled(true);
+        recording_->setText(recordingWatcher_.result());
+        recording_->setCursorPosition(0);
+    });
 
     auto* selectors = row(6);
     auto* views = new QButtonGroup(this);
@@ -479,6 +558,9 @@ QWidget* Window::buildLab()
     auto* filterView = choice(views, QStringLiteral("滤波器响应"), 1);
     filterView->setProperty("view", QStringLiteral("filters"));
     selectors->addWidget(filterView);
+    auto* inspect=choice(views,"FIR 验算",5);
+    inspect->setObjectName("courseFirInspector");
+    selectors->addWidget(inspect);
     auto* syncView = choice(views, QStringLiteral("星座与同步"), 2);
     syncView->setObjectName("courseSyncView");
     selectors->addWidget(syncView);
@@ -627,6 +709,8 @@ QWidget* Window::buildLab()
     labViews_->addWidget(spectrumStudyView_);
     labSymbols_=new CourseSymbols("course");
     labViews_->addWidget(labSymbols_);
+    firInspector_=new FirInspector(outputRoot_);
+    labViews_->addWidget(firInspector_);
 
     column->addWidget(labViews_, 1);
     connect(views, &QButtonGroup::idClicked, labViews_, &QStackedWidget::setCurrentIndex);
@@ -807,6 +891,9 @@ psk::Configuration Window::configuration() const
     config.bandwidth = bandwidth_->value();
     config.backend = backend_->currentIndex() == 0 ? psk::Backend::cpu : psk::Backend::cuda;
     config.courseWindowTarget = windowTarget_->isChecked();
+    const auto path=firPath_->currentIndex();
+    config.firPath=path==0 ? psk::FirPath::aligned : path==1 ? psk::FirPath::causal : psk::FirPath::blocked;
+    if (path>=2) config.blockSize=std::array<int,3>{64,257,1024}[path-2];
     config.carrier=courseCarrier_;
     config.recoverSync = courseCarrier_.mode==psk::SyncMode::closed;
     config.channel = channel_;
@@ -829,7 +916,7 @@ void Window::syncChanged()
     markChanged();
     if (repeatSweep_) repeatSweep_->store(true);
     channelSweepPending_=page_!=1 && !repeatSweep_ && !sweep_.points.empty();
-    if (page_ == 0 && (randomEye_->isChecked() || id_->hasAcceptableInput())) {
+    if (page_ == 0 && sourceReady()) {
         if (!runButton_->isEnabled()) repeatRun_ = true;
         else startRun();
     } else if (page_ == 1) {
@@ -845,11 +932,44 @@ void Window::markChanged()
     setStatus(QStringLiteral("参数已修改，图表仍对应上一轮仿真。"));
 }
 
+bool Window::sourceReady() const
+{
+    if (!source_->currentIndex()) return randomEye_->isChecked() || id_->hasAcceptableInput();
+    if (source_->currentIndex()==1) {
+        const auto bytes=message_->text().toUtf8();
+        return !bytes.isEmpty() && bytes.size()<=qsizetype(psk::maxTelegramBytes);
+    }
+    static const QRegularExpression hex("^[0-9a-fA-F ]+$");
+    const auto text=message_->text().remove(' ');
+    return hex.match(text).hasMatch() && text.size()%2==0 && text.size()<=qsizetype(2*psk::maxTelegramBytes);
+}
+
+void Window::importRecording()
+{
+    if (recordingWatcher_.isRunning()) return;
+    const auto path=QFileDialog::getOpenFileName(this,"仅用录音和当前接收参数解调",outputRoot_,
+        "单声道 PCM16 (*.wav)",nullptr,QFileDialog::DontUseNativeDialog);
+    if (path.isEmpty()) return;
+    auto preset=psk::receiverPreset(configuration());
+    findChild<QPushButton*>("courseWavOpen")->setEnabled(false);
+    recording_->show();
+    recording_->setText("正在独立解调…");
+    recordingWatcher_.setFuture(QtConcurrent::run([path,preset]{
+        return QString("独立接收 %1 · %2 · %3").arg(QFileInfo(path).fileName(),carrierModeLabel(preset.mode),
+                                                   passband::decodeWav(path,preset));
+    }));
+}
+
 void Window::startRun()
 {
     if (runWatcher_.isRunning()) return;
     const bool random = randomEye_->isChecked();
-    if (!random && !id_->hasAcceptableInput()) {
+    if (!sourceReady() && source_->currentIndex()) {
+        setStatus("请输入 1–128 字节。十六进制请按两个字符一字节输入，允许空格。");
+        message_->setFocus();
+        return;
+    }
+    if (!sourceReady()) {
         setStatus(QStringLiteral("请输入四位数字作为学号。"));
         id_->setFocus();
         return;
@@ -860,13 +980,19 @@ void Window::startRun()
     runButton_->setEnabled(false);
     setStatus(QStringLiteral("正在运行通带链路…"));
     auto config = configuration();
+    config.captureFir=true;
+    const auto type=source_->currentIndex();
+    const auto bytes=type==2 ? QByteArray::fromHex(message_->text().toLatin1()) : message_->text().toUtf8();
+    exportWave_->setEnabled(false);
+    delivery_->clear();
     if (random) config.channel.seed += eyeRound_++;
-    runWatcher_.setFuture(QtConcurrent::run([config,random] {
+    runWatcher_.setFuture(QtConcurrent::run([config,random,type,bytes] {
         Observations result;
         try {
             const auto payload = random ? psk::randomBits(48 * psk::bitsPerSymbol(config.modulation),
                                                            config.channel.seed ^ 0x1a0427) : psk::Bits{};
-            result.run = psk::simulate(config,payload);
+            result.run = type ? psk::simulateTelegram(config,std::vector<std::uint8_t>(bytes.begin(),bytes.end()),type==2)
+                              : psk::simulate(config,payload);
             result.courseWaveforms = {psk::reconstructedSymbols(result.run), psk::channelNoise(result.run)};
             for (int i = 0; i < static_cast<int>(result.spectrum.size()); ++i) {
                 result.spectrum[i] = psk::spectrum(result.waveform(i), config.sampleRate, iqPlot(config, i), config.backend);
@@ -899,14 +1025,30 @@ void Window::showRun()
     }
     observations_ = std::move(result);
     const auto& run = observations_.run;
+    firInspector_->inspect(run);
     labSymbols_->showCapture(std::make_shared<CourseCapture>(run));
     lastRunCompleted_ = std::chrono::system_clock::now();
     instrument_->observeRun(run, ++runSequence_, lastRunCompleted_);
     const auto& config = run.config;
-    const bool random = run.recoveredId.empty();
+    const bool random = run.recoveredId.empty() && !run.telegram;
     txMetric_->setText(random ? QStringLiteral("随机 %1 位").arg(run.sent.size()) : QString::fromStdString(config.studentId));
     rxMetric_->setText(random ? QStringLiteral("判决 %1 位").arg(run.received.size()) : QString::fromStdString(run.recoveredId));
     errorMetric_->setText(QStringLiteral("%1 / %2").arg(run.bitErrors).arg(run.sent.size()));
+    if (run.telegram) {
+        const auto& msg=*run.telegram;
+        const auto count=std::min(run.sent.size(),run.received.size());
+        const auto bytes=(run.sent.size()-psk::telegramHeaderBits)/14-4;
+        txMetric_->setText(QString("%1 B").arg(bytes));
+        rxMetric_->setText(msg.status==psk::TelegramStatus::delivered ? QString("%1 B").arg(msg.payload.size()) : "未交付");
+        errorMetric_->setText(count ? QString("%1 / %2").arg(run.bitErrors).arg(count) : "无判决");
+        auto note=QString("%1 · 修正 %2 码字 · 已判 %3/%4 位")
+            .arg(passband::status(msg)).arg(msg.corrected).arg(run.received.size()).arg(run.sent.size());
+        if (!msg.payload.empty()) note+=" · "+passband::payloadText(msg);
+        delivery_->setText(note);
+        delivery_->setToolTip(note);
+        delivery_->setCursorPosition(0);
+        exportWave_->setEnabled(true);
+    } else delivery_->clear();
     lengthMetric_->setText(QString::number(run.samplesPerSymbol));
     const auto displayBits = [](QLabel* dest,const psk::Bits& bits) {
         const auto full = asBits(bits);
@@ -922,8 +1064,10 @@ void Window::showRun()
     updateFilter();
     updateSync();
     updateSpectrumStudy();
-    QString message = QStringLiteral("仿真完成   %1 ms   /   %2 样点   /   种子 %3")
-        .arg(run.milliseconds, 0, 'f', 2).arg(run.nodes[0].size()).arg(config.channel.seed);
+    QString message = QStringLiteral("计算 %1 ms   /   发射 %2 点 · %3 ms   /   种子 %4")
+        .arg(run.milliseconds, 0, 'f', 2).arg(run.nodes[2].size()).arg(1000.*run.nodes[2].size()/config.sampleRate,0,'f',2).arg(config.channel.seed);
+    if (config.firPath!=psk::FirPath::aligned)
+        message+=QString("   /   三级 FIR %1 点 · %2 ms").arg(1.5*config.filterOrder).arg(1500.*config.filterOrder/config.sampleRate,0,'f',4);
     if (config.backend == psk::Backend::cuda) message += QStringLiteral("   /   设备缓冲 %1 KiB").arg(run.gpuBytes / 1024.0, 0, 'f', 1);
     if (config.sampleRate == 2000) {
         message += QStringLiteral("   /   奈奎斯特频率退化");
@@ -939,6 +1083,11 @@ void Window::updateWave()
     const auto& run = observations_.run;
     const auto& signal = observations_.waveform(selectedNode_);
     const auto& bins = observations_.spectrum[selectedNode_];
+    if (signal.empty() || bins.hz.size()<2) {
+        wave_->setPlot("时域波形","没有可用的接收判决",{}, {}, {});
+        spectrum_->setPlot("幅度谱","没有可用的接收判决",{}, {}, {});
+        return;
+    }
     const bool iq = iqPlot(run.config, selectedNode_);
     const auto code = psk::courseNodeCodes[selectedNode_];
     const auto tag = QStringLiteral("%1[n]  %2").arg(QChar::fromLatin1(code), nodeNames.at(selectedNode_));
@@ -1047,7 +1196,7 @@ void Window::updateSync()
     psk::SignalSnapshot snapshot;
     snapshot.captureId = snapshot.sequence = runSequence_;
     psk::observePassband(snapshot, run);
-    const bool live = run.recoveredId.empty();
+    const bool live = run.recoveredId.empty() && !run.telegram;
     const auto stage = static_cast<psk::EyeStage>(eyeStage_->currentIndex());
     const auto node = stage == psk::EyeStage::transmit ? psk::SignalNode::txNominal
                     : stage == psk::EyeStage::input ? psk::SignalNode::rxNominal
@@ -1098,7 +1247,7 @@ void Window::selectPage(int page)
     sidebar_->setVisible(page != 5);
     if (auto* selected = pages_->button(page)) selected->setChecked(true);
     workspaces_->setCurrentIndex(page);
-    if (page==0 && dirty_ && (randomEye_->isChecked() || id_->hasAcceptableInput())) {
+    if (page==0 && dirty_ && sourceReady()) {
         if (runButton_->isEnabled()) startRun();
         else repeatRun_=true;
     }

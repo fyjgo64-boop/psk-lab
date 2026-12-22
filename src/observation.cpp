@@ -140,18 +140,24 @@ void observePassband(SignalSnapshot& data, const Run& run)
     const auto& ch = cfg.channel;
     // Each BCD demonstration and each sweep point has its own reference
     // frame. Only the random stream deliberately spans multiple bursts.
-    if (!run.recoveredId.empty() || data.source == SignalSource::ber) data.acquisitionId = data.captureId;
+    if (run.telegram || !run.recoveredId.empty() || data.source == SignalSource::ber) data.acquisitionId = data.captureId;
     data.eyeSettings = {double(cfg.filterOrder), double(cfg.filterMethod), double(cfg.courseWindowTarget),
         cfg.bandwidth, double(ch.noise), ch.ebN0Db, ch.delaySymbols, double(ch.frameDelaySymbols),
         ch.echoGain, double(ch.echoSamples), ch.fadeDepth, double(!run.recoveredId.empty()),
         double(ch.radio.model), ch.radio.carrierMHz, ch.radio.speedKmh, ch.radio.kDb};
     data.carrier = run.carrier;
-    data.carrierHistory.append(data.sequence,run.carrier,run.bitErrors==0);
+    if (run.telegram) {
+        data.frameValid=run.telegram->status==TelegramStatus::delivered;
+        data.comparedBits=std::min(run.sent.size(),run.received.size());
+    }
+    if (cfg.firPath!=FirPath::aligned) data.receiverDelay=cfg.filterOrder;
+    data.carrierHistory.append(data.sequence,run.carrier,data.frameValid.value_or(run.bitErrors==0));
     data.sampleRate = run.config.sampleRate;
     data.backend = run.config.backend;
     data.samplesPerSymbol = run.samplesPerSymbol;
     data.modulationOrder = static_cast<int>(run.config.modulation);
-    data.payloadBits = data.wireBits = run.sent.size();
+    data.wireBits = run.sent.size();
+    data.payloadBits = run.telegram ? run.telegram->payload.size()*8 : data.wireBits;
     data.bitErrors = run.bitErrors;
     if (std::abs(run.decisionGain) > 1e-10) data.evmReferenceGain = run.decisionGain;
 
@@ -160,10 +166,12 @@ void observePassband(SignalSnapshot& data, const Run& run)
     const std::size_t sps = run.samplesPerSymbol;
     const std::size_t trainingSamples = run.trainingSymbols * sps;
     const double firstDecision = run.decisionSample.empty() ? 0 : run.decisionSample.front();
-    const auto count = std::min(observationDecisions, run.constellation.size());
+    const auto width = static_cast<std::size_t>(bitsPerSymbol(run.config.modulation));
+    const auto count = std::min({observationDecisions,run.constellation.size(),(run.sent.size()+width-1)/width});
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         const auto& signal = run.nodes[i];
-        const auto first = i <= 2 ? trainingSamples : static_cast<std::size_t>(std::max(0.0, firstDecision - 6 * sps));
+        const double remaining=i==3 ? data.receiverDelay : i<=5 ? .5*data.receiverDelay : 0.;
+        const auto first = i <= 2 ? trainingSamples : static_cast<std::size_t>(std::max(0.0, firstDecision - remaining - 6 * sps));
         // A long BER sweep can have 40 raw samples per symbol. Keep enough
         // actual samples for the last visible decision at the three vector taps.
         const auto n=nodes[i];
@@ -171,7 +179,6 @@ void observePassband(SignalSnapshot& data, const Run& run)
         const auto length=path ? std::max(observationSamples,(count+14)*sps) : observationSamples;
         data.addSignal(n, signal, signal.size() > observationSamples ? first : 0,length);
     }
-    const auto width = static_cast<std::size_t>(bitsPerSymbol(run.config.modulation));
     data.decisions.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         std::optional<unsigned> word;
@@ -180,7 +187,7 @@ void observePassband(SignalSnapshot& data, const Run& run)
             for (std::size_t b = 0; b < width; ++b) *word = (*word << 1) | run.received[i * width + b];
         }
         data.decisions.push_back({i, run.decisionSample[i], 0, run.nodes[0][trainingSamples + i * sps],
-                                  run.constellation[i], {}, word, trainingSamples + i * sps + (sps - 1) * .5,
+                                  run.constellation[i], {}, word, trainingSamples + i * sps + (sps - 1) * .5 + .5*data.receiverDelay,
                                   run.decisionRotation[i]});
     }
 }

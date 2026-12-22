@@ -44,7 +44,8 @@ struct CarrierPoint {
     double amplitude = 1;
 };
 
-// Transmitter/channel side only. Rate error stretches the sampling grid.
+// Oscillator only. Apply the sampling clock in the channel resampler
+// together with propagation delay, in a single interpolation.
 // Samples in a feedback gap advance both the oscillator and its random walk.
 class BurstOscillator {
 public:
@@ -56,11 +57,6 @@ public:
     void apply(Signal& signal, std::size_t offset, std::size_t jump) {
         if(c_.mode==SyncMode::ideal) return;
         while(index_<offset) advance();
-        if(c_.clockPpm!=0) {
-            const auto original=signal;
-            for(std::size_t i=0;i<signal.size();++i)
-                signal[i]=interpolate(original,(i+offset)/(1+c_.clockPpm*1e-6)-offset);
-        }
         for(auto& z:signal) {
             if(index_==jump) phase_+=c_.jumpDeg*pi/180;
             z*=std::polar(1.,phase_);

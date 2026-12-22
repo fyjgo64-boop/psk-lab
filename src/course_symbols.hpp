@@ -22,6 +22,8 @@ struct CourseCapture {
     std::vector<double> clock;
     int training,sps,width;
     double sigma;
+    bool causal;
+    bool telegram;
     explicit CourseCapture(const psk::Run& run);
 };
 

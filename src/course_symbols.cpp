@@ -17,7 +17,8 @@
 CourseCapture::CourseCapture(const psk::Run& r)
     :config(r.config),nodes(r.nodes),tx(r.sent),rx(r.received),decisions(r.constellation),
      clock(r.decisionSample),training(r.trainingSymbols),sps(r.samplesPerSymbol),
-     width(psk::bitsPerSymbol(config.modulation)),sigma(r.noiseDeviation) {}
+     width(psk::bitsPerSymbol(config.modulation)),sigma(r.noiseDeviation),causal(r.config.firPath!=psk::FirPath::aligned),
+     telegram(r.telegram.has_value()) {}
 
 class CourseSymbols::Scope final : public QWidget {
 public:
@@ -28,14 +29,15 @@ public:
         p.setRenderHint(QPainter::Antialiasing);
         p.fillRect(rect(),QColor("#101f31"));
         const QColor tx("#56deca"),rx("#9bb9ff"),warn("#ffbc72"),ink("#e2eefe"),muted("#9fbbd5");
-        if (!data || data->clock.empty()) {
+        if (!data) {
             p.setPen(muted);
             p.drawText(rect(),Qt::AlignCenter,"完成实验后选择测量点查看码元");
             return;
         }
         const auto& d=*data;
         const double center=(d.training+k)*d.sps+(d.sps-1)*.5;
-        const double decided=k<0?center:d.clock[k];
+        const double lag=d.causal ? d.config.filterOrder*.5 : 0.;
+        const double decided=k<0?center+3*lag:d.clock[k];
         const auto word=[&](const psk::Bits& bits){
             QString v;
             for (int j=k*d.width;j<(k+1)*d.width;++j)
@@ -51,7 +53,8 @@ public:
             const auto sent=word(d.tx),received=word(d.rx);
             const auto z=d.decisions[k];
             p.setPen(sent==received?tx:warn);
-            p.drawText(10,21,QString("发送 %1   →   判决 %2   ·   %3   |   判决输入 %4 %5 %6j")
+            const auto part=!d.telegram ? QString{} : k*d.width<int(psk::telegramHeaderBits) ? QString("帧头   ") : QString("正文与校验   ");
+            p.drawText(10,21,part+QString("发送 %1   →   判决 %2   ·   %3   |   判决输入 %4 %5 %6j")
                 .arg(sent,received,sent==received?"一致":"误码").arg(z.real(),0,'f',3)
                 .arg(z.imag()<0?"−":"+").arg(std::abs(z.imag()),0,'f',3));
             p.setPen(muted);
@@ -65,7 +68,8 @@ public:
         const double step=(x1-x0)/(5.*d.sps);
         for (int i=0;i<7;++i) {
             const auto& a=d.nodes[i];
-            const double t=i<3?center:decided, y=54+(i+.5)*h;
+            const double t=i==0?center:i<3?center+lag:i==3?decided-2*lag:i<=5?decided-lag:decided;
+            const double y=54+(i+.5)*h;
             const int begin=std::max(0,int(std::ceil(t-2.5*d.sps)));
             const int end=std::min(int(a.size()),int(std::floor(t+2.5*d.sps))+1);
             const int mid=(x0+x1)/2;
@@ -90,7 +94,9 @@ public:
             p.drawLine(QPointF(mid,y-.48*h),QPointF(mid,y+.48*h));
         }
         p.setPen(muted);
-        p.drawText(10,height()-9,"窗口 ±2.5 T   ·   各行独立归一   ·   FIR 已补偿群延时   ·   虚线对准各自时钟");
+        p.drawText(10,height()-9,d.causal
+            ? QString("窗口 ±2.5 T   ·   每级 FIR 延时 %1 点   ·   虚线跟随三级实际时延").arg(lag)
+            : QString("窗口 ±2.5 T   ·   各行独立归一   ·   FIR 已补偿群延时   ·   虚线对准各自时钟"));
         p.setPen(tx);p.drawText(width()-116,height()-9,"实部");
         p.setPen(rx);p.drawText(width()-60,height()-9,"虚部");
     }
@@ -140,7 +146,7 @@ CourseSymbols::CourseSymbols(const QString& scope)
     connect(error_,&QPushButton::clicked,this,[this]{
         mode_->setCurrentIndex(int(SymbolMode::frozen));
         const auto& d=*scope_->data;
-        const auto it=std::mismatch(d.tx.begin(),d.tx.end(),d.rx.begin());
+        const auto it=std::mismatch(d.tx.begin(),d.tx.end(),d.rx.begin(),d.rx.end());
         cursor_->setValue(d.training+int(it.first-d.tx.begin())/d.width);
     });
     connect(&work_,&QFutureWatcher<Capture>::finished,this,[this]{
@@ -213,10 +219,11 @@ void CourseSymbols::showCurrent()
     const auto& d=*latest_;
     const QSignalBlocker block(cursor_);
     cursor_->setRange(0,d.training+int(d.clock.size())-1);
-    error_->setEnabled(d.tx!=d.rx);
+    const auto diff=std::mismatch(d.tx.begin(),d.tx.end(),d.rx.begin(),d.rx.end());
+    const bool mismatch=diff.first!=d.tx.end() && diff.second!=d.rx.end();
+    error_->setEnabled(mismatch);
     if (mode()==SymbolMode::track) {
-        const auto diff=std::mismatch(d.tx.begin(),d.tx.end(),d.rx.begin());
-        cursor_->setValue(diff.first==d.tx.end()?cursor_->maximum():d.training+int(diff.first-d.tx.begin())/d.width);
+        cursor_->setValue(!mismatch?cursor_->maximum():d.training+int(diff.first-d.tx.begin())/d.width);
     } else cursor_->setValue(0);
     resetClock();
     refresh();

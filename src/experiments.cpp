@@ -313,11 +313,15 @@ void Window::exportCsv()
         return;
     }
     QTextStream out(&file);
-    out.setRealNumberPrecision(12);
+    out.setRealNumberPrecision(17);
     const auto radioFields=[](const psk::Radio& radio) {
         return QStringLiteral(",%1,%2,%3,%4,%5")
             .arg(radio.model==psk::Fading::none?"none":radio.model==psk::Fading::rician?"rician":"rayleigh")
             .arg(radio.carrierMHz).arg(radio.speedKmh).arg(radio.kDb).arg(radio.dopplerHz(),0,'g',12);
+    };
+    const auto firFields=[](const psk::Configuration& cfg) {
+        return QString(",%1,%2").arg(cfg.firPath==psk::FirPath::aligned ? "aligned" :
+            cfg.firPath==psk::FirPath::causal ? "causal" : "blocked").arg(cfg.firPath==psk::FirPath::blocked ? cfg.blockSize : 0);
     };
     if (spectrumStudy) {
         const auto& run = observations_.run;
@@ -326,16 +330,16 @@ void Window::exportCsv()
         const auto write = [&](const char* model, const char* unit, const psk::FrequencySeries& series, int order) {
             for (std::size_t i = 0; i < series.hz.size(); ++i) {
                 out << model << ',' << series.hz[i] << ',' << series.value[i] << ',' << unit << ','
-                    << run.config.sampleRate << ',' << sampleCount << ',' << run.config.filterOrder << ',' << order << '\n';
+                    << run.config.sampleRate << ',' << sampleCount << ',' << run.config.filterOrder << ',' << order << firFields(run.config) << '\n';
             }
         };
-        out << "model,frequency_hz,value,unit,fs_hz,frame_samples,fir_order,psk_order\n";
+        out << "model,frequency_hz,value,unit,fs_hz,frame_samples,fir_order,psk_order,fir_path,fir_block_samples\n";
         write("finite_frame_fft", "normalized_amplitude", study.finiteFrame, static_cast<int>(run.config.modulation));
         write("periodic_extension", "fourier_coefficient_magnitude", study.periodicLines, static_cast<int>(run.config.modulation));
         write("equiprobable_bpsk", "normalized_power_per_hz", study.randomBpskPsd, static_cast<int>(psk::Psk::bpsk));
     } else if (page_ == 1) {
         const auto& cfg = sweep_.config;
-        out << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms,seed,psk_order,fir_order,filter_method,bandwidth,phase_deg,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols,course_window_target,sync_mode,step_deg,drift_hz_s,noise_deg_sqrt_ms,pll_kp,pll_ki,fading,rf_mhz,speed_kmh,k_db,doppler_hz\n";
+        out << "fs_hz,eb_n0_db,bits,errors,ber,zero_error_upper95,ideal_bpsk,elapsed_ms,seed,psk_order,fir_order,filter_method,bandwidth,phase_deg,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols,course_window_target,sync_mode,step_deg,drift_hz_s,noise_deg_sqrt_ms,pll_kp,pll_ki,fading,rf_mhz,speed_kmh,k_db,doppler_hz,fir_path,fir_block_samples\n";
         for (const auto& p : sweep_.points) {
             out << p.sampleRate << ',' << p.ebN0Db << ',' << p.bits << ',' << p.errors << ',' << p.ber << ',';
             if (p.errors == 0) out << p.zeroErrorUpper95;
@@ -349,7 +353,7 @@ void Window::exportCsv()
                 << ',' << cfg.channel.frameDelaySymbols << ',' << cfg.courseWindowTarget
                 << ',' << carrierJson(cfg.carrier).value("mode").toString() << ',' << cfg.carrier.jumpDeg
                 << ',' << cfg.carrier.driftHzPerS << ',' << cfg.carrier.noiseDeg
-                << ',' << cfg.carrier.kp << ',' << cfg.carrier.ki << radioFields(cfg.channel.radio) << '\n';
+                << ',' << cfg.carrier.kp << ',' << cfg.carrier.ki << radioFields(cfg.channel.radio) << firFields(cfg) << '\n';
         }
     } else {
         const auto& run = observations_.run;
@@ -362,8 +366,8 @@ void Window::exportCsv()
             .arg(cfg.channel.fadeDepth).arg(cfg.recoverSync).arg(cfg.backend == psk::Backend::cuda ? "CUDA" : "CPU")
             .arg(cfg.channel.frameDelaySymbols).arg(carrierJson(cfg.carrier).value("mode").toString())
             .arg(cfg.carrier.jumpDeg).arg(cfg.carrier.driftHzPerS).arg(cfg.carrier.noiseDeg)
-            .arg(cfg.carrier.kp).arg(cfg.carrier.ki).arg(radioFields(cfg.channel.radio));
-        out << "domain,node,index,x,x_unit,i,q,magnitude,phase_deg,target,fs_hz,fir_order,filter_method,bandwidth,course_window_target,psk_order,awgn,eb_n0_db,seed,phase_deg_tx,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols,sync_mode,step_deg,drift_hz_s,noise_deg_sqrt_ms,pll_kp,pll_ki,fading,rf_mhz,speed_kmh,k_db,doppler_hz\n";
+            .arg(cfg.carrier.kp).arg(cfg.carrier.ki).arg(radioFields(cfg.channel.radio)+firFields(cfg));
+        out << "domain,node,index,x,x_unit,i,q,magnitude,phase_deg,target,fs_hz,fir_order,filter_method,bandwidth,course_window_target,psk_order,awgn,eb_n0_db,seed,phase_deg_tx,cfo_hz,delay_symbols,clock_ppm,echo_gain,echo_samples,fade_depth,sync,backend,frame_delay_symbols,sync_mode,step_deg,drift_hz_s,noise_deg_sqrt_ms,pll_kp,pll_ki,fading,rf_mhz,speed_kmh,k_db,doppler_hz,fir_path,fir_block_samples\n";
         for (std::size_t node = 0; node < psk::courseNodeCodes.size(); ++node) {
             const auto& waveform = observations_.waveform(node);
             const auto code = psk::courseNodeCodes[node];

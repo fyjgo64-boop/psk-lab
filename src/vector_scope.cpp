@@ -415,7 +415,8 @@ void VectorCanvas::drawIQ(QPainter& p,QRectF rect)
             if (!s.fftSize) {
                 const double at=double(i+v.samples_.first);
                 const bool tx=v.samples_.source==s.shapedNode();
-                if (std::abs(at-(tx?d.nominalSample:d.sampleIndex))<=.5) {
+                const auto delay=v.samples_.source==psk::SignalNode::channel ? s.receiverDelay : 0.;
+                if (std::abs(at-(tx?d.nominalSample:d.sampleIndex-delay))<=.5) {
                     p.setBrush(Qt::NoBrush);p.setPen(gold);p.drawEllipse(pt,5,5);
                 }
             }

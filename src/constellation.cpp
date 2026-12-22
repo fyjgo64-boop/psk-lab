@@ -30,9 +30,9 @@ Constellation measureConstellation(const SignalSnapshot& data, SignalNode node, 
         auto observed = fft ? point.beforeEqualization : point.received;
         if (raw) {
             // Same clock and interpolation as the corresponding eye centre.
-            const double at = (timed ? point.sampleIndex : point.nominalSample) - raw->firstSample;
+            const double at = (timed ? point.sampleIndex : point.nominalSample+(tx ? 0. : data.receiverDelay)) - raw->firstSample;
             if (!std::isfinite(at) || at < 0 || at > double(raw->samples.size() - 1)) continue;
-            observed = interpolate(raw->samples, at);
+            observed = data.mode==SignalMode::passbandPsk ? interpolate(raw->samples,at) : bandlimitedSample(raw->samples,at);
         }
         if (!std::isfinite(observed.real()) || !std::isfinite(observed.imag())) continue;
         result.groups[m].push_back({i, observed});
@@ -125,7 +125,8 @@ SampleWindow vectorWindow(const SignalSnapshot& s,std::size_t decision,SignalNod
     const auto* signal=s.waveform(source);
     if (!signal || decision>=s.decisions.size() || signal->samples.empty()) return {};
     const auto& p=s.decisions[decision];
-    const auto at=!s.fftSize && source==s.shapedNode() ? p.nominalSample : p.sampleIndex;
+    const auto at=!s.fftSize && source==s.shapedNode() ? p.nominalSample :
+        p.sampleIndex-(source==SignalNode::channel?s.receiverDelay:0.);
     if (!std::isfinite(at) || at<double(signal->firstSample)) return {};
     const auto center=std::size_t(at)-signal->firstSample;
     if (center>=signal->samples.size()) return {};

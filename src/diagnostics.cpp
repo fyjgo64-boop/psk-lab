@@ -220,6 +220,7 @@ void simulationFailure(const char* stage, const QString& message, const psk::Con
     failure(stage, message, {{"psk_order", static_cast<int>(cfg.modulation)}, {"sample_rate_hz", cfg.sampleRate},
         {"backend", cfg.backend == psk::Backend::cuda ? "CUDA" : "CPU"}, {"filter_order", cfg.filterOrder},
         {"filter_method", static_cast<int>(cfg.filterMethod)}, {"bandwidth", cfg.bandwidth}, {"sync", cfg.recoverSync},
+        {"fir_path",int(cfg.firPath)},{"fir_block_size",int(cfg.blockSize)},
         {"eb_n0_db", c.ebN0Db}, {"noise", c.noise}, {"seed", QString::number(c.seed)}, {"phase_deg", c.phaseDegrees},
         {"offset_hz", c.frequencyHz}, {"delay_symbols", c.delaySymbols}, {"frame_delay_symbols", c.frameDelaySymbols},
         {"radio",m8::radioJson(c.radio)}, {"clock_ppm", c.clockPpm}, {"echo_gain", c.echoGain}, {"echo_samples", c.echoSamples}, {"fade_depth", c.fadeDepth},

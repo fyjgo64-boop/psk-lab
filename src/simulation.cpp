@@ -1,4 +1,5 @@
 #include "psklab/simulation.hpp"
+#include "telegram.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -12,7 +13,7 @@
 namespace psk {
 namespace {
 
-constexpr int pilotCount = 64;
+constexpr int pilotCount = passbandPreamble;
 
 unsigned gray(unsigned value)
 {
@@ -72,20 +73,24 @@ struct Acquisition {
     double phaseStep = 0;
 };
 
+Signal preamble(Psk modulation)
+{
+    return modulateBits(randomBits(pilotCount * bitsPerSymbol(modulation), 0x50973), modulation);
+}
+
 double correlationScore(Complex sum, double energy, int length)
 {
     const double denominator = std::sqrt(energy * length);
     return denominator > 1e-12 ? std::abs(sum) / denominator : 0;
 }
 
-Acquisition acquire(const Signal& signal, const Signal& training, int sps)
+Acquisition acquire(const Signal& signal, const Signal& training, int sps, bool recording, double latency)
 {
     constexpr int trim = 5;
     Acquisition best;
     const double center = (sps - 1) * 0.5;
     std::array<Complex, pilotCount> correlations{};
-    for (int delta = -sps; delta <= (2 * maxFrameDelaySymbols + 1) * sps; ++delta) {
-        const double delay = delta * 0.5;
+    const auto check = [&](double delay) {
         Complex phaseDifference{};
         double energy = 0;
         for (int k = trim; k < pilotCount - trim; ++k) {
@@ -96,7 +101,16 @@ Acquisition acquire(const Signal& signal, const Signal& training, int sps)
                 phaseDifference += sample * std::conj(correlations[k - 1]);
             }
         }
-        const double phaseStep = std::arg(phaseDifference);
+        double phaseStep = std::arg(phaseDifference);
+        if (recording) {
+            // Refine the one-symbol CFO estimate with a longer baseline.
+            // First remove the coarse phase, so the 8-symbol lag is unambiguous.
+            constexpr int lag = 8;
+            Complex delta{};
+            for (int k = trim + lag; k < pilotCount - trim; ++k)
+                delta += correlations[k] * std::conj(correlations[k-lag]);
+            phaseStep += std::arg(delta * std::polar(1., -lag*phaseStep))/lag;
+        }
         Complex sum{};
         for (int k = trim; k < pilotCount - trim; ++k) {
             sum += correlations[k] * std::polar(1.0, -phaseStep * k);
@@ -105,6 +119,20 @@ Acquisition acquire(const Signal& signal, const Signal& training, int sps)
         if (score > best.correlation) {
             best = {score, delay, std::arg(sum), phaseStep};
         }
+    };
+    if (recording) {
+        // Unknown leading noise/silence. Search the recording on a quarter-T
+        // grid, then refine the winning peak at half-sample resolution.
+        const double end = double(signal.size()) - (pilotCount-.5)*sps;
+        for (double delay = -.5*sps; delay <= end; delay += .25*sps) check(delay);
+        const auto coarse = best.delay;
+        for (int d = -sps; d <= sps; ++d) {
+            const double delay = coarse + d*.5;
+            if (delay >= -.5*sps && delay <= end) check(delay);
+        }
+    } else {
+        for (int delta = -sps; delta <= (2 * maxFrameDelaySymbols + 1) * sps; ++delta)
+            check(latency+delta * .5);
     }
     return best;
 }
@@ -132,21 +160,27 @@ void measureAcquisition(SyncResult& sync, const Acquisition& acquisition, const 
     }
 }
 
-void recover(Run& run, const Signal& training)
+void recover(Run& run, const Signal& training, std::size_t fixedBits)
 {
     const auto& reception = run.nodes[static_cast<std::size_t>(Node::rxLowPass)];
     const int sps = run.samplesPerSymbol;
     const int width = bitsPerSymbol(run.config.modulation);
-    const std::size_t dataSymbols = (run.sent.size() + width - 1) / width;
+    std::size_t wanted = run.telegram ? telegramHeaderBits : fixedBits;
     const double center = (sps - 1) * 0.5;
     Acquisition acquisition;
-    if (!training.empty()) {
-        acquisition = acquire(reception, training, sps);
+    // The message path preserves all three causal FIR transients. A
+    // nominal receiver knows the specified filter delays, never the path.
+    const double latency=run.config.firPath!=FirPath::aligned ? 1.5*run.config.filterOrder : 0.;
+    acquisition.delay=latency;
+    const bool feedback = !training.empty() && (!run.telegram || run.config.carrier.mode==SyncMode::closed);
+    if (feedback) {
+        acquisition = acquire(reception, training, sps, run.telegram.has_value(),latency);
         run.sync.pilotCorrelation = acquisition.correlation;
         measureAcquisition(run.sync, acquisition, reception, training, sps);
         run.sync.frequencyHz = acquisition.phaseStep * baud / (2 * pi);
-        run.sync.frameStartSymbols = static_cast<int>(std::lround(acquisition.delay / sps));
-        run.sync.delaySymbols = acquisition.delay / sps - run.sync.frameStartSymbols;
+        const double origin=(acquisition.delay-latency)/sps;
+        run.sync.frameStartSymbols = static_cast<int>(std::lround(origin));
+        run.sync.delaySymbols = origin - run.sync.frameStartSymbols;
         run.sync.initialPhaseDegrees = acquisition.phase * 180 / pi;
     }
     double delay = acquisition.delay;
@@ -158,26 +192,41 @@ void recover(Run& run, const Signal& training)
     c.hz=physical.frequencyHz;
     c.phaseDeg=physical.phaseDegrees;
     c.clockPpm=physical.clockPpm;
-    if(!training.empty()) c.mode=SyncMode::closed;
+    if(feedback) c.mode=SyncMode::closed;
     else if(c.hz!=0 || c.phaseDeg!=0 || c.clockPpm!=0) c.mode=SyncMode::open;
     LockDetector detector(run.carrier,c,acquisition.correlation,run.sync.frequencyHz,true);
-    for (std::size_t symbol = 0; symbol < dataSymbols; ++symbol) {
+    if (run.telegram) {
+        if (feedback && !run.sync.locked) {
+            run.carrier.acquisitionFailed=true;
+            return;
+        }
+        run.telegram->status=TelegramStatus::truncated;
+    }
+    for (std::size_t symbol = 0; run.received.size() < wanted; ++symbol) {
         const double time = (symbol + run.trainingSymbols) * sps + center + delay;
+        // interpolate() zero-extends waveforms for plotting. A missing
+        // decision in an actual recording must never become a received bit.
+        if (run.telegram && (time < 0 || time-run.config.filterOrder >
+            double(run.nodes[std::size_t(Node::channel)].size())-1)) return;
         const Complex rotation = std::polar(1.0, -phase);
         const Complex sample = interpolate(reception, time) * rotation;
         const unsigned decision = pskDecision(sample, run.config.modulation);
         run.constellation.push_back(sample);
         run.decisionSample.push_back(time);
         run.decisionRotation.push_back(rotation);
-        for (int b = width - 1; b >= 0 && run.received.size() < run.sent.size(); --b) {
+        for (int b = width - 1; b >= 0 && run.received.size() < wanted; --b) {
             run.received.push_back(static_cast<std::uint8_t>((decision >> b) & 1));
+        }
+        if (run.telegram && run.received.size()==telegramHeaderBits) {
+            wanted = telegram::readHeader(run.received,*run.telegram);
+            if (!wanted) return;
         }
         if (c.mode!=SyncMode::ideal) {
             const Complex ideal = pskSymbol(decision, run.config.modulation);
             // A decision-directed Costas loop corrects the residual carrier rotation.
             const double phaseError = std::arg(sample * std::conj(ideal));
-            detector.updatePsk(symbol+1,phaseError,speed*baud/(2*pi),phase,std::abs(sample),delay);
-            if(training.empty()) continue;
+            detector.updatePsk(symbol+1,phaseError,speed*baud/(2*pi),phase,std::abs(sample),delay-latency);
+            if(!feedback) continue;
             speed = std::clamp(speed + c.ki * phaseError, -1.45, 1.45);
             phase = std::remainder(phase + speed + c.kp * phaseError, 2 * pi);
             const Complex early = interpolate(reception, time - sps * 0.18);
@@ -186,9 +235,10 @@ void recover(Run& run, const Signal& training)
             timingVelocity = std::clamp(timingVelocity + sps * 0.00075 * timingError, -0.003 * sps, 0.003 * sps);
             delay += timingVelocity + sps * 0.047 * timingError;
             run.sync.phaseErrorDegrees.push_back(phaseError * 180 / pi);
-            run.sync.timingOffsetSymbols.push_back(delay / sps);
+            run.sync.timingOffsetSymbols.push_back((delay-latency) / sps);
         }
     }
+    if (run.telegram) telegram::readBody(run.received,*run.telegram);
 }
 
 void measureDecisions(Run& run, const Signal& symbols, std::size_t firstData)
@@ -196,7 +246,9 @@ void measureDecisions(Run& run, const Signal& symbols, std::size_t firstData)
     Complex gain{};
     double topOfZero = -std::numeric_limits<double>::infinity();
     double bottomOfOne = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < run.constellation.size(); ++i) {
+    const auto count = std::min(run.constellation.size(),symbols.size()-firstData);
+    if (!count) return;
+    for (std::size_t i = 0; i < count; ++i) {
         const auto ideal = symbols[i + firstData];
         const auto actual = run.constellation[i];
         gain += actual * std::conj(ideal);
@@ -205,7 +257,6 @@ void measureDecisions(Run& run, const Signal& symbols, std::size_t firstData)
             else topOfZero = std::max(topOfZero, actual.real());
         }
     }
-    const auto count = run.constellation.size();
     gain /= static_cast<double>(count);
     run.decisionGain = gain;
     if (std::abs(gain) > 1e-10) {
@@ -288,7 +339,53 @@ Bits randomBits(std::size_t count, std::uint64_t seed)
     return bits;
 }
 
-Run simulate(const Configuration& config, const Bits& payload)
+PassbandReceiver receiverPreset(const Configuration& c)
+{
+    return {c.sampleRate,c.filterOrder,c.bandwidth,c.filterMethod,c.courseWindowTarget,
+            c.modulation,c.backend,c.recoverSync ? SyncMode::closed : c.carrier.mode,c.carrier.kp,c.carrier.ki,
+            c.firPath==FirPath::blocked ? c.blockSize : 0};
+}
+
+namespace {
+
+void makeFilters(Run& run)
+{
+    const auto& c=run.config;
+    run.lpfSpec = {FilterKind::lowPass,c.filterMethod,c.filterOrder,double(c.sampleRate),
+                   carrierHz,c.bandwidth,c.courseWindowTarget};
+    run.bpfSpec = run.lpfSpec;
+    run.bpfSpec.kind = FilterKind::bandPass;
+    run.lpf = designFir(run.lpfSpec);
+    run.bpf = designFir(run.bpfSpec);
+}
+
+Signal filterStage(Run& run, const Signal& input, int stage)
+{
+    const auto& c=run.config;
+    const auto& taps=stage==1 ? run.bpf : run.lpf;
+    switch (c.firPath) {
+    case FirPath::causal: return convolve(input,taps,c.backend);
+    case FirPath::blocked: return convolveBlocks(input,taps,c.backend,c.blockSize);
+    case FirPath::aligned:
+        return alignedFir(input,taps,c.backend,c.captureFir ? &run.firBeforeAlignment[stage] : nullptr);
+    }
+    throw std::invalid_argument("unknown FIR mode");
+}
+
+void demodulate(Run& run, const Signal& training, std::size_t fixedBits)
+{
+    auto& [base, shaped, transmitted, received, bandpassed, mixed, restored] = run.nodes;
+    const auto backend = run.config.backend;
+    bandpassed = filterStage(run,received,1);
+    mixed = bandpassed;
+    const double cycles=double(carrierHz)/run.config.sampleRate;
+    // Match the nominal LO phase at the centre of the causal band-pass FIR.
+    mix(mixed, cycles, run.config.firPath==FirPath::aligned ? 0. : -pi*cycles*run.config.filterOrder, true, backend);
+    restored = filterStage(run,mixed,2);
+    recover(run,training,fixedBits);
+}
+
+Run simulateBurst(const Configuration& config, const Bits& payload, bool framed)
 {
     validate(config, payload);
     const auto start = std::chrono::steady_clock::now();
@@ -301,18 +398,12 @@ Run simulate(const Configuration& config, const Bits& payload)
     const auto backend = config.backend;
     const auto& channel = config.channel;
 
-    run.lpfSpec = {FilterKind::lowPass, config.filterMethod, config.filterOrder, fs,
-                   carrierHz, config.bandwidth, config.courseWindowTarget};
-    run.bpfSpec = run.lpfSpec;
-    run.bpfSpec.kind = FilterKind::bandPass;
-    run.lpf = designFir(run.lpfSpec);
-    run.bpf = designFir(run.bpfSpec);
+    makeFilters(run);
 
     auto symbols = modulateBits(run.sent, config.modulation);
     Signal training;
-    if (config.recoverSync || config.carrier.mode==SyncMode::closed) {
-        training = modulateBits(randomBits(pilotCount * bitsPerSymbol(config.modulation), 0x50973),
-                                config.modulation);
+    if (framed || config.recoverSync || config.carrier.mode==SyncMode::closed) {
+        training = preamble(config.modulation);
         symbols.insert(symbols.begin(), training.begin(), training.end());
         run.trainingSymbols = pilotCount;
     }
@@ -321,7 +412,7 @@ Run simulate(const Configuration& config, const Bits& payload)
     for (const auto symbol : symbols) {
         base.insert(base.end(), run.samplesPerSymbol, symbol);
     }
-    shaped = alignedFir(base, run.lpf, backend);
+    shaped = filterStage(run,base,0);
     transmitted = shaped;
     mix(transmitted, carrierHz / fs, 0, false, backend);
 
@@ -333,7 +424,7 @@ Run simulate(const Configuration& config, const Bits& payload)
         const double added = std::max(0.0, (shaped.size() + delay) * clock - shaped.size());
         received.resize(shaped.size() + static_cast<std::size_t>(std::ceil(added)));
         for (std::size_t n = 0; n < received.size(); ++n) {
-            received[n] = interpolate(shaped, n / clock - delay);
+            received[n] = bandlimitedSample(shaped, n / clock - delay);
         }
         // Apply the stochastic and step terms before the real passband mixer.
         // The course channel below already supplies phase, CFO and clock skew.
@@ -341,16 +432,20 @@ Run simulate(const Configuration& config, const Bits& payload)
         extra.phaseDeg=extra.hz=extra.clockPpm=0;
         BurstOscillator oscillator(extra,fs,channel.seed);
         oscillator.apply(received,0,static_cast<std::size_t>(std::max(0.,std::round(
-            ((run.trainingSymbols+8)*run.samplesPerSymbol+delay)*clock))));
+            ((run.trainingSymbols+8)*run.samplesPerSymbol+delay+
+             (config.firPath==FirPath::aligned ? 0. : .5*config.filterOrder))*clock))));
         // A complex path rotates the envelope, before conversion to a real RF waveform.
         channel.radio.apply(received,fs,channel.seed,0);
-        mix(received, (carrierHz + channel.frequencyHz) / fs,
+        // A sampling clock mismatch scales the measured carrier as well as
+        // the envelope. The separate start-of-frame offset shifts its epoch.
+        mix(received, (carrierHz + channel.frequencyHz) / (fs*clock),
             channel.phaseDegrees * pi / 180, false, backend);
     } else {
         received = transmitted;
     }
     if (channel.echoGain != 0) {
         const auto delay = static_cast<std::size_t>(channel.echoSamples);
+        if (config.firPath!=FirPath::aligned) received.resize(received.size()+delay);
         for (std::size_t n = received.size(); n > delay;) {
             --n;
             received[n] += channel.echoGain * received[n - delay];
@@ -368,18 +463,86 @@ Run simulate(const Configuration& config, const Bits& payload)
         run.noiseDeviation = std::sqrt(eb / (2 * std::pow(10.0, channel.ebN0Db / 10)));
         addNoise(received, run.noiseDeviation, channel.seed, false, backend);
     }
-    bandpassed = alignedFir(received, run.bpf, backend);
-    mixed = bandpassed;
-    mix(mixed, carrierHz / fs, 0, true, backend);
-    restored = alignedFir(mixed, run.lpf, backend);
-    recover(run, training);
+    if (framed) {
+        auto rx = receiveTelegram(receiverPreset(config),std::move(received));
+        // Rejoin the two sides only for instruments and error measurement.
+        for (std::size_t i=0; i<3; ++i) rx.nodes[i]=std::move(run.nodes[i]);
+        rx.sent=std::move(run.sent);
+        rx.config=config;
+        rx.config.recoverSync=rx.carrier.settings.mode==SyncMode::closed;
+        // Attach injected settings for post-run diagnostics only.
+        rx.carrier.settings.hz=channel.frequencyHz;
+        rx.carrier.settings.phaseDeg=channel.phaseDegrees;
+        rx.carrier.settings.clockPpm=channel.clockPpm;
+        rx.carrier.settings.jumpDeg=config.carrier.jumpDeg;
+        rx.carrier.settings.driftHzPerS=config.carrier.driftHzPerS;
+        rx.carrier.settings.noiseDeg=config.carrier.noiseDeg;
+        rx.noiseDeviation=run.noiseDeviation;
+        run=std::move(rx);
+    } else {
+        // The syllabus fixes BCD to 16 bits. A BER trial specifies its
+        // observation length separately; neither is a variable-length packet.
+        demodulate(run,training,payload.empty() ? 16 : payload.size());
+    }
     measureDecisions(run, symbols, training.size());
-    run.bitErrors = countErrors(run.sent, run.received, backend);
+    if (run.sent.size()==run.received.size())
+        run.bitErrors = countErrors(run.sent, run.received, backend);
+    else
+        for (std::size_t i=0;i<std::min(run.sent.size(),run.received.size());++i)
+            run.bitErrors += run.sent[i]!=run.received[i];
     run.recoveredId = payload.empty() ? decodeBcd(run.received) : std::string{};
     run.gpuBytes = devicePeak();
     run.milliseconds = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - start).count();
     return run;
+}
+
+} // namespace
+
+Run simulate(const Configuration& config, const Bits& payload)
+{
+    return simulateBurst(config,payload,false);
+}
+
+Run simulateTelegram(const Configuration& config, const std::vector<std::uint8_t>& payload,
+                     bool binary, std::uint8_t sequence)
+{
+    auto causal=config;
+    if (causal.firPath==FirPath::aligned) causal.firPath=FirPath::causal;
+    return simulateBurst(causal,telegram::encode(payload,binary,sequence),true);
+}
+
+Run receiveTelegram(const PassbandReceiver& preset, Signal recording)
+{
+    Run rx;
+    auto& c = rx.config;
+    c.studentId.clear();
+    c.channel.noise=false;
+    c.sampleRate=preset.sampleRate;
+    c.filterOrder=preset.filterOrder;
+    c.filterMethod=preset.method;
+    c.courseWindowTarget=preset.courseWindowTarget;
+    c.bandwidth=preset.bandwidth;
+    c.modulation=preset.modulation;
+    c.backend=preset.backend;
+    c.firPath=preset.blockSize ? FirPath::blocked : FirPath::causal;
+    c.blockSize=preset.blockSize;
+    c.carrier.mode=preset.mode;
+    c.carrier.kp=preset.kp;
+    c.carrier.ki=preset.ki;
+    c.recoverSync=preset.mode==SyncMode::closed;
+    validate(c,{});
+    if (recording.size()>std::size_t(c.sampleRate)*60 ||
+        std::any_of(recording.begin(),recording.end(),[](Complex v){
+            return !std::isfinite(v.real()) || v.imag()!=0;
+        })) throw std::invalid_argument("expected up to 60 seconds of real passband samples");
+    rx.samplesPerSymbol=c.sampleRate/baud;
+    rx.trainingSymbols=pilotCount;
+    rx.telegram.emplace();
+    makeFilters(rx);
+    rx.nodes[std::size_t(Node::channel)]=std::move(recording);
+    demodulate(rx,preamble(preset.modulation),0);
+    return rx;
 }
 
 Signal channelNoise(const Run& run)
@@ -401,6 +564,36 @@ Signal reconstructedSymbols(const Run& run)
     return restored;
 }
 
+namespace {
+
+Signal frameDft(const Signal& frame)
+{
+    // Bluestein's identity computes the exact N-point grid for arbitrary
+    // frame lengths. Padding the frame itself would change the line spacing.
+    const auto n=frame.size();
+    if (n<256) return dft(frame);
+    std::size_t m=1;
+    while (m<2*n-1) m*=2;
+    Signal a(m),b(m);
+    const auto chirp=[n](std::size_t k) {
+        return std::polar(1.,pi*double((std::uint64_t(k)*k)%(2*n))/n);
+    };
+    for (std::size_t i=0; i<n; ++i) {
+        b[i]=chirp(i);
+        if (i) b[m-i]=b[i];
+        a[i]=frame[i]*std::conj(b[i]);
+    }
+    fft(a);
+    fft(b);
+    for (std::size_t i=0; i<m; ++i) a[i]*=b[i];
+    fft(a,true);
+    a.resize(n);
+    for (std::size_t i=0; i<n; ++i) a[i]*=std::conj(chirp(i));
+    return a;
+}
+
+} // namespace
+
 PassbandSpectrumStudy studyPassbandSpectra(const Run& run)
 {
     const double fs = run.config.sampleRate;
@@ -414,7 +607,7 @@ PassbandSpectrumStudy studyPassbandSpectra(const Run& run)
     study.finiteFrame = {std::move(samples.hz), std::move(samples.amplitude)};
 
     // One unpadded frame is one period. Its DFT divided by N gives the Fourier series coefficients.
-    const auto coefficients = dft(frame);
+    const auto coefficients = frameDft(frame);
     const auto length = coefficients.size();
     const auto half = static_cast<std::ptrdiff_t>(length / 2);
     study.periodicLines.hz.reserve(length);
@@ -432,7 +625,7 @@ PassbandSpectrumStudy studyPassbandSpectra(const Run& run)
     const auto margin = run.lpf.size() - 1;
     Signal pulse(width + 2 * margin);
     std::fill_n(pulse.begin() + static_cast<std::ptrdiff_t>(margin), width, Complex{1, 0});
-    pulse = alignedFir(pulse, run.lpf, Backend::cpu);
+    pulse = run.config.firPath==FirPath::aligned ? alignedFir(pulse,run.lpf,Backend::cpu) : convolve(pulse,run.lpf,Backend::cpu);
     mix(pulse, carrierHz / fs, -2 * pi * carrierHz / fs * margin, false, Backend::cpu);
     auto pulseResponse = spectrum(pulse, fs, true, Backend::cpu, true);
     // Independent equiprobable ±1 symbols have zero mean and unit variance. Average over a symbol.

@@ -1,0 +1,1 @@
+FIR 192 combinations, peak absolute error 1.66673e-15, aligned tone error 5.1827e-05

@@ -704,6 +704,7 @@ static int runLab(QApplication& app)
     }
     Window window;
     window.show();
+    if (arguments.value(1)=="--test-passband-dsp") return checkPassbandDsp(window,arguments.value(2));
     if (arguments.value(1)=="--test-business-symbols")
         return checkBusinessSymbols(window,arguments.value(2),arguments.value(3),arguments.value(4));
     if (arguments.value(1) == "--test-channel-ui") return checkSharedChannel(window,arguments.value(2),arguments.value(3),arguments.value(4)=="adaptive");

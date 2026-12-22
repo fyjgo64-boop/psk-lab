@@ -6,6 +6,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -241,21 +242,108 @@ Signal convolve(const Signal& signal, const std::vector<double>& taps, Backend b
     return output;
 }
 
-Signal alignedFir(const Signal& signal, const std::vector<double>& taps, Backend backend)
+FirStream::FirStream(std::vector<double> taps, Backend backend)
+    : taps_(std::move(taps)),backend_(backend)
+{
+    if (taps_.empty()) throw std::invalid_argument("missing FIR taps");
+}
+
+Signal FirStream::push(const Signal& input)
+{
+    if (input.empty()) return {};
+    auto output=convolve(input,taps_,backend_);
+    // Include *all* outstanding contributions before splitting. A block
+    // may be shorter than the impulse response or even one sample long.
+    for (std::size_t i=0;i<pending_.size();++i) output[i]+=pending_[i];
+    pending_.assign(output.begin()+input.size(),output.end());
+    output.resize(input.size());
+    return output;
+}
+
+Signal FirStream::finish()
+{
+    Signal last;
+    last.swap(pending_);
+    return last;
+}
+
+Signal convolveBlocks(const Signal& signal, const std::vector<double>& taps,
+                      Backend backend, std::size_t blockSize)
+{
+    if (!blockSize) throw std::invalid_argument("zero FIR block size");
+    if (signal.empty() || taps.empty()) return {};
+    FirStream filter(taps,backend);
+    Signal output;
+    output.reserve(signal.size()+taps.size()-1);
+    for (std::size_t i=0;i<signal.size();) {
+        const auto count=std::min(blockSize,signal.size()-i);
+        auto part=filter.push(Signal(signal.begin()+i,signal.begin()+i+count));
+        output.insert(output.end(),part.begin(),part.end());
+        i+=count;
+    }
+    const auto tail=filter.finish();
+    output.insert(output.end(),tail.begin(),tail.end());
+    return output;
+}
+
+Signal alignedFir(const Signal& signal, const std::vector<double>& taps, Backend backend, Signal* fullOutput)
 {
     auto full = convolve(signal, taps, backend);
+    if (fullOutput) *fullOutput=full;
     if (full.empty()) {
         return {};
     }
     const std::size_t order = taps.size() - 1;
     const auto first = full.begin() + static_cast<std::ptrdiff_t>(order / 2);
     if (order % 2 != 0) {
-        // Removing the integer and fractional parts of the group delay keeps the time grid fixed.
-        for (auto it = first; it != first + static_cast<std::ptrdiff_t>(signal.size()); ++it) {
-            *it = (*it + *(it + 1)) * 0.5;
-        }
+        // A two-point average multiplies the response by cos(omega/2).
+        // Evaluate the unmodified full output at the true half-sample grid.
+        Signal aligned(signal.size());
+        for (std::size_t n=0;n<aligned.size();++n)
+            aligned[n]=bandlimitedSample(full,n+.5*order);
+        return aligned;
     }
     return Signal(first, first + static_cast<std::ptrdiff_t>(signal.size()));
+}
+
+Complex bandlimitedSample(const Signal& signal, double index)
+{
+    // Both packet waveforms use |f| <= 0.3125 Fs. Linear interpolation at
+    // half a sample attenuates the band edge by cos(0.3125 pi). Use a
+    // normalized Blackman-windowed sinc bank and an exact integer bypass.
+    constexpr int radius=16, phases=1024;
+    if (signal.empty() || !std::isfinite(index) || index<=-radius || index>=double(signal.size())+radius)
+        return {};
+    const auto pos=std::ptrdiff_t(std::floor(index));
+    const auto phase=int((index-pos)*phases+.5);
+    if (!phase || phase==phases) {
+        const auto i=std::size_t(pos+(phase==phases));
+        return i<signal.size()?signal[i]:Complex{};
+    }
+    using Taps=std::array<double,2*radius>;
+    static const auto bank=[=] {
+        std::vector<Taps> weights(phases);
+        for (int p=1;p<phases;++p) {
+            double sum=0;
+            for (int j=0;j<2*radius;++j) {
+                const double x=pi*(j-radius+1-double(p)/phases);
+                const double w=.42+.5*std::cos(x/radius)+.08*std::cos(2*x/radius);
+                sum+=weights[p][j]=w*std::sin(x)/x;
+            }
+            for (auto& h:weights[p]) h/=sum;
+        }
+        return weights;
+    }();
+    const auto start=pos-radius+1;
+    const int begin=int(std::max<std::ptrdiff_t>(0,-start));
+    const int end=int(std::min<std::ptrdiff_t>(2*radius,std::ptrdiff_t(signal.size())-start));
+    double real=0,imag=0;
+    const auto& taps=bank[phase];
+    for (int j=begin;j<end;++j) {
+        real+=signal[start+j].real()*taps[j];
+        imag+=signal[start+j].imag()*taps[j];
+    }
+    return {real,imag};
 }
 
 Complex interpolate(const Signal& signal, double index)

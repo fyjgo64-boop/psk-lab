@@ -1,4 +1,5 @@
 #include "signal_ui_check.hpp"
+#include "fir_inspector.hpp"
 #include "diagnostics.hpp"
 #include "replay.hpp"
 #include "live_page.hpp"
@@ -335,6 +336,95 @@ int checkAutoBitrate(Window& window, const QString& directory, const QString& vi
     const auto last = completed.last().toObject();
     if (!last.value("duration_reached").toBool() || position < durationSeconds * 1000000LL || last.contains("video_bitrate_change")
         || last.contains("auto_video_bitrate_limit_kbps") || last.value("requested_video_kbps").toInt() != 2200) return fail(11);
+    return 0;
+}
+
+int checkPassbandDsp(Window& window,const QString& directory)
+{
+    QTemporaryDir scratch;
+    if (!scratch.isValid()) return 1;
+    const QDir output(directory.isEmpty()?scratch.path():directory);
+    if (!output.mkpath(".")) return 2;
+    const auto save=[&](QString name){
+        QApplication::processEvents();
+        return directory.isEmpty() || window.grab().save(output.filePath(name+".png"));
+    };
+    const auto select=[&](QPushButton* button,QString path){
+        QTimer::singleShot(0,&window,[path]{
+            if (auto* dialog=qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+                dialog->selectFile(path);
+                QMetaObject::invokeMethod(dialog,"accept",Qt::DirectConnection);
+            }
+        });
+        button->click();
+    };
+    if (!waitFor([&]{return window.hasRun();})) return 3;
+    auto* run=control<QPushButton>(window,"run");
+    const auto done=[&]{return waitFor([&]{return run->isEnabled();});};
+    control<QPushButton>(window,"courseFirInspector")->click();
+    auto* stage=control<QComboBox>(window,"firStage");
+    auto* axis=control<QComboBox>(window,"firAxis");
+    auto* index=control<QSpinBox>(window,"firSample");
+    auto* table=control<QTableWidget>(window,"firProducts");
+    auto* sum=control<QLabel>(window,"firSum");
+    auto* path=control<QComboBox>(window,"courseFirPath");
+    if (!table->isVisible() || table->rowCount()!=129 || index->maximum()!=767 || !save("equal-length")) return 4;
+    const auto exportNodes=[&](const QString& name) {
+        if (directory.isEmpty()) return true;
+        const auto target=output.absoluteFilePath(name+".csv");
+        if (QFileInfo::exists(target)) return false;
+        select(control<QPushButton>(window,"courseExportCsv"),target);
+        return QFileInfo(target).size()>0;
+    };
+    if (!exportNodes("aligned")) return 20;
+    control<QComboBox>(window,"courseFirOrder")->setCurrentIndex(4);
+    path->setCurrentIndex(2);
+    if (!done()) return 5;
+    if (!exportNodes("blocked")) return 21;
+    for (int s=0;s<3;++s) {
+        stage->setCurrentIndex(s);
+        const int length=640+127*s;
+        if (table->rowCount()!=128 || index->maximum()!=length+126) return 6;
+        index->setValue(0);
+        control<QPushButton>(window,"firBlockEdge")->click();
+        if (index->value()!=64 || !table->item(1,1)->text().contains("块1")) return 7;
+        control<QPushButton>(window,"firTail")->click();
+        if (index->value()!=length || !table->item(0,1)->text().contains("补零")) return 8;
+        for (int n:{0,64,length-1,length,length+126}) {
+            index->setValue(n);
+            if (!sum->property("residual").isValid() || sum->property("residual").toDouble()>1.e-10) return 9;
+        }
+    }
+    axis->setCurrentIndex(1);
+    index->setValue(192);
+    if (!save("blocked-fir") || !static_cast<FirInspector*>(stage->parentWidget())->save(output.filePath("products.csv"))) return 10;
+    control<QComboBox>(window,"courseSyncMode")->setCurrentIndex(2);
+    if (!done()) return 11;
+    auto* source=control<QComboBox>(window,"courseSource");
+    auto* message=control<QLineEdit>(window,"courseMessage");
+    auto* delivered=control<QLineEdit>(window,"courseDelivery");
+    message->setText("传感器 07 温度 25.6°C");
+    source->setCurrentIndex(1);
+    if (!done() || !delivered->text().endsWith(message->text()) || !save("message")) return 12;
+    if (!exportNodes("telegram")) return 22;
+    const auto wav=output.absoluteFilePath("capture.wav");
+    if (QFileInfo::exists(wav)) return 13;
+    select(control<QPushButton>(window,"courseWavSave"),wav);
+    if (!QFileInfo::exists(wav)) return 14;
+    message->setText("另一条完全不同的消息");
+    run->click();
+    if (!done() || !delivered->text().endsWith(message->text())) return 15;
+    select(control<QPushButton>(window,"courseWavOpen"),wav);
+    auto* readout=control<QLineEdit>(window,"courseRecording");
+    if (!waitFor([&]{return readout->text().endsWith("传感器 07 温度 25.6°C");}) || !save("independent-rx")) return 16;
+    message->setText("00 FF 12 00 4D");
+    source->setCurrentIndex(2);
+    if (!done() || !delivered->text().endsWith("00 FF 12 00 4D")) return 17;
+    control<QDoubleSpinBox>(window,"courseEbN0")->setValue(-30);
+    run->click();
+    if (!done() || delivered->text().contains("通过") || delivered->text().contains("00 FF")) return 18;
+    control<QPushButton>(window,"courseSymbols")->click();
+    if (!save("rejected")) return 19;
     return 0;
 }
 

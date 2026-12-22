@@ -75,8 +75,11 @@ void filters()
     const Signal impulse{0, 1, 0};
     require(distance(convolve(impulse, {1, 1}, Backend::cpu), Signal{0, 1, 1, 0}) < 1e-13,
             "linear convolution length/indices");
-    require(distance(alignedFir(impulse, {1, 1}, Backend::cpu), Signal{0.5, 1, 0.5}) < 1e-13,
-            "half sample alignment");
+    Signal tone(256);
+    for (std::size_t i=0;i<tone.size();++i) tone[i]=std::polar(1.,pi*i/2);
+    const auto aligned=alignedFir(tone,{1,1},Backend::cpu);
+    for (std::size_t i=20;i<tone.size()-20;++i)
+        require(std::abs(aligned[i]-std::sqrt(2.)*tone[i])<.001,"Type II half sample gain and phase");
     const Signal time{{1, -3}, {1, 1}, {2, 4}, {-5, 2}, {0, 1}, {-1, 4}, {1, 0}, {0, 0}};
     auto bins = time;
     fft(bins);

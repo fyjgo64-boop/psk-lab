@@ -639,7 +639,8 @@ void SignalPanel::redraw(bool keepScale)
         ? QStringLiteral("判决端拟合 EVM") : QStringLiteral("判决端 RMS EVM");
     QStringList stats{evm ? QStringLiteral("%1 %2%").arg(metric).arg(*evm, 0, 'f', 2) : QStringLiteral("EVM 无有效参考"),
         QStringLiteral("快照共 %1 个判决点").arg(snapshot.decisions.size()),
-        QStringLiteral("误码 %1 / %2").arg(snapshot.bitErrors).arg(snapshot.wireBits)};
+        snapshot.comparedBits==0 ? QStringLiteral("无可比判决") :
+            QStringLiteral("误码 %1 / %2").arg(snapshot.bitErrors).arg(snapshot.comparedBits.value_or(snapshot.wireBits))};
     if (snapshot.frameValid) stats.append(*snapshot.frameValid ? QStringLiteral("帧校验通过") : QStringLiteral("帧校验失败"));
     if (snapshot.modulationOrder) stats.append(modulationOrderName(snapshot.modulationOrder));
     if (snapshot.fftSize) {

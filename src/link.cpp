@@ -1,4 +1,5 @@
 #include "psklab/link.hpp"
+#include "framing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -63,17 +64,7 @@ std::uint32_t readWord(const Bytes& bytes, std::size_t index)
     return word;
 }
 
-std::uint32_t crc32(const Bytes& bytes, std::size_t length)
-{
-    std::uint32_t crc = 0xffffffff;
-    for (std::size_t i = 0; i < length; ++i) {
-        crc ^= bytes[i];
-        for (int bit = 0; bit < 8; ++bit) {
-            crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320U : 0);
-        }
-    }
-    return ~crc;
-}
+using framing::crc32;
 
 Bits frameBits(const Bytes& payload, std::uint32_t sequence, bool last, bool fec, SymbolTrace* trace)
 {
@@ -96,23 +87,7 @@ Bits frameBits(const Bytes& payload, std::uint32_t sequence, bool last, bool fec
         return bits;
     }
 
-    // Hamming(7,4), interleaved by codeword column to spread short bursts.
-    const std::size_t words = bits.size() / 4;
-    Bits encoded(words * 7);
-    for (std::size_t i = 0; i < words; ++i) {
-        const auto a = bits[4 * i];
-        const auto b = bits[4 * i + 1];
-        const auto c = bits[4 * i + 2];
-        const auto d = bits[4 * i + 3];
-        encoded[i] = a ^ b ^ d;
-        encoded[words + i] = a ^ c ^ d;
-        encoded[2 * words + i] = a;
-        encoded[3 * words + i] = b ^ c ^ d;
-        encoded[4 * words + i] = b;
-        encoded[5 * words + i] = c;
-        encoded[6 * words + i] = d;
-    }
-    return encoded;
+    return framing::encode(bits);
 }
 
 void parseFrame(Delivery& delivery, const Bits& decoded, std::uint32_t expectedSequence, bool fec, SymbolTrace* trace)
@@ -120,25 +95,7 @@ void parseFrame(Delivery& delivery, const Bits& decoded, std::uint32_t expectedS
     Bits bits;
     const Bits* source = &decoded;
     if (fec) {
-        const std::size_t words = decoded.size() / 7;
-        bits.reserve(words * 4);
-        if (trace) trace->correctedWords.reserve(decoded.size());
-        for (std::size_t i = 0; i < words; ++i) {
-            std::array<std::uint8_t, 8> word{};
-            int syndrome = 0;
-            for (int b = 1; b <= 7; ++b) {
-                word[b] = decoded[(b - 1) * words + i];
-                if (word[b]) {
-                    syndrome ^= b;
-                }
-            }
-            if (syndrome) {
-                ++delivery.correctedWords;
-                word[syndrome] ^= 1;
-            }
-            if (trace) trace->correctedWords.insert(trace->correctedWords.end(),word.begin()+1,word.end());
-            bits.insert(bits.end(), {word[3], word[5], word[6], word[7]});
-        }
+        bits = framing::decode(decoded, delivery.correctedWords, trace ? &trace->correctedWords : nullptr);
         source = &bits;
     }
     Bytes frame;
@@ -176,15 +133,25 @@ void parseFrame(Delivery& delivery, const Bits& decoded, std::uint32_t expectedS
 struct TimingWindow {
     int interval;
     double origin = 0;
+    std::size_t nominal=0;
     bool enabled(const LinkConfig& c) const {
-        return c.carrier.mode!=SyncMode::ideal && (c.frameDelaySymbols || c.delaySymbols!=0);
+        // Both impaired receivers see the same guard, even at zero injected
+        // delay. The estimator never learns whether a timing fault exists.
+        return c.carrier.mode!=SyncMode::ideal;
     }
-    void propagate(Signal& samples, const LinkConfig& c) const {
+    void propagate(Signal& samples, const LinkConfig& c, std::size_t offset) {
+        nominal=samples.size();
         if (!enabled(c)) return;
-        const double shift = (c.frameDelaySymbols+c.delaySymbols)*interval + interval/2;
-        Signal rx(samples.size()+(maxFrameDelaySymbols+1)*interval);
-        if (shift==std::floor(shift)) std::copy(samples.begin(),samples.end(),rx.begin()+std::size_t(shift));
-        else for (std::size_t n=0;n<rx.size();++n) rx[n]=interpolate(samples,double(n)-shift);
+        const double shift=(c.frameDelaySymbols+c.delaySymbols)*interval + interval/2;
+        const double ratio=1+c.carrier.clockPpm*1.e-6;
+        // Cover the full supported +/-1000 ppm clock range, independent
+        // of the actual error. These are receiver samples, not airtime.
+        const auto tail=(offset+nominal+999)/1000+16;
+        Signal rx(nominal+(maxFrameDelaySymbols+1)*interval+tail);
+        if (ratio==1 && shift==std::floor(shift))
+            std::copy(samples.begin(),samples.end(),rx.begin()+std::size_t(shift));
+        else for (std::size_t n=0;n<rx.size();++n)
+            rx[n]=bandlimitedSample(samples,(double(n)+offset-shift)/ratio-offset);
         samples.swap(rx);
     }
     // The search guard is a receiver buffer. Keep nominal sample zero at
@@ -195,27 +162,27 @@ struct TimingWindow {
         Signal samples;
         if (enabled(c)) {
             const auto start=rx.begin()+interval/2;
-            samples.assign(start,start+(rx.size()-(maxFrameDelaySymbols+1)*interval));
+            samples.assign(start,start+nominal);
         }
-        const auto& nominal=samples.empty()?rx:samples;
-        if (iq) iq->append(1,nominal);
-        if (scope) scope->addSignal(SignalNode::channel,nominal,first);
+        const auto& view=samples.empty()?rx:samples;
+        if (iq) iq->append(1,view);
+        if (scope) scope->addSignal(SignalNode::channel,view,first);
     }
-    void align(Signal& rx, const LinkConfig& c, const Signal* training=nullptr, int repeats=1) {
+    void align(Signal& rx, const LinkConfig& c, const Signal& training, int repeats=1) {
         if (!enabled(c)) return;
         const auto span=(maxFrameDelaySymbols+1)*interval;
-        if (training) {
+        {
             origin=interval/2;
             if (c.carrier.mode==SyncMode::closed) {
                 // Noncoherent sum over repeated training blocks tolerates CFO.
-                const auto length=training->size();
+                const auto length=training.size();
                 // A repeated OFDM preamble reuses the same correlation lags.
                 // Evaluate each lag once, then add the block energies.
                 std::vector<double> score(span+1+(repeats-1)*length);
                 for (std::size_t shift=0;shift<score.size();++shift) {
                     Complex cross{};
                     for (std::size_t i=0;i<length;++i)
-                        cross+=rx[shift+i]*std::conj((*training)[i]);
+                        cross+=rx[shift+i]*std::conj(training[i]);
                     score[shift]=std::norm(cross);
                 }
                 for (int shift=0;shift<=span;++shift)
@@ -229,9 +196,12 @@ struct TimingWindow {
                 }
             }
         }
-        // OFDM reuses the preamble estimate for the following data burst.
-        for (std::size_t n=0;n<rx.size()-span;++n) rx[n]=interpolate(rx,double(n)+origin);
-        rx.resize(rx.size()-span);
+        // A matched filter must retain the late end of a clock-stretched
+        // burst. The OFDM data burst uses this origin and tracks its own clock.
+        Signal aligned(nominal+(interval==rate ? rx.size()-span-nominal : 0));
+        for (std::size_t n=0;n<aligned.size();++n)
+            aligned[n]=bandlimitedSample(rx,double(n)+origin);
+        rx.swap(aligned);
     }
 };
 
@@ -259,7 +229,7 @@ Signal channel(Signal signal, const LinkConfig& config, std::uint64_t seed, doub
     // independent of channel loss, including during a deep fade.
     config.radio.apply(signal, config.sampleRate, config.seed, offset);
     oscillator.apply(signal,offset,jump);
-    timing.propagate(signal,config);
+    timing.propagate(signal,config,offset);
     // The RX search guard lives outside the nominal air-time clock. Keep
     // physical delay in the two channel taps, before any timing recovery.
     const auto record=[&](Signal& lane) {
@@ -337,7 +307,7 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
         // The shaped reference contains the public preamble and no payload.
         Signal known(time.begin(),time.begin()+(guard+training)*rate);
         known=alignedFir(known,pulse,config.backend);
-        window.align(noisy,config,&known);
+        window.align(noisy,config,known);
     }
     // Estimate the rotation from the known PSK training after matched filtering.
     // A least-squares phase slope over the training interval rejects pilot noise.
@@ -361,7 +331,7 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
             received[i]*=std::polar(1.,-coarse*i/rate);
     }
     if (iq) {
-        iq->append(2, received);
+        iq->append(2, received,0,0,time.size());
     }
     const auto observed = observation ? std::min(symbols, first+observationDecisions) : 0;
     if (observation) {
@@ -385,7 +355,7 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
         gain = 1;
     }
     if (trace) {
-        trace->receiver=received;
+        trace->receiver.assign(received.begin(),received.begin()+time.size());
         trace->timingOffset=window.enabled(config)?window.origin-rate/2:0;
         trace->taps.resize(time.size()/rate);
         for (std::size_t i=0; i<trace->taps.size(); ++i) {
@@ -409,7 +379,7 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
         const auto sampleIndex = (guard + training + k) * rate;
         const double at=sampleIndex+tau;
         const auto rotation=std::polar(1.,-phi);
-        const auto symbol = closed ? interpolate(received,at)*rotation/gain : received[sampleIndex]/gain;
+        const auto symbol = closed ? bandlimitedSample(received,at)*rotation/gain : received[sampleIndex]/gain;
         if (observation && data < observed + 5) observation->receiverClock.push_back({at,rotation/gain});
         const auto word = pskDecision(symbol, config.modulation);
         if(sync.mode!=SyncMode::ideal) {
@@ -426,7 +396,7 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
                 if(!slipped) omega=std::clamp(omega+sync.ki*err,-1.45,1.45);
                 phi=std::remainder(phi+omega+(slipped?err:sync.kp*err),2*pi);
                 {
-                    const auto early=interpolate(received,at-.4),late=interpolate(received,at+.4);
+                    const auto early=bandlimitedSample(received,at-.4),late=bandlimitedSample(received,at+.4);
                     const double ted=std::clamp(std::real((late-early)*rotation*std::conj(ref)/gain),-1.,1.);
                     velocity=std::clamp(velocity+.0007*ted,-.006,.006);
                     tau+=velocity+.025*ted;
@@ -435,7 +405,7 @@ Burst singleCarrier(const LinkConfig& config, const Bits& bits, std::uint64_t se
         }
         if (trace) {
             auto& t=trace->taps[sampleIndex/rate];
-            t.before=closed?interpolate(received,at):received[sampleIndex];
+            t.before=closed?bandlimitedSample(received,at):received[sampleIndex];
             t.clock=at;
             t.received=symbol;
             t.lock=burst.carrier.state;
@@ -612,7 +582,8 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     TimingWindow window{int(symbolSamples)};
     preamble = channel(std::move(preamble), config, seed ^ 0xa51d, fading, window, oscillator, SIZE_MAX,0,nullptr,trace);
     window.observe(preamble,config,iq);
-    window.align(preamble,config,&training,repeats);
+    const auto rawTraining=closed ? preamble : Signal{};
+    window.align(preamble,config,training,repeats);
     double step=0,angle=0,coherence=0;
     if(impaired) {
         // Adjacent repeated symbols, excluding CP. Frequency is identifiable
@@ -641,6 +612,36 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
             angle=std::arg(matched);
             const auto correction=std::polar(1.,-angle);
             for(auto& z:preamble) z*=correction;
+        }
+    }
+    // The phase difference between repeated training FFTs has slope
+    // -2*pi*deltaSamples/N. Estimate a clock *rate* in samples per block.
+    // At the specified maximum clock error, three blocks drift by < 0.25
+    // sample, so the active tones do not require phase unwrapping here.
+    double clockRate=0;
+    constexpr double fftCenter=prefix+(fftSize-1)*.5;
+    const double trainingCenter=(repeats-1)*symbolSamples*.5+fftCenter;
+    constexpr int advance=4; // centre the interpolation support inside the CP
+    if (closed) {
+        Signal firstBins(fftSize),lastBins(fftSize);
+        toFrequency(preamble,0,firstBins);
+        toFrequency(preamble,(repeats-1)*symbolSamples,lastBins);
+        double slope=0,weight=0;
+        for (int k=1;k<=usedTones/2;++k) {
+            const auto delta=[&](int tone){
+                const auto bin=toBin(tone);
+                return lastBins[bin]*std::conj(firstBins[bin]);
+            };
+            const auto pair=delta(k)*std::conj(delta(-k));
+            slope+=2*k*std::abs(pair)*std::arg(pair);
+            weight+=4*k*k*std::abs(pair);
+        }
+        clockRate=std::clamp(-fftSize*slope/(2*pi*std::max(1.e-15,weight)*(repeats-1)),-.1,.1);
+        // Re-read the original samples, not an already interpolated copy.
+        // The same FFT origin must be used for training and for data.
+        for (std::size_t n=0;n<preamble.size();++n) {
+            const double at=window.origin+n-advance+(double(n)-trainingCenter)*clockRate/symbolSamples;
+            preamble[n]=bandlimitedSample(rawTraining,at)*std::polar(1.,-angle-step*n);
         }
     }
     if(iq) iq->append(2,preamble,prefix,symbolSamples);
@@ -805,24 +806,28 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
     const auto offset=preamble.size()+feedback;
     time = channel(std::move(time), config, seed, fading, window, oscillator, offset+8*symbolSamples,offset,noise,trace);
     window.observe(time,config,iq,observation,first*symbolSamples);
-    window.align(time,config);
+    Signal recording;
+    if (impaired) {
+        recording=std::move(time);
+        time.resize(blocks*symbolSamples);
+    }
     angle+=step*offset;
-    double timing=0,clockRate=0;
+    double timing=clockRate*(offset+fftCenter-trainingCenter)/symbolSamples;
     burst.decoded.reserve(blocks * bitsPerBlock);
     std::size_t tapped = 0;
     auto* meter = iq && iq->meter ? &*iq->meter : nullptr;
     for (std::size_t block = 0; block < blocks; ++block) {
-        if(closed) {
+        if(impaired) {
             auto rot=std::polar(1.,-angle);
             const auto delta=std::polar(1.,-step);
             for(std::size_t n=0;n<symbolSamples;++n) {
-                time[block*symbolSamples+n]*=rot;
+                const auto i=block*symbolSamples+n;
+                const double at=window.origin+i+timing+(double(n)-fftCenter)*clockRate/symbolSamples;
+                time[i]=closed ? bandlimitedSample(recording,at-advance)*rot : recording[i+symbolSamples/2];
                 rot*=delta;
             }
         }
         toFrequency(time, block * symbolSamples, bins);
-        if(closed && std::abs(timing)>.003)
-            forTones([&](int tone,int bin){ bins[bin]*=std::polar(1.,2*pi*tone*timing/fftSize); });
         Complex pilotCorrection{};
         double pilotPower=0;
         for (const int tone : {-17, -7, 7, 17}) {
@@ -839,15 +844,23 @@ Burst ofdm(const LinkConfig& config, const Bits& bits, std::uint64_t seed, doubl
             if(closed) {
                 // Pilot phase slope estimates sampling displacement separately
                 // from the common rotation. Slow tracking limits pilot jitter.
-                double slope=0;
+                double slope=0,weight=0;
                 for(const int tone:{-17,-7,7,17}) {
                     const int bin=toBin(tone);
                     const auto ref=gains[bin]*trainingBins[bin];
-                    slope+=tone*std::arg(bins[bin]*std::conj(ref*pilotCorrection));
+                    const double w=std::norm(ref);
+                    slope+=w*tone*std::arg(bins[bin]*std::conj(ref*pilotCorrection));
+                    weight+=w*tone*tone;
                 }
-                const double dt=std::clamp(-slope*fftSize/(2*pi*676),-.5,.5);
-                clockRate=std::clamp(clockRate+.003*dt,-.1,.1);
-                timing+=clockRate+.09*dt;
+                const double dt=std::clamp(-slope*fftSize/(2*pi*std::max(1.e-15,weight)),-.5,.5);
+                if (quality>.70) {
+                    // Fractional residual in this FFT, then advance the real
+                    // sample clock for the next one (including integer slips).
+                    forTones([&](int tone,int bin){ bins[bin]*=std::polar(1.,2*pi*tone*dt/fftSize); });
+                    clockRate=std::clamp(clockRate+.015*dt,-.1,.1);
+                    timing+=.24*dt;
+                }
+                timing+=clockRate;
                 if(quality>.70 && std::abs(err)>.78) {
                     angle+=step*symbolSamples+err; // re-centre from reliable pilots
                 } else {

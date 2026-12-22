@@ -1,0 +1,18 @@
+Packet failures: 0/45
+PB 2,8000Hz status 4 errors 0 corrected 0 corr 0.966393 delay 29.5 CFO 6.69915
+PB 2,6400Hz status 4 errors 0 corrected 0 corr 0.972364 delay 29.5 CFO 6.74976
+PB 2,4000Hz status 4 errors 0 corrected 0 corr 0.957886 delay 29.75 CFO 6.9028
+PB 2,2000Hz status 0 errors 0 corrected 0 corr 0.426397 delay 294.7 CFO -4.53716e-13
+PB 4,8000Hz status 4 errors 0 corrected 0 corr 0.981076 delay 29.45 CFO 6.78137
+PB 4,6400Hz status 4 errors 0 corrected 0 corr 0.985992 delay 29.4688 CFO 6.83849
+PB 4,4000Hz status 4 errors 0 corrected 0 corr 0.980096 delay 29.65 CFO 6.70639
+PB 4,2000Hz status 2 errors 59 corrected 18 corr 0.77734 delay 30 CFO 6.90016
+PB 8,8000Hz status 4 errors 0 corrected 0 corr 0.986602 delay 29.475 CFO 6.74391
+PB 8,6400Hz status 4 errors 0 corrected 0 corr 0.987962 delay 29.5 CFO 6.80994
+PB 8,4000Hz status 4 errors 1 corrected 1 corr 0.985109 delay 29.65 CFO 6.77296
+PB 8,2000Hz status 2 errors 48 corrected 10 corr 0.693922 delay 29.9 CFO 6.83619
+FIR 192 combinations, peak absolute error 1.77636e-15, aligned tone error 5.1827e-05
+Held out 36/36 valid
+Erasure start 80, length 100, status 2, corrected 14, bytes 0
+Erasure start 265, length 100, status 4, corrected 50, bytes 53
+Erasure start 270, length 300, status 3, corrected 86, bytes 0

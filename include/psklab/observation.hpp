@@ -76,6 +76,8 @@ struct SignalSnapshot {
     int modulationOrder = 0;
     std::size_t payloadBits = 0;
     std::size_t wireBits = 0;
+    std::optional<std::size_t> comparedBits;
+    double receiverDelay = 0; // Causal BPF + LPF, from d[n] to g[n], samples.
     std::size_t bitErrors = 0;
     bool includesAudioTrack = false;
     std::optional<bool> frameValid;
@@ -160,12 +162,14 @@ struct PacketIq {
     std::optional<PacketMeter> meter;
     std::array<std::vector<float>, 3> nodes;
     unsigned mask = 7;
-    void append(unsigned node, const Signal& signal, std::size_t skip = 0, std::size_t stride = 0)
+    void append(unsigned node, const Signal& signal, std::size_t skip = 0, std::size_t stride = 0,
+                std::size_t count = SIZE_MAX)
     {
         if (!(mask & (1u << node))) return;
         auto& out = nodes[node];
-        out.reserve(out.size() + 2 * signal.size());
-        for (std::size_t i = 0; i < signal.size(); ++i) {
+        count=std::min(count,signal.size());
+        out.reserve(out.size() + 2 * count);
+        for (std::size_t i = 0; i < count; ++i) {
             if (stride && i % stride < skip) continue;
             out.push_back(static_cast<float>(signal[i].real()));
             out.push_back(static_cast<float>(signal[i].imag()));

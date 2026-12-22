@@ -55,6 +55,7 @@ void EyeWindow::update(const SignalSnapshot& data, EyeStage stage, bool q, bool 
     const int sps = data.samplesPerSymbol;
     if (sps <= 0 || data.fftSize || data.decisions.empty()) { clear(); return; }
     const bool course = data.mode == SignalMode::passbandPsk;
+    const auto sample=course ? interpolate : bandlimitedSample;
     const bool tx = stage == EyeStage::transmit;
     const bool corrected = stage == EyeStage::decision;
     const bool timed = corrected || stage == EyeStage::timed;
@@ -90,10 +91,10 @@ void EyeWindow::update(const SignalSnapshot& data, EyeStage stage, bool q, bool 
     const double last = double(raw.size() - 1);
     for (std::size_t k = 0; k < points.size(); ++k) {
         const auto& p = points[k];
-        const double index = timed ? p.sampleIndex : p.nominalSample;
+        const double index = timed ? p.sampleIndex : p.nominalSample+(tx ? 0. : data.receiverDelay);
         const double center = index - signal->firstSample;
         if (center < 0 || center > last) continue;
-        const double y = project(corrected ? p.received : interpolate(raw, center));
+        const double y = project(corrected ? p.received : sample(raw, center));
         EyeTrace line{data.captureId, p.symbol, index, project(p.sent), y, {}, {}};
         if (corrected && data.modulationOrder >= 2) {
             // Signed slack to the two decision half-planes. A four-level
@@ -128,7 +129,7 @@ void EyeWindow::update(const SignalSnapshot& data, EyeStage stage, bool q, bool 
             const auto b = anchor(symbol+1);
             const double at = a.sampleIndex + fraction * (b.sampleIndex-a.sampleIndex);
             if (at < 0 || at > last) { grid.clear(); break; }
-            auto z = interpolate(raw, at);
+            auto z = sample(raw, at);
             if (corrected) z *= a.correction * std::polar(1.,fraction*std::arg(b.correction*std::conj(a.correction)));
             grid.push_back(project(z));
         }

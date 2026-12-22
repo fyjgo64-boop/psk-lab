@@ -2,6 +2,7 @@
 
 class QString;
 class Window;
+int checkPassbandDsp(Window& window,const QString& directory);
 int checkBusinessSymbols(Window& window,const QString& directory,const QString& source,const QString& mode);
 
 int checkSharedChannel(Window& window,const QString& directory,const QString& video,bool adaptive);

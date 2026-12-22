@@ -6,6 +6,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <string_view>
 
 namespace psk {
@@ -17,6 +18,7 @@ constexpr std::array<int, 4> sampleRates{8000, 6400, 4000, 2000};
 constexpr std::array<int, 6> filterOrders{32, 33, 63, 64, 127, 128};
 
 enum class Psk { bpsk = 2, qpsk = 4, psk8 = 8 };
+enum class FirPath { aligned, causal, blocked };
 enum class Node { baseband, txLowPass, modulated, channel, rxBandPass, mixed, rxLowPass };
 inline constexpr std::string_view courseNodeCodes = "sbcdefgrw";
 
@@ -47,6 +49,9 @@ struct Configuration {
     bool recoverSync = false;
     Channel channel;
     CarrierSettings carrier;
+    FirPath firPath = FirPath::aligned;
+    std::size_t blockSize = 257;
+    bool captureFir = false;
 };
 
 struct SyncResult {
@@ -62,9 +67,40 @@ struct SyncResult {
     std::vector<double> timingOffsetSymbols;
 };
 
+// A receiver preset deliberately has no payload, transmit length, impairment
+// parameters, seed or oscillator truth. The training sequence is public.
+struct PassbandReceiver {
+    int sampleRate = 8000;
+    int filterOrder = 128;
+    double bandwidth = 1;
+    FilterMethod method = FilterMethod::frequencySampling;
+    bool courseWindowTarget = true;
+    Psk modulation = Psk::bpsk;
+    Backend backend = Backend::cpu;
+    SyncMode mode = SyncMode::closed;
+    double kp = .18, ki = .014;
+    std::size_t blockSize = 0;
+};
+
+constexpr std::size_t maxTelegramBytes = 128;
+constexpr std::size_t telegramHeaderBits = 9 * 14;
+constexpr int passbandPreamble = 64;
+enum class TelegramStatus { noPreamble, truncated, badHeader, badCrc, delivered };
+struct Telegram {
+    TelegramStatus status = TelegramStatus::noPreamble;
+    std::size_t corrected = 0;
+    std::size_t declaredBytes = 0;
+    std::uint8_t sequence = 0;
+    bool binary = false;
+    std::vector<std::uint8_t> payload; // Populated only after both checks.
+};
+
 struct Run {
     Configuration config;
     std::array<Signal, 7> nodes;
+    // Only the equal-length teaching view needs a second copy. A causal
+    // run already stores the full FIR output at b, e and g.
+    std::array<Signal,3> firBeforeAlignment;
     Filter lpfSpec;
     Filter bpfSpec;
     std::vector<double> lpf;
@@ -78,6 +114,7 @@ struct Run {
     SyncResult sync;
     CarrierReport carrier;
     std::string recoveredId;
+    std::optional<Telegram> telegram;
     std::size_t bitErrors = 0;
     int samplesPerSymbol = 0;
     int trainingSymbols = 0;
@@ -118,6 +155,10 @@ Bits encodeBcd(std::string_view digits);
 std::string decodeBcd(const Bits& bits);
 Bits randomBits(std::size_t count, std::uint64_t seed);
 Run simulate(const Configuration& config, const Bits& payload = {});
+PassbandReceiver receiverPreset(const Configuration& config);
+Run simulateTelegram(const Configuration& config, const std::vector<std::uint8_t>& payload,
+                     bool binary = false, std::uint8_t sequence = 0);
+Run receiveTelegram(const PassbandReceiver& preset, Signal recording);
 Signal channelNoise(const Run& run);
 Signal reconstructedSymbols(const Run& run);
 PassbandSpectrumStudy studyPassbandSpectra(const Run& run);
