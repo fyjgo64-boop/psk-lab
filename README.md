@@ -299,6 +299,29 @@ if ($latest) {
 
 脚本读取 CMake 缓存和编译参数，在两个目录的 `.vscode` 中分别生成本机配置。已存在的非生成配置会保留。编译器沿用 D 盘英文目录联接，IntelliSense 也会识别原中文路径。切换 Qt、编译器或构建目录后重新执行配置。
 
+#### 用 VS Code 断在 GPU 内核中
+
+Windows 窗口调试 Qt 和主机 C++。设备调试窗口通过 WSL 2 和 NVIDIA Nsight 启动 Linux 版 `psklab_check --cuda-debug`，直接编译同一份 `psk_core` 和 `src/cuda_backend.cu`。它运行一次可复现的 BPSK 收发，不会附加到正在运行的 Windows GUI。
+
+1. 使用装在 D 盘的专用 WSL 2 发行版，按 [NVIDIA 的 WSL 2 调试说明](https://docs.nvidia.com/nsight-visual-studio-code-edition/latest/install-setup/) 确认 GPU 可用于调试。Windows 端安装 VS Code 的 WSL 扩展，WSL 端安装 NVIDIA Nsight Visual Studio Code Edition 和 Microsoft C/C++。本机项目扩展目录为 `.local/vscode/extensions`。
+2. WSL 需要 CMake 3.24 以上、Ninja、G++、CUDA Toolkit（含 nvcc 和 cuFFT 开发库）、CUDA-GDB 和可从 PATH 运行的 nvdisasm。本机用 Ubuntu 22.04、CUDA 12.4 编译，CUDA-GDB 和 nvdisasm 用 13.1。脚本要求此专用发行版的用户能执行 `mount --bind`。在项目根目录执行
+
+   ```powershell
+   .\scripts\vscode-cuda.ps1 -Distro PSKLab-CUDA -Debugger /usr/local/cuda-13.1/bin/cuda-gdb -Open
+   ```
+
+   默认使用 `D:\Microsoft VS Code\Code.exe`，可用 `-Code` 指定其他 D 盘位置。脚本把当前源码映射到 WSL 的英文路径，让 CUDA-GDB 找到正确行号。Linux 编辑器配置保存在 `.local/vscode/wsl`，构建在 `build/nsight`。WSL 关机后用同一命令重新打开即可恢复映射。
+3. 打开 `src/cuda_backend.cu`，在 `firKernel` 的 `output[i] = sum;` 处按 F9。选择 **PSKLab CUDA kernels (WSL 2)**，按 F5。展开 Local、CUDA Built-ins，或在 Watch 添加 `blockIdx.x`、`threadIdx.x`、`i`、`count`、`tapCount` 和 `sum.x`。F10 单步执行写回。
+4. 同一行可能被多个线程束、三次 FIR 计算先后命中。例如再次停在这一行时，`i` 可能已经由 0 变为 32。要直接看最终结果，可在 Breakpoints 面板临时取消勾选该断点，再按 F5。运行结束后重新勾选即可。
+
+调试例使用可见设备 0、默认 BCD 3199、8 kHz、128 阶因果 FIR 和固定种子的信道。第一段卷积的输入长度为 640，抽头数为 129，故有 768 个输出点。线程 0 只做一次乘法，`sum.x = taps[0] * signal[0].x`。程序检查七个节点的长度 `640 → 768 → 768 → 768 → 896 → 896 → 1024`、CPU/GPU 逐点最大误差低于 `1e-9` 和 16 位恢复结果。没有可用 CUDA 设备时命令明确失败。调试构建使用 `-g -G`，耗时不用于性能验收。
+
+#### Windows 调试输出中的“库没有注册”
+
+启动时若看到 `OLEAUT32.dll`、`ups.cpp` 和 `0x8002801D`，先看实际调用结果和进程退出状态。该码表示 [COM 类型库未注册](https://learn.microsoft.com/en-us/windows/win32/com/com-error-codes-2)。本机在纯 Win32 程序创建 `CUIAutomation` 和查询窗口时也观察到了该输出。程序成功获得窗口名称，PSK Lab 的窗口和按钮也能被辅助功能接口读取。该现象可在没有 Qt 和 CUDA 的进程中复现。
+
+若窗口无法打开、辅助功能调用失败或出现未处理异常，请保留失败接口的 HRESULT 和调用栈，按失败位置继续定位。单凭调试输出不能确定缺失的具体类型库，不应据此批量注册 DLL、覆盖 Office 注册项或关闭辅助功能。
+
 ## 验证
 
 ```powershell

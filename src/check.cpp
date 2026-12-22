@@ -3,7 +3,13 @@
 #include "psklab/resources.hpp"
 #include "psklab/eye.hpp"
 
+#ifdef PSKLAB_HAS_CUDA
+#include <cuda_runtime_api.h>
+#endif
+
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
@@ -26,7 +32,9 @@ double distance(const Signal& a, const Signal& b)
     require(a.size() == b.size(), "signal size mismatch");
     double maximum = 0;
     for (std::size_t i = 0; i < a.size(); ++i) {
-        maximum = std::max(maximum, std::abs(a[i] - b[i]));
+        const double error = std::abs(a[i] - b[i]);
+        require(std::isfinite(error), "non-finite signal difference");
+        maximum = std::max(maximum, error);
     }
     return maximum;
 }
@@ -307,6 +315,39 @@ void csvCourseWaveforms(std::string_view studentId)
               << "summary,recovered_id,0," << run.recoveredId << ",,,,\n"
               << "summary,noise_sigma,0," << run.noiseDeviation << ",,,,\n"
               << "summary,bit_errors,0," << run.bitErrors << ",,,,\n";
+}
+
+// Short, deterministic path for device breakpoints. Unlike the optional
+// hardware checks in the default suite, this command must exercise a GPU.
+void cudaDebug()
+{
+#ifdef PSKLAB_HAS_CUDA
+    // A fresh cuda-gdb process has no current context. Select the first
+    // visible device before the runtime probes cuCtxGetDevice.
+    const auto status = cudaSetDevice(0);
+    require(status == cudaSuccess, cudaGetErrorString(status));
+#endif
+    const auto device = cudaDevice();
+    require(!device.empty(), "--cuda-debug requires a CUDA build and a visible GPU");
+    Configuration config;
+    config.firPath = FirPath::causal;
+    const auto cpu = simulate(config);
+    config.backend = Backend::cuda;
+    const auto gpu = simulate(config);
+    require(gpu.gpuBytes > 0, "no CUDA buffers used");
+    constexpr std::array<std::size_t, 7> lengths{640, 768, 768, 768, 896, 896, 1024};
+    double maximum = 0;
+    std::cout << device << " | samples";
+    for (std::size_t i = 0; i < lengths.size(); ++i) {
+        require(gpu.nodes[i].size() == lengths[i], "causal BPSK node length");
+        maximum = std::max(maximum, distance(cpu.nodes[i], gpu.nodes[i]));
+        std::cout << ' ' << lengths[i];
+    }
+    std::cout << " | max waveform error " << maximum << " | recovered " << gpu.recoveredId
+              << " | errors " << gpu.bitErrors << '/' << gpu.received.size() << '\n';
+    require(maximum < 1e-9, "CPU/CUDA waveform parity");
+    require(gpu.erasure == Erasure::none && gpu.received == cpu.received && gpu.received == gpu.sent
+            && gpu.recoveredId == config.studentId && gpu.bitErrors == 0, "CUDA BPSK recovery");
 }
 
 void cudaParity()
@@ -1068,6 +1109,8 @@ int main(int argc, char** argv)
             csvSweep();
         } else if (command == "--compare") {
             csvCompare();
+        } else if (command == "--cuda-debug") {
+            cudaDebug();
         } else if (command == "--benchmark") {
             csvBenchmark({Backend::cpu, Backend::cuda});
         } else if (command == "--benchmark-cpu") {

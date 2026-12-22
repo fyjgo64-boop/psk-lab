@@ -83,6 +83,10 @@ endif()
 
 add_executable(psklab_check src/check.cpp)
 target_link_libraries(psklab_check PRIVATE psk_core)
+if(PSKLAB_CUDA)
+    target_compile_definitions(psklab_check PRIVATE PSKLAB_HAS_CUDA)
+    target_link_libraries(psklab_check PRIVATE CUDA::cudart_static)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
