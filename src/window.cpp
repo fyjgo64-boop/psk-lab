@@ -367,6 +367,7 @@ QWidget* Window::buildParameters()
     seed_->setKeyboardTracking(false);
     channelForm->addRow(QStringLiteral("随机种子"), seed_);
     backend_ = new QComboBox;
+    backend_->setObjectName("courseBackend");
     backend_->addItem(QStringLiteral("CPU"));
     if (!gpuName_.isEmpty()) backend_->addItem(QStringLiteral("CUDA"));
     backend_->setToolTip(gpuName_);

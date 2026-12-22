@@ -21,6 +21,41 @@ struct FileLinkControls {
     quint64 revision=0;
 };
 
+// Retain only the current full-resolution capture. A compact frame index
+// lets the GUI revisit any earlier packet without duplicating large files.
+struct FileTraceFrame {
+    std::shared_ptr<const psk::SymbolTrace> trace;
+    quint64 startSample = 0, revision = 0;
+    bool replay = false;
+    QString error;
+};
+
+class FileTraceBook {
+public:
+    void open(const QString& input, const QString& output);
+    void record(const psk::LinkConfig& config, quint64 revision, quint64 start, const QByteArray& bytes,
+                bool last, const psk::Delivery& delivery, std::shared_ptr<const psk::SymbolTrace> trace);
+    FileTraceFrame latest() const;
+    FileTraceFrame read(quint32 sequence) const;
+    int firstErrorFrame() const;
+private:
+    struct Entry {
+        quint64 start;
+        double startSeconds;
+        std::array<char,16> digest;
+        quint32 settings;
+        quint16 length, errors, corrections, samples;
+        bool last, accepted;
+    };
+    mutable std::mutex mutex_;
+    QString input_,output_;
+    std::vector<Entry> entries_;
+    std::vector<std::pair<quint64,psk::LinkConfig>> settings_;
+    FileTraceFrame latest_;
+    int firstError_=-1;
+    QByteArray firstErrorBytes_;
+};
+
 // Empty optional outputs are ignored. Read-only inputs may refer to the same file.
 bool checkOutputPaths(const QStringList& inputs, const QStringList& outputs);
 
@@ -37,6 +72,7 @@ struct MediaRequest {
     std::shared_ptr<m8::Recorder> experiment;
     bool multiplex = false;
     std::shared_ptr<FileLinkControls> fileControls;
+    std::shared_ptr<FileTraceBook> traces;
 };
 
 // A snapshot after complete physical bursts. Frame padding makes wireBits

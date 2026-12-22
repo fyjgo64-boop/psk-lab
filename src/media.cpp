@@ -132,6 +132,111 @@ CodecRun ffmpeg(const QStringList& arguments, const QString& directory, const Tr
 
 } // namespace
 
+static std::array<char,16> frameDigest(const QByteArray& packet)
+{
+    const auto hash=QCryptographicHash::hash(packet,QCryptographicHash::Sha256);
+    std::array<char,16> digest{};
+    std::copy_n(hash.constData(),digest.size(),digest.begin());
+    return digest;
+}
+
+void FileTraceBook::open(const QString& input, const QString& output)
+{
+    const std::lock_guard lock(mutex_);
+    input_=input;
+    output_=output;
+    entries_.clear();
+    settings_.clear();
+    latest_={};
+    firstError_=-1;
+    firstErrorBytes_.clear();
+}
+
+void FileTraceBook::record(const psk::LinkConfig& link,quint64 revision,quint64 start,const QByteArray& bytes,
+                           bool last,const psk::Delivery& result,std::shared_ptr<const psk::SymbolTrace> trace)
+{
+    const auto digest=frameDigest(bytes);
+    const std::lock_guard lock(mutex_);
+    if (settings_.empty() || settings_.back().first!=revision) settings_.emplace_back(revision,link);
+    const bool accepted=result.valid && result.finalFrame==last;
+    if (firstError_<0 && (result.bitErrors || !accepted)) {
+        firstError_=int(entries_.size());
+        // A rejected transcoded file has no committed output to re-read.
+        firstErrorBytes_=bytes;
+    }
+    entries_.push_back({start,link.radio.startSeconds,digest,quint32(settings_.size()-1),quint16(bytes.size()),quint16(result.bitErrors),
+                        quint16(result.correctedWords),quint16(result.samples),last,accepted});
+    if(trace) latest_={std::move(trace),start,revision};
+}
+
+FileTraceFrame FileTraceBook::latest() const
+{
+    const std::lock_guard lock(mutex_);
+    return latest_;
+}
+
+int FileTraceBook::firstErrorFrame() const
+{
+    const std::lock_guard lock(mutex_);
+    return firstError_;
+}
+
+FileTraceFrame FileTraceBook::read(quint32 sequence) const
+{
+    Entry entry{};
+    psk::LinkConfig link;
+    FileTraceFrame out;
+    QStringList paths;
+    QByteArray fault;
+    {
+        const std::lock_guard lock(mutex_);
+        if (latest_.trace && latest_.trace->sequence==sequence) return latest_;
+        if (sequence>=entries_.size()) {
+            out.error=QStringLiteral("该帧尚未发射");
+            return out;
+        }
+        entry=entries_[sequence];
+        out.startSample=entry.start;
+        out.revision=settings_[entry.settings].first;
+        link=settings_[entry.settings].second;
+        // Restore the simulation clock, not the wall time of the GUI.
+        link.radio.startSeconds=entry.startSeconds;
+        paths={input_,output_};
+        if (int(sequence)==firstError_) {
+            fault=firstErrorBytes_;
+            paths.prepend(QString{});
+        }
+    }
+    for (const auto& path:paths) {
+        auto packet=fault;
+        if (!path.isEmpty()) {
+            QFile source(path);
+            if (!source.open(QIODevice::ReadOnly) || !source.seek(qint64(sequence)*psk::payloadBytes)) continue;
+            packet=source.read(entry.length);
+        }
+        if (packet.size()!=entry.length || frameDigest(packet)!=entry.digest) continue;
+        auto tap=std::make_shared<psk::SymbolTrace>();
+        psk::PacketObservation observation;
+        observation.trace=tap.get();
+        try {
+            const auto* begin=reinterpret_cast<const std::uint8_t*>(packet.constData());
+            psk::transmit(link,{begin,begin+packet.size()},sequence,entry.last,observation);
+            if (tap->samples!=entry.samples || tap->errors!=entry.errors ||
+                tap->corrected!=entry.corrections || tap->accepted!=entry.accepted) {
+                out.error=QStringLiteral("复算与原帧的计数或校验不一致，已停止显示");
+            } else {
+                out.trace=std::move(tap);
+                out.replay=true;
+            }
+        } catch (const std::exception& e) {
+            out.error=QString::fromUtf8(e.what());
+        }
+        return out;
+    }
+    out.error=QStringLiteral("原帧数据已改变或不可读，无法复算");
+    return out;
+}
+
 int FileProgress::permille() const
 {
     const auto n=plannedIntervals ? air.dataIntervals : bits;
@@ -223,6 +328,7 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
         return result;
     }
     result.sourceBytes = input.size();
+    if (request.traces) request.traces->open(input.fileName(),destination.absoluteFilePath());
     result.plannedFrames=std::max<quint64>(1,(quint64(result.sourceBytes)+psk::payloadBytes-1)/psk::payloadBytes);
     if (result.plannedFrames>quint64(UINT32_MAX)+1) {
         result.message=QStringLiteral("文件超出物理帧序号范围。");
@@ -262,6 +368,7 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
             revision=request.fileControls->revision;
         }
         link.radio.startSeconds += result.samples / link.sampleRate;
+        const bool refresh=!result.frames || last || timer.elapsed()>=nextUpdate;
         try {
             auto tap = observation;
             if(!instrumentStarted && tap.monitor && tap.monitor->active()) {
@@ -271,7 +378,14 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
             auto iq = request.experiment ? request.experiment->taps() : nullptr;
             tap.iq = iq.get();
             const auto seq = static_cast<std::uint32_t>(result.frames);
+            std::shared_ptr<psk::SymbolTrace> capture;
+            if (request.traces && refresh) {
+                capture=std::make_shared<psk::SymbolTrace>();
+                tap.trace=capture.get();
+            }
             frame = psk::transmit(link, payload, seq, last, tap);
+            if (request.traces)
+                request.traces->record(link,revision,result.samples,bytes,last,frame,std::move(capture));
             const bool valid=frame.valid && frame.finalFrame==last;
             result.carrierHistory.append(seq,frame.carrier,valid);
             if(instrumentStarted) request.instrument->recordCarrier(observation.source,seq,frame.carrier,valid);
@@ -313,9 +427,9 @@ static MediaResult runTransfer(const MediaRequest& request, const TransferProgre
             diagnostics::packetRejected(request, nullptr, link, revision, static_cast<quint32>(result.frames - 1),
                                         last, bytes, frame, result.dropped, input.pos(), result.sourceBytes);
         }
-        if (progress && (last || timer.elapsed()>=nextUpdate)) {
+        if (refresh) {
             nextUpdate=timer.elapsed()+33;
-            progress(result,last ? QStringLiteral("已发完，正在校验接收文件")
+            if (progress) progress(result,last ? QStringLiteral("已发完，正在校验接收文件")
                                  : QStringLiteral("正在发射与解调"));
         }
     } while (!input.atEnd());

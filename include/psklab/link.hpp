@@ -69,6 +69,42 @@ struct FrameSample {
 // Locate one sample in a single burst, including the charged feedback gap.
 FrameSample locateFrameSample(const AirUsage& frame, PhysicalLink mode, std::size_t sample);
 
+// One serial interval in PSK or one occupied subcarrier of an OFDM block.
+// width=0 denotes a known reference or a guard, never a payload decision.
+struct SymbolTap {
+    Complex sent{}, before{}, received{};
+    std::size_t firstBit = 0;
+    unsigned txWord = 0, rxWord = 0;
+    int tone = 0, width = 0;
+    double clock = 0;
+    LockState lock = LockState::ideal;
+};
+
+struct BitOrigin {
+    std::size_t byte;
+    int nibble, column, syndrome; // 1-based Hamming position, 0 when uncoded
+};
+
+struct SymbolTrace {
+    LinkConfig link;
+    std::uint32_t sequence = 0;
+    std::size_t payloadSize = 0, samples = 0, errors = 0, corrected = 0;
+    bool accepted = false;
+    FrameFailure failure = FrameFailure::none;
+    AirUsage air;
+    std::vector<std::uint8_t> framed, recovered;  // before FEC / after FEC, including CRC
+    Bits encoded, detected;                       // before whitening / after dewhitening
+    Bits correctedWords;                          // actual decoder output, contiguous 7-bit words
+    Signal tx, clean, channel, receiver;           // no fabricated samples in the feedback gap
+    std::vector<SymbolTap> taps;                   // serial PSK or 40 signed tones per block
+    std::array<double,40> toneSnr{};
+    double timingOffset = 0;
+    std::optional<std::size_t> iqIndex(std::size_t sample) const;
+    const SymbolTap* at(std::size_t sample, int toneIndex=0) const;
+    BitOrigin origin(std::size_t encodedBit) const;
+    std::optional<std::size_t> firstError() const;
+};
+
 struct Delivery {
     AirUsage air;
     std::vector<std::uint8_t> payload;

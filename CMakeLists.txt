@@ -40,7 +40,7 @@ if(PSKLAB_GUI)
     find_package(Qt6 6.12 QUIET COMPONENTS GraphsWidgets)
     find_package(Qt6 6.12 QUIET COMPONENTS MultimediaWidgets)
     add_executable(PSKLab WIN32
-        src/main.cpp src/window.cpp src/plot.cpp src/media.cpp src/experiments.cpp src/transfer_page.cpp src/diagnostics.cpp src/replay.cpp
+        src/main.cpp src/window.cpp src/plot.cpp src/media.cpp src/experiments.cpp src/transfer_page.cpp src/file_symbols.cpp src/diagnostics.cpp src/replay.cpp
         src/stream.cpp src/bilibili_live.cpp src/live_page.cpp src/av_container.cpp src/av_playback.cpp src/av_timing_check.cpp src/video_quality.cpp
         src/native_preview.cpp src/experiment.cpp src/experiment_page.cpp src/radio_controls.cpp src/carrier_report.cpp
         src/services.cpp src/services_page.cpp src/system_probe.cpp src/resource_trace.cpp src/resource_panel.cpp src/resource_check.cpp
@@ -92,6 +92,8 @@ if(BUILD_TESTING)
         add_test(NAME av_capture_timing COMMAND PSKLab --test-av-timing)
         add_test(NAME shared_channel_and_file_progress COMMAND PSKLab --test-channel-ui)
         set_tests_properties(shared_channel_and_file_progress PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45)
+        add_test(NAME file_symbol_signal_path COMMAND PSKLab --test-symbol-ui)
+        set_tests_properties(file_symbol_signal_path PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45)
         add_test(NAME wireless_services COMMAND PSKLab --test-services)
         add_test(NAME wireless_services_ui COMMAND PSKLab --test-services-ui)
         add_test(NAME resource_monitor_ui COMMAND PSKLab --test-resources-ui)

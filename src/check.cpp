@@ -532,9 +532,53 @@ void packetTimingAndSymbols()
         c.carrier.mode=SyncMode::closed;
         c.frameDelaySymbols=4;
         c.delaySymbols=.25;
-        const auto f=transmit(c,payload,3,true);
+        SymbolTrace trace;
+        PacketIq iq;
+        PacketObservation observe;
+        observe.iq=&iq;
+        observe.trace=&trace;
+        const auto f=transmit(c,payload,3,true,observe);
         require(f.valid && f.payload==payload,"closed-loop timing recovery of delayed burst");
         const auto& a=f.air;
+        require(trace.framed==trace.recovered && trace.framed.size()==1040 && trace.accepted
+            && trace.framed[12]==1 && trace.payloadSize==3 && trace.sequence==3,"complete frame taps");
+        require(trace.tx.size()+2*a.feedbackBits==f.samples && trace.clean==trace.channel
+            && trace.tx.size()==trace.receiver.size() && trace.tx.size()==trace.channel.size(),
+            "every real waveform sample and no invented feedback");
+        std::size_t iqPos=0,rxPos=0;
+        const auto single=mode==PhysicalLink::singleCarrier;
+        for (std::size_t n=0;n<f.samples;++n) {
+            const auto part=locateFrameSample(a,mode,n);
+            const auto i=trace.iqIndex(n);
+            if (part.part==FrameSample::Part::feedback) {
+                require(!i && !trace.at(n),"feedback has no forward samples");
+                continue;
+            }
+            require(i && *i==iqPos && trace.at(n) && float(trace.tx[iqPos].real())==iq.nodes[0][2*iqPos]
+                && float(trace.channel[iqPos].imag())==iq.nodes[1][2*iqPos+1],"aligned M8 TX and channel taps");
+            if (single || !part.cyclicPrefix) {
+                require(float(trace.receiver[iqPos].real())==iq.nodes[2][2*rxPos],"aligned receiver tap");
+                ++rxPos;
+            }
+            ++iqPos;
+        }
+        std::size_t mapped=0, bit=0;
+        for (const auto& t:trace.taps) if (t.width) {
+            require(t.firstBit==bit && t.sent==constellationAlphabet(1<<t.width).at(t.txWord)
+                && t.rxWord==constellationWord(t.received,1<<t.width),"actual Gray mapper and detector taps");
+            for(int b=t.width-1;b>=0;--b,++bit) if(bit<f.wireBits)
+                require(((t.txWord^t.rxWord)>>b&1u)==unsigned(trace.encoded[bit]^trace.detected[bit]),
+                    "scrambler preserves decision differences");
+            ++mapped;
+        }
+        require(mapped==a.mappedSymbols && bit>=f.wireBits && trace.origin(24).byte==12
+            && trace.origin(24).column==1 && trace.origin(2080*6+25).column==7
+            && trace.origin(2080*6+25).nibble==1,"whole-frame interleaver address");
+        auto lowSnr=c;
+        lowSnr.noise=true;
+        const auto lost=transmit(lowSnr,payload,3,true,observe);
+        require(!lost.valid && !trace.accepted && trace.firstError() && trace.errors==lost.bitErrors
+            && trace.clean!=trace.channel && trace.recovered.size()==1040,"rejected frame remains inspectable");
         require(f.wireBits==14560 && a.training>0,"padded packet includes header, CRC and coding");
         std::array<std::size_t,5> slots{};
         std::size_t cp=0;

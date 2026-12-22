@@ -3,6 +3,7 @@
 #include "replay.hpp"
 #include "live_page.hpp"
 #include "window.hpp"
+#include "file_symbols.hpp"
 #include "signal_panel.hpp"
 #include "vector_scope.hpp"
 #include "bilibili_live.hpp"
@@ -27,7 +28,6 @@
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QProgressBar>
 #include <QSaveFile>
 #include <QSlider>
 #include <QSpinBox>
@@ -1171,6 +1171,132 @@ int checkReceivedVideo(Window& window, const QString& directory, const QString& 
 #endif
 }
 
+int checkFileSymbols(Window& window,const QString& directory,const QString& path,bool cuda)
+{
+    QTemporaryDir work(QCoreApplication::applicationDirPath()+"/symbol-ui-XXXXXX");
+    if (!work.isValid() || !waitFor([&]{return window.hasRun();})) return 1;
+    window.selectPage(2);
+    control<QComboBox>(window,"m8Recording")->setCurrentIndex(0);
+    if (cuda) {
+        auto* backend=control<QComboBox>(window,"courseBackend");
+        if (backend->count()<2) return 2;
+        backend->setCurrentIndex(1);
+    }
+    auto source=path;
+    if (path.isEmpty()) {
+        source=work.filePath("symbols.bin");
+        QFile test(source);
+        QByteArray bytes(1024*9+7,0);
+        for(int i=0;i<bytes.size();++i) bytes[i]=char(i*137+i/211);
+        if (!test.open(QIODevice::WriteOnly) || test.write(bytes)!=bytes.size()) return 3;
+    }
+    const auto save=[&](QString name) {
+        if(directory.isEmpty()) return true;
+        const auto file=QDir(directory).absoluteFilePath(name+".png");
+        return QDir().mkpath(directory) && !QFileInfo::exists(file) && window.grab().save(file);
+    };
+    auto* canvas=control<QWidget>(window,"symbolDiagram");
+    auto* view=static_cast<FileSymbolView*>(canvas->parentWidget());
+    auto* run=control<QPushButton>(window,"transferStart");
+    auto* cursor=control<QSlider>(window,"frameSample");
+    auto* radio=control<QWidget>(window,"fileRadio");
+    auto* history=control<QSpinBox>(window,"symbolFrame");
+    auto* play=control<QPushButton>(window,"symbolPlay");
+    auto* follow=control<QPushButton>(window,"symbolFollow");
+    auto* mode=control<QComboBox>(window,"transferLink");
+    // Optional teaching clip. Advance the same UI control once per
+    // captured interval, without interpolating a single waveform sample.
+    const bool record=!directory.isEmpty() && QCoreApplication::arguments().contains("--capture-symbols");
+    int imageIndex=0;
+    const auto capture=[&] {
+        if (!record) return true;
+        const auto frames=QDir(directory).absoluteFilePath("frames");
+        if (!QDir().mkpath(frames)) return false;
+        for(int step=0;step<25;++step) {
+            const auto file=QDir(frames).absoluteFilePath(QString("step-%1.png").arg(imageIndex++,3,10,QChar('0')));
+            if (QFileInfo::exists(file) || !view->grab().save(file)) return false;
+            if (step!=24) control<QPushButton>(window,"symbolNext")->click();
+        }
+        return true;
+    };
+    control<QLineEdit>(window,"transferInput")->setText(source);
+    control<QComboBox>(window,"courseModulation")->setCurrentIndex(1);
+    control<QComboBox>(*radio,"radioModel")->setCurrentIndex(2);
+    control<QDoubleSpinBox>(*radio,"radioK")->setValue(18);
+    control<QDoubleSpinBox>(*radio,"radioSpeed")->setValue(3);
+    control<QComboBox>(*radio,"carrierMode")->setCurrentIndex(2);
+    control<QDoubleSpinBox>(*radio,"carrierHz")->setValue(5);
+    control<QDoubleSpinBox>(window,"transferEcho")->setValue(.12);
+    const QStringList labels={"single","fixed","adaptive","rejected"};
+    for(int i=0;i<4;++i) {
+        mode->setCurrentIndex(i%3);
+        control<QDoubleSpinBox>(window,"transferSnr")->setValue(i==3?-15:32);
+        const auto dest=work.filePath(labels[i]+".bin");
+        control<QLineEdit>(window,"transferOutput")->setText(dest);
+        run->click();
+        if (record && !i) {
+            if (!waitFor([&]{return view->current().trace || run->isEnabled();})
+                || run->isEnabled() || !follow->isChecked() || view->current().replay || !save("running")) return 22;
+        }
+        if(!waitFor([&]{return run->isEnabled();},20000)) return 4;
+        const auto latest=view->current().trace;
+        if (!latest || !canvas->isVisible() || latest->sequence<2 || !follow->isChecked()
+            || latest->link.backend!=(cuda?psk::Backend::cuda:psk::Backend::cpu)
+            || int(latest->link.mode)!=i%3 || latest->link.radio.model!=psk::Fading::rician) return 5;
+        if (i==3) {
+            if (latest->accepted || QFileInfo::exists(dest)) return 6;
+            control<QPushButton>(window,"symbolError")->click();
+            if (!waitFor([&]{return view->current().trace && view->current().trace->sequence==0;})) return 7;
+            const auto failed=view->current().trace;
+            if (!failed->firstError() || !view->selected()
+                || view->selected()->firstBit+control<QSpinBox>(window,"symbolBit")->value()-1!=*failed->firstError()
+                || !save(labels[i]) || !capture()) return 8;
+            continue;
+        }
+        QFile left(source),right(dest);
+        if (!latest->accepted || !left.open(QIODevice::ReadOnly) || !right.open(QIODevice::ReadOnly)
+            || left.readAll()!=right.readAll()) return 9;
+        history->setValue(2);
+        if (!waitFor([&]{return view->current().trace && view->current().trace->sequence==1;})) return 10;
+        const auto selected=view->current().trace;
+        if (!view->current().replay || follow->isChecked() || !selected->accepted
+            || selected->link.radio.startSeconds!=view->current().startSample/selected->link.sampleRate) return 11;
+        control<QPushButton>(window,"symbolPayload")->click();
+        if (!view->selected() || view->selected()->width==0 || !save(labels[i]) || !capture()) return 12;
+        const int payloadSample=cursor->value();
+        play->click();
+        if (!waitFor([&]{return cursor->value()!=payloadSample;},1200)) return 13;
+        play->click();
+        if (i==2) {
+            cursor->setValue(320);
+            if (view->selected() || !save("feedback")) return 14;
+            cursor->setValue(536);
+            if (!view->selected() || cursor->value()!=536) return 15;
+        } else if (!i) {
+            cursor->setValue(132);
+            if (!view->selected() || view->selected()->width) return 16;
+        }
+        cursor->setValue(cursor->maximum());
+        if (view->current().trace!=selected || !view->selected()) return 17;
+        control<QPushButton>(window,"symbolNext")->click();
+        if (!waitFor([&]{return view->current().trace && view->current().trace->sequence==2;})
+            || cursor->value()!=0 || view->current().startSample==0) return 19;
+        control<QPushButton>(window,"symbolPrev")->click();
+        if (!waitFor([&]{return view->current().trace && view->current().trace->sequence==1;})
+            || cursor->value()!=cursor->maximum() || view->current().trace->tx!=selected->tx
+            || view->current().trace->channel!=selected->channel) return 20;
+        control<QPushButton>(window,"symbolRestart")->click();
+        if (!waitFor([&]{return view->current().trace && view->current().trace->sequence==0;})
+            || !play->isChecked()) return 21;
+        follow->click();
+        if (view->current().trace!=latest || view->current().replay) return 18;
+        std::fprintf(stderr,"mode=%d frames=%u samples=%zu file-bytes=%lld verified with frame lookup and playback\n",
+                     i,latest->sequence+1,latest->samples,static_cast<long long>(left.size()));
+    }
+    std::fprintf(stderr,"All three file symbol paths, references, history and first error verified.\n");
+    return 0;
+}
+
 int checkSharedChannel(Window& window,const QString& directory,const QString& video,bool adaptive)
 {
     if (!waitFor([&]{return window.hasRun();})) return 1;
@@ -1219,6 +1345,7 @@ int checkSharedChannel(Window& window,const QString& directory,const QString& vi
     const auto cancelled=transferFile(r,[&](const FileProgress&,const QString&){stop=true;},[&]{return stop;});
     if (!cancelled.cancelled || cancelled.permille()!=500 || QFileInfo::exists(r.output)) return 8;
     r.fileControls=std::make_shared<FileLinkControls>();
+    r.traces=std::make_shared<FileTraceBook>();
     r.fileControls->settings=r.link;
     const auto rejected=transferFile(r,[&](const FileProgress& p,const QString&){
         if (p.frames==1) {
@@ -1229,6 +1356,10 @@ int checkSharedChannel(Window& window,const QString& directory,const QString& vi
     });
     if (rejected.written || rejected.revision!=1 || rejected.dropped!=1 || rejected.permille()!=1000
         || rejected.recoveredBytes!=1024 || QFileInfo::exists(r.output)) return 9;
+    const auto firstCapture=r.traces->read(0),lastCapture=r.traces->latest();
+    if (!firstCapture.trace || !lastCapture.trace || !firstCapture.trace->accepted || lastCapture.trace->accepted
+        || firstCapture.trace->link.sampleSnrDb!=37 || lastCapture.trace->link.sampleSnrDb!=-25
+        || r.traces->firstErrorFrame()!=1 || lastCapture.revision!=1) return 41;
 
     window.selectPage(5);
     auto* mux=control<QWidget>(window,"wirelessPage");
@@ -1276,17 +1407,38 @@ int checkSharedChannel(Window& window,const QString& directory,const QString& vi
     control<QComboBox>(window,"transferSampleRate")->setCurrentIndex(1);
     start->click();
     if (!waitFor([&]{return start->isEnabled();})) return 12;
-    auto* bar=control<QProgressBar>(window,"transferAirProgress");
+    auto* canvas=control<QWidget>(window,"symbolDiagram");
+    if (!canvas || !canvas->isVisible()) return 33;
+    auto* view=static_cast<FileSymbolView*>(canvas->parentWidget());
     QFile output(path);
-    control<QPushButton>(window,"transferTimeline")->click();
+    auto* follow=control<QPushButton>(window,"symbolFollow");
+    auto* history=control<QSpinBox>(window,"symbolFrame");
+    auto* tone=control<QComboBox>(window,"symbolTone");
     auto* cursor=control<QSlider>(window,"frameSample");
     auto* desc=control<QLabel>(window,"frameReadout");
+    cursor->setValue(0);
     if (cursor->maximum()!=32719 || !desc->text().contains(QStringLiteral("循环前缀"))) return 25;
     cursor->setValue(4*80+16);
     if (!desc->text().contains(QStringLiteral("数据块 #1")) || !desc->text().contains(QStringLiteral("导频并行"))) return 26;
-    if (bar->value()!=1000 || !bar->text().contains("810 / 810")
+    if (!view->current().trace || view->current().trace->sequence!=1 || !view->current().trace->accepted
+        || view->current().trace->air.dataIntervals!=405 || view->current().startSample!=32720
         || !control<QLabel>(window,"transferMedium")->text().contains(QStringLiteral("莱斯"))
         || !output.open(QIODevice::ReadOnly) || output.readAll()!=bytes || !save(window,"file-air")) return 13;
+    tone->setCurrentIndex(3);
+    if (!view->selected() || view->selected()->tone!=-17 || view->selected()->width) return 34;
+    tone->setCurrentIndex(39);
+    if (!view->selected() || view->selected()->tone!=20 || view->selected()->firstBit!=35) return 35;
+    cursor->setValue(cursor->maximum());
+    if (!view->selected() || view->selected()->firstBit!=14579) return 36;
+    history->setValue(1);
+    if (!waitFor([&]{return view->current().trace && view->current().trace->sequence==0;})
+        || !view->current().replay || view->current().trace->payloadSize!=1024 || follow->isChecked()) return 37;
+    control<QPushButton>(window,"symbolPayload")->click();
+    if (!view->selected() || view->selected()->firstBit!=24) return 38;
+    control<QPushButton>(window,"symbolNext")->click();
+    if (!view->selected() || view->selected()->firstBit!=60) return 39;
+    follow->click();
+    if (!view->current().trace || view->current().trace->sequence!=1 || view->current().replay) return 40;
     const auto archive=m8::Archive::read(m8::latest());
     if (!archive || !archive->error.isEmpty() || archive->packets.size()!=2) return 14;
     const auto link=m8::parseConfig(archive->load(archive->packets[1],false).fields.value("link").toObject());

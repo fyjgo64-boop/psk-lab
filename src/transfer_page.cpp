@@ -1,4 +1,5 @@
 #include "window.hpp"
+#include "file_symbols.hpp"
 #include "radio_controls.hpp"
 #include "experiment.hpp"
 #include "diagnostics.hpp"
@@ -20,7 +21,8 @@
 #include <QLineEdit>
 #include <QMetaObject>
 #include <QMimeDatabase>
-#include <QProgressBar>
+#include <QScrollArea>
+#include <QSplitter>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -85,24 +87,28 @@ QWidget* Window::buildMedia()
     auto* page = new QWidget;
     auto* stack = new QVBoxLayout(page);
     stack->setContentsMargins(0, 0, 0, 0);
-    stack->setSpacing(10);
+    stack->setSpacing(6);
     auto* header = new QHBoxLayout;
-    header->addWidget(mediaLabel(QStringLiteral("文件传输"), "title"), 1);
+    header->addWidget(mediaLabel(QStringLiteral("文件传输"), "title"));
+    fileOptions_=action("收发设置");
+    fileOptions_->setObjectName("transferSettings");
+    fileOptions_->setCheckable(true);
+    fileOptions_->setChecked(true);
+    header->addWidget(fileOptions_);
+    fileRoute_=mediaLabel({},"muted");
+    fileRoute_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    header->addWidget(fileRoute_,1);
     header->addWidget(mediaLabel(QStringLiteral("复基带采样率"),"muted"));
     fileRate_=new QComboBox;
     fileRate_->setObjectName("transferSampleRate");
     for (int rate:{2,4,8,16,24,32}) fileRate_->addItem(QStringLiteral("%1 MS/s").arg(rate),rate*1e6);
     header->addWidget(fileRate_);
-    frameDetails_=action(QStringLiteral("帧内时序"));
-    frameDetails_->setObjectName("transferTimeline");
-    frameDetails_->setCheckable(true);
-    frameDetails_->setToolTip(QStringLiteral("按实际空口样点检查最近一帧。拖动游标只改变读数，不改变收发进度。"));
-    header->addWidget(frameDetails_);
     auto* exportButton = action(QStringLiteral("导出测量 JSON"));
     header->addWidget(exportButton);
     stack->addLayout(header);
 
     auto* card = new QFrame;
+    connect(fileOptions_,&QPushButton::toggled,card,&QWidget::setVisible);
     card->setObjectName(QStringLiteral("panel"));
     auto* controls = new QVBoxLayout(card);
     controls->setContentsMargins(13, 11, 13, 11);
@@ -173,6 +179,7 @@ QWidget* Window::buildMedia()
     fields->setColumnStretch(5, 1);
     controls->addLayout(fields);
     packetRadio_ = new RadioControls;
+    packetRadio_->setObjectName("fileRadio");
     controls->addWidget(packetRadio_);
     packetRadio_->changed=[this]{updateFileLink();};
     for (auto* field:{packetEcho_,packetSnr_})
@@ -216,15 +223,8 @@ QWidget* Window::buildMedia()
     medium_=mediaLabel({},"section");
     medium_->setObjectName("transferMedium");
     medium_->setWordWrap(true);
-    stack->addWidget(medium_);
     auto* work = new QHBoxLayout;
-    progress_ = new QProgressBar;
-    progress_->setObjectName("transferAirProgress");
-    progress_->setRange(0, 1000);
-    progress_->setFormat(QStringLiteral("等待发射"));
-    progress_->setToolTip(QStringLiteral("仅表示已发送进度。固定链路按数据码元或 OFDM 数据块统计，自适应链路按已映射的编码位统计。拒收仍占用空口。"));
-    progress_->setValue(0);
-    work->addWidget(progress_, 1);
+    work->addWidget(medium_,1);
     transferButton_ = action(QStringLiteral("发送并恢复文件"));
     transferButton_->setObjectName(QStringLiteral("transferStart"));
     transferButton_->setProperty("primary", true);
@@ -243,31 +243,20 @@ QWidget* Window::buildMedia()
     airStatus_->setObjectName("transferAirStats");
     airStatus_->setWordWrap(true);
     stack->addWidget(airStatus_);
-    auto* detailPanel=new QFrame;
-    detailPanel->setObjectName("panel");
-    auto* timing=new QVBoxLayout(detailPanel);
-    timing->setContentsMargins(12,6,12,6);
-    timing->setSpacing(3);
-    frameReadout_=mediaLabel(QStringLiteral("等待首个物理帧"),"muted");
-    frameReadout_->setObjectName("frameReadout");
-    frameReadout_->setWordWrap(true);
-    timing->addWidget(frameReadout_);
-    frameSample_=new QSlider(Qt::Horizontal);
-    frameSample_->setObjectName("frameSample");
-    frameSample_->setRange(0,0);
-    frameSample_->setToolTip(QStringLiteral("左右键逐样点移动，Page Up / Down 按数据码元或 OFDM 块移动。"));
-    timing->addWidget(frameSample_);
-    stack->addWidget(detailPanel);
-    detailPanel->hide();
-    connect(frameDetails_,&QPushButton::toggled,detailPanel,&QWidget::setVisible);
-    connect(frameSample_,&QSlider::valueChanged,this,&Window::showFrameSample);
+    auto* split=new QSplitter(Qt::Vertical);
+    split->setChildrenCollapsible(false);
+    split->setHandleWidth(7);
+    symbols_=new FileSymbolView;
+    split->addWidget(symbols_);
     updateFileLink();
     transferStatus_ = mediaLabel(QStringLiteral("每帧最多 1 KiB，尾帧补齐。接收端逐帧检验 CRC32，整文件核对 SHA-256。"), "muted");
     transferStatus_->setObjectName("transferState");
     transferStatus_->setWordWrap(true);
     stack->addWidget(transferStatus_);
 
-    auto* details = new QHBoxLayout;
+    auto* outputPanel=new QWidget;
+    auto* details = new QHBoxLayout(outputPanel);
+    details->setContentsMargins(0,0,0,0);
     report_ = new QTableWidget;
     report_->setColumnCount(2);
     report_->setHorizontalHeaderLabels({QStringLiteral("测量项"), QStringLiteral("结果")});
@@ -319,7 +308,10 @@ QWidget* Window::buildMedia()
     mediaPlaybackControls_->hide();
 #endif
     details->addWidget(receiver, 1);
-    stack->addLayout(details, 1);
+    outputPanel->setMinimumHeight(140);
+    split->addWidget(outputPanel);
+    split->setSizes({495,185});
+    stack->addWidget(split,1);
 
     connect(exportButton, &QPushButton::clicked, this, [this] {
         if (media_.frames == 0) { setStatus(QStringLiteral("运行文件传输后可导出测量数据。")); return; }
@@ -339,7 +331,11 @@ QWidget* Window::buildMedia()
         else player_->play();
     });
 #endif
-    return page;
+    auto* scroll=new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(page);
+    return scroll;
 }
 
 #ifdef PSKLAB_QT_MULTIMEDIA
@@ -409,6 +405,9 @@ void Window::updateFileLink()
     }
     link.sampleRate=fileRate_->currentData().toDouble();
     link.mode=static_cast<psk::PhysicalLink>(physicalLink_->currentIndex());
+    link.modulation=configuration().modulation;
+    link.fec=fec_->isChecked();
+    if (symbols_) symbols_->configure(link);
     medium_->setText((media_.frames ? QStringLiteral("下次发射  ·  ") : QString{})+describeMedium(link));
     if (media_.frames) return;
     const auto mapping=link.mode==psk::PhysicalLink::adaptiveOfdm
@@ -423,57 +422,17 @@ void Window::updateFileLink()
 void Window::showAirProgress(const FileProgress& p)
 {
     if (!p.frames) return;
-    airSnapshot_=p;
-    const QSignalBlocker blocked(frameSample_);
-    frameSample_->setRange(0,int(p.lastFrameSamples)-1);
-    frameSample_->setPageStep(psk::locateFrameSample(p.lastFrame,p.lastLink.mode,0).length);
-    showFrameSample();
+    symbols_->refresh(p.frames,transferButton_->isEnabled());
     const auto& link=p.lastLink;
     const auto& a=p.air;
     const bool single=link.mode==psk::PhysicalLink::singleCarrier;
-    const bool adaptive=link.mode==psk::PhysicalLink::adaptiveOfdm;
     medium_->setText(describeMedium(link));
-    const auto unit=adaptive ? QStringLiteral("自适应 OFDM · 编码位")
-        : single ? QStringLiteral("单载波 · 数据码元") : QStringLiteral("固定 OFDM · 数据块");
-    progress_->setFormat(QStringLiteral("已发射  %1   %2 / %3   ·   %4%").arg(unit)
-        .arg(adaptive?p.bits:a.dataIntervals).arg(adaptive?p.plannedWireBits:p.plannedIntervals)
-        .arg(p.permille()/10.,0,'f',1));
-    if (p.dropped && progress_->styleSheet().isEmpty())
-        progress_->setStyleSheet(QStringLiteral("QProgressBar::chunk { background: #895020; border-radius: 5px; }"));
-    progress_->setValue(p.permille());
-    const QString symbols=single ? QStringLiteral("训练 %1 · 导频 %2 · 保护 %3 T").arg(a.training).arg(a.pilots).arg(a.guards)
+    const QString symbols=single ? QStringLiteral("数据码元 %1 · 训练 %2 · 导频 %3 · 保护 %4 T").arg(a.dataIntervals).arg(a.training).arg(a.pilots).arg(a.guards)
         : QStringLiteral("数据块 %1 · 映射码元 %2 · 训练块 %3 · 反馈 %4 bit")
             .arg(a.dataIntervals).arg(a.mappedSymbols).arg(a.training).arg(a.feedbackBits);
     airStatus_->setText(QStringLiteral("物理帧 %1 / %2   ·   %3   ·   空口 %4 ms   ·   接收通过 %5   ·   拒收 %6")
         .arg(p.frames).arg(p.plannedFrames).arg(symbols).arg(p.airSeconds()*1000,0,'f',3)
         .arg(p.frames-p.dropped).arg(p.dropped));
-}
-
-void Window::showFrameSample()
-{
-    const auto& p=airSnapshot_;
-    if (!p.lastFrameSamples) {
-        frameReadout_->setText(QStringLiteral("等待首个物理帧"));
-        return;
-    }
-    const auto n=frameSample_->value();
-    const auto slot=psk::locateFrameSample(p.lastFrame,p.lastLink.mode,n);
-    const bool single=p.lastLink.mode==psk::PhysicalLink::singleCarrier;
-    using Part=psk::FrameSample::Part;
-    QString part;
-    switch (slot.part) {
-    case Part::guard: part=QStringLiteral("保护间隔"); break;
-    case Part::training: part=single ? QStringLiteral("训练码元") : QStringLiteral("训练块"); break;
-    case Part::pilot: part=QStringLiteral("跟踪导频"); break;
-    case Part::feedback: part=QStringLiteral("反向选阶反馈 · 等效 BPSK"); break;
-    case Part::data: part=single ? QStringLiteral("数据码元") : QStringLiteral("数据块"); break;
-    }
-    part+=QStringLiteral(" #%1  ·  第 %2 / %3 点").arg(slot.index+1).arg(slot.offset+1).arg(slot.length);
-    if (slot.cyclicPrefix) part+=QStringLiteral("  ·  循环前缀");
-    else if (!single && slot.part==Part::data) part+=QStringLiteral("  ·  36 数据 + 4 导频并行");
-    const double seconds=(p.samples-p.lastFrameSamples+n)/p.lastLink.sampleRate;
-    frameReadout_->setText(QStringLiteral("第 %1 帧  ·  样点 %2 / %3  ·  空口时刻 %4 ms     %5")
-        .arg(p.frames).arg(n+1).arg(p.lastFrameSamples).arg(seconds*1000,0,'f',6).arg(part));
 }
 
 void Window::startMedia()
@@ -508,13 +467,15 @@ void Window::startMedia()
     request.link.echoGain = packetEcho_->value();
     request.link.fec = fec_->isChecked();
     request.fileControls=std::make_shared<FileLinkControls>();
+    request.traces=std::make_shared<FileTraceBook>();
     request.fileControls->settings=request.link;
     m8::Recorder::start(request,m8::options(this));
     mediaRequest_ = request;
     media_ = {};
-    airSnapshot_={};
-    frameSample_->setRange(0,0);
-    showFrameSample();
+    symbols_->start(request.traces);
+    fileRoute_->setText(QFileInfo(request.input).fileName()+"   →   "+QFileInfo(request.output).fileName());
+    fileRoute_->setToolTip(request.input+"\n"+request.output);
+    fileOptions_->setChecked(false);
     cancelMedia_ = false;
     transferButton_->setEnabled(false);
     physicalLink_->setEnabled(false);
@@ -535,9 +496,6 @@ void Window::startMedia()
         player_->setSource({});
     }
 #endif
-    progress_->setStyleSheet({});
-    progress_->setValue(0);
-    progress_->setFormat(QStringLiteral("等待发射"));
     updateFileLink();
     report_->setRowCount(0);
     transferStatus_->setText(QStringLiteral("正在打开文件…"));
@@ -569,7 +527,7 @@ void Window::showMedia()
     setStatus(media_.written ? QStringLiteral("已恢复接收文件  %1").arg(media_.output)
                              : media_.cancelled ? QStringLiteral("文件传输已取消") : QStringLiteral("文件传输未通过校验"));
     showAirProgress(media_);
-    if (media_.cancelled && !media_.written) progress_->setFormat(QStringLiteral("已取消 · ")+progress_->format());
+    if (!media_.frames) fileOptions_->setChecked(true);
 
     report_->setRowCount(0);
     const auto show = [this](const QString& key, const QString& value) {

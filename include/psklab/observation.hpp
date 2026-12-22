@@ -173,6 +173,7 @@ struct PacketIq {
     }
 };
 
+struct SymbolTrace;
 struct PacketObservation {
     SignalMonitor* monitor = nullptr;
     SignalSource source = SignalSource::binaryFile;
@@ -180,6 +181,7 @@ struct PacketObservation {
     SignalSnapshot* replay = nullptr;
     PacketIq* iq = nullptr;
     Signal* additiveNoise = nullptr;  // Data portion only, before/after AWGN difference.
+    SymbolTrace* trace = nullptr; // Optional complete, sample-addressable burst for the file workspace.
 };
 
 } // namespace psk
