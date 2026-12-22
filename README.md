@@ -287,6 +287,18 @@ if ($latest) {
 .\build.ps1 -CoreOnly -CpuOnly -BuildDir build/cpu-core-release
 ```
 
+### 从 VS Code 运行
+
+在 VS Code 安装微软 C/C++ 和 CMake Tools。编辑 `cuda_backend.cu` 时还可安装 NVIDIA Nsight Visual Studio Code Edition。先按上文构建，再对已有的 Qt + MSVC + Ninja 构建目录执行一次配置。举例使用默认的 `build/release`。
+
+```powershell
+.\scripts\vscode.ps1 -BuildDir build/release
+```
+
+重新打开工程根目录或 `src`，按 `Ctrl+Shift+B` 构建全部目标，按 `F5` 启动 MSVC 调试，按 `Ctrl+F5` 直接运行。「任务 → 运行测试任务」运行 CTest。要用源码断点，请传入带 PDB 的 `RelWithDebInfo` 构建目录。此处的 F5 调试针对主机 C++，不包含 GPU 内核断点。
+
+脚本读取 CMake 缓存和编译参数，在两个目录的 `.vscode` 中分别生成本机配置。已存在的非生成配置会保留。编译器沿用 D 盘英文目录联接，IntelliSense 也会识别原中文路径。切换 Qt、编译器或构建目录后重新执行配置。
+
 ## 验证
 
 ```powershell

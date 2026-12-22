@@ -138,6 +138,10 @@ if(BUILD_TESTING)
         add_executable(psklab_display_probe scripts/display_probe.cpp)
         target_link_libraries(psklab_display_probe PRIVATE d3d11 dxgi dwmapi user32)
         add_test(NAME desktop_marker_formats COMMAND psklab_display_probe self-test)
+        # Store-installed tools can move when the host application updates.
+        if(PSKLAB_PWSH AND NOT EXISTS "${PSKLAB_PWSH}")
+            unset(PSKLAB_PWSH CACHE)
+        endif()
         find_program(PSKLAB_PWSH NAMES pwsh)
         if(PSKLAB_PWSH)
             add_test(NAME runtime_diagnostics COMMAND "${PSKLAB_PWSH}" -NoProfile -File "${CMAKE_SOURCE_DIR}/scripts/test-runtime-log.ps1"
