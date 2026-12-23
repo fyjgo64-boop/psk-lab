@@ -24,7 +24,13 @@ An interactive digital communications and DSP laboratory built with C++17 and Qt
 
 Windows 环境需 Visual Studio 2022 x64 工具链、CMake 3.24+、Ninja、Qt 6.12 MSVC x64（Qt Graphs、Qt Multimedia 相关模块）。CPU 构建不要求 CUDA。
 
+
+**路径要求 / Path requirement:** 当前构建脚本要求源码与构建目录均在 `D:` 盘；默认从 `D:\Qt\6.12*\msvc2022_64` 查找 Qt。若 Qt 安装在其他目录，请追加 `-QtRoot '实际 Qt MSVC x64 路径'`。仅有 C: 盘的电脑暂未验证支持，请勿为此重新分区。
+
+The current build script requires both source and build directories on `D:`. Use `-QtRoot` if Qt is installed elsewhere; C:-only setups are not verified.
+
 ```powershell
+Set-Location D:\
 git clone https://github.com/fyjgo64-boop/psk-lab.git
 cd psk-lab
 .\build.ps1 -CpuOnly -BuildDir build/cpu -Deploy
