@@ -1,3 +1,44 @@
+# PSKLab · Digital Communications Lab
+
+**可观察、可复现的数字通信系统仿真平台**  
+An interactive digital communications and DSP laboratory built with C++17 and Qt 6, with optional CUDA acceleration.
+
+[查看源码标签 v1.3.1](https://github.com/fyjgo64-boop/psk-lab/tree/v1.3.1) · [实验指南](docs/user-guide/) · [完整演示视频文件](output/video/PSK_Lab_Full_Demo.mp4) · [反馈问题](https://github.com/fyjgo64-boop/psk-lab/issues)
+
+<img src="docs/user-guide/figures/lab.png" alt="PSKLab 通带链路真实软件界面：BPSK、时域波形和频谱" width="960">
+
+这不是只画波形的调制演示。你可以沿着收发链路检查每一级真实计算结果，从比特映射、FIR 成形、载波混频到接收滤波、同步和判决，再对照频谱、眼图、星座图与误码统计。
+
+### What you can explore / 主要能力
+
+| 模块 | 内容 |
+| --- | --- |
+| 基础通带收发 | BPSK / QPSK / 8PSK，发送和接收 FIR、带噪信道、相干解调 |
+| DSP 分析 | 时域 I/Q、FFT 频谱、滤波器响应、眼图、星座图与判决 |
+| 扩展数字通信 | 帧传输、CRC、信道编码、单载波与 OFDM、自适应调制 |
+| 工程实验 | 文件与音视频仿真链路、实验记录与复现、CPU / CUDA 后端 |
+
+<img src="docs/figures/signal-instrument.png" alt="全局信号分析仪：均衡后的 OFDM 星座图" width="740">
+
+### 第一次运行 / Quick start
+
+Windows 环境需 Visual Studio 2022 x64 工具链、CMake 3.24+、Ninja、Qt 6.12 MSVC x64（Qt Graphs、Qt Multimedia 相关模块）。CPU 构建不要求 CUDA。
+
+```powershell
+git clone https://github.com/fyjgo64-boop/psk-lab.git
+cd psk-lab
+.\build.ps1 -CpuOnly -BuildDir build/cpu -Deploy
+```
+
+运行构建出的 `PSKLab.exe`。先打开通带链路，选择 BPSK、8 kHz 采样、128 阶 FIR、1 kHz 载波、200 Bd，运行默认实验，再观察不同信号节点及眼图。结果中的 0 次错误仅表示该次有限实验没有观察到错误。
+
+[下载 v1.3.1 源码 ZIP](https://github.com/fyjgo64-boop/psk-lab/archive/refs/tags/v1.3.1.zip)。目前 GitHub Release 尚未提供独立 Windows 安装包；按照下方完整构建说明可自行编译。截图来自仓库已有的软件实验，不代表实际无线射频设备的空口测量。
+
+### Detailed documentation / 完整工程说明
+
+
+---
+
 # PSK Lab 数字通信系统仿真平台
 
 **第一次试用**　点击顶栏「测试样例」或按 `Ctrl+J`，可直接运行 [13 个内置实验](src/samples/README.md)。推荐先看「坏帧之后重新捕获」，再用「中文遥测记录」检查最后一包的 `OK`。文件和连续音视频也能只载入素材，保留当前链路。
